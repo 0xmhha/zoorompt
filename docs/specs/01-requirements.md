@@ -114,7 +114,7 @@ Phase: the step of `03-plan.md` that delivers the feature. 1 is the first usable
 |---|---|---|---|
 | F-28 | Install a plugin from a folder or a git URL pinned to a commit (D-06); the manifest declares permissions and reserves `publisher` and `signature` | 3 | Installing a plugin shows its permissions and requires approval; an unpinned git URL is refused |
 | F-29 | Run each plugin as a separate process over JSON-RPC on stdio; diagnostics use the Language Server Protocol shape (range, severity, rule ID, message, fixes) | 3 | A sample linter plugin written in another language returns diagnostics shown in the editor |
-| F-30 | Extension points: linter, reviewer, formatter, snippet, guide pack, runner, grader, lens, storage | 3 to 7 | Each point has a sample plugin and a test |
+| F-30 | Extension points: linter, reviewer, formatter, snippet, guide pack, runner, grader, lens, storage, redactor (phase 4, D-12) | 3 to 7 | Each point has a sample plugin and a test |
 | F-31 | Events: `prompt.changed` (deterministic linters only), `prompt.saved`, `experiment.before`, `run.completed`, `experiment.completed`, `analysis.completed`, `backup.scheduled` | 3 | Each event reaches only the plugins subscribed to it and allowed to receive its data class |
 | F-32 | Runners are trusted core extensions; run events are delivered after a run ends and read-only (R1, R4) | 1 | No plugin can send input to a run in progress; a test asserts it |
 | F-33 | Formatter and reviewer fixes are not applied automatically; each becomes a candidate version for an experiment (R11) | 3 | Accepting a fix creates a version, and the editor offers to start an experiment with it |
@@ -132,7 +132,7 @@ Phase: the step of `03-plan.md` that delivers the feature. 1 is the first usable
 | ID | Requirement |
 |---|---|
 | N-01 | Local by default. Nothing leaves the machine except model calls the author starts, and data the author classed for it. Every external send is checked against the data class |
-| N-02 | Data classes and redaction: a project has a class; a redaction step (a plugin) runs before data classed `redacted` is sent; `local-only` data is never sent, to a cloud, a backup target, or an analyser model |
+| N-02 | Data classes and redaction: a project has a class; a redaction step (a plugin) runs and succeeds before data classed `redacted` is sent to any destination or purpose that `local-only` data may not reach, and otherwise the send is refused (amended by D-12); `local-only` data is never sent to a cloud or an analyser model, and reaches a backup target only inside an archive encrypted on the machine whose key never leaves it (amended by D-10b) |
 | N-03 | The local server binds to 127.0.0.1 only, requires a per-launch token, and checks Origin and Host on every request (D-03) |
 | N-04 | Raw data is append-only: versions, runs, and results are never edited; corrections are new records |
 | N-05 | Every cost is visible before it is spent: estimate before an experiment, review, or analysis; caps stop it |
