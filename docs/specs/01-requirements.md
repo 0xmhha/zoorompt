@@ -132,7 +132,7 @@ Phase: the step of `03-plan.md` that delivers the feature. 1 is the first usable
 | ID | Requirement |
 |---|---|
 | N-01 | Local by default. Nothing leaves the machine except model calls the author starts, and data the author classed for it. Every external send is checked against the data class |
-| N-02 | Data classes and redaction: a project has a class; a redaction step (a plugin) runs before data classed `redacted` is sent; `local-only` data is never sent, to a cloud, a backup target, or an analyser model |
+| N-02 | Data classes and redaction: a project has a class; a redaction step (a plugin) runs before data classed `redacted` is sent, and nothing classed `redacted` is sent if it has not run; `local-only` data is never sent to a cloud or an analyser model, and reaches a backup target only inside an archive encrypted on the machine whose key never leaves it (amended by D-10b) |
 | N-03 | The local server binds to 127.0.0.1 only, requires a per-launch token, and checks Origin and Host on every request (D-03) |
 | N-04 | Raw data is append-only: versions, runs, and results are never edited; corrections are new records |
 | N-05 | Every cost is visible before it is spent: estimate before an experiment, review, or analysis; caps stop it |

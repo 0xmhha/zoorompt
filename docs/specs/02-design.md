@@ -177,7 +177,9 @@ is checked in phase 1 and recorded.
 
 **Constraint found.** `--bare` accepts only `ANTHROPIC_API_KEY` or an `apiKeyHelper` for
 authentication; OAuth and the keychain are not read *(checked, `--help`)*. Controlled mode therefore
-needs an API key, while harness mode can use the author's subscription. See open question Q-01.
+needs an API key, while harness mode can use the author's subscription. Decided in D-09: without a
+key, controlled mode fails; it never runs without `--bare`. The authentication path (`auth_mode`:
+`oauth`, `api_key`, `api_key_helper`) is part of the run environment (section 6).
 
 ### 5.3 What the system prompt was (F-06)
 
@@ -244,9 +246,12 @@ of these gaps; the verdict screen shows which ones a run lacked.
 2. **Order.** For case `i` and repeat `r`, the pair runs A then B when `(i + r)` is even, else B
    then A, on the same slot. This balances order and time of day across arms.
 3. **Environment.** The fingerprint (F-08) is computed once at start and checked on every run:
-   runner, runner version, mode, model, effort, tools, settings hash, allow-list hash, OS version.
+   runner, runner version, mode, `auth_mode` (D-09), model, effort, tools, settings hash,
+   allow-list hash, OS version.
    A run whose fingerprint differs (for example the CLI updated mid-experiment) is an environment
-   failure.
+   failure. Comparing a `harness` experiment with a `controlled` one whose `auth_mode` differs is
+   allowed but shown with a confound warning, and the tool offers to rerun the harness experiment
+   with the same API key (D-09).
 4. **Cost.** The estimate is the mean cost of past runs with the same runner, model, and case, or a
    per-model default from a price table, times runs. The cap is checked after each run; when the
    next pair would exceed it, the experiment pauses and asks.
@@ -324,13 +329,24 @@ the rule; the author decides.
 
 All records are append-only (N-04). IDs are content hashes for content, ULIDs for events.
 
+Data classes (D-10f): a project has a class. Prompt versions and cases keep global content-hash
+IDs (F-01) and belong to projects through membership tables; their class is the strictest class
+of all projects they belong to (`shareable < redacted < local-only`), so the same bytes never have
+two classes. Importing content that raises the class of objects in other projects asks first.
+Experiments, runs, analyses, and claims take the strictest class of their project, prompt versions
+A and B, and cases; a review takes the strictest of project and prompt version; a suggestion takes
+at least the class of its source claim or review.
+
 | Table | Key columns |
 |---|---|
+| `project` | `id`, `name`, `data_class`, `created_at` |
+| `project_prompt` | `project_id`, `version_id`, `added_at` |
+| `project_case` | `project_id`, `case_id`, `added_at` |
 | `prompt_version` | `id` (manifest hash), `parent_id`, `label`, `kind` (file, skill, plugin), `manifest_blob`, `data_class`, `created_at` |
 | `change` | `id`, `a_version`, `b_version`, `created_at` |
 | `change_unit` | `change_id`, `seq`, `kind`, `scope`, `file`, `a_range`, `b_range`, `a_text_hash`, `b_text_hash` |
 | `sentence` | `text_hash`, `text_blob`, `lang` (for history search) |
-| `environment` | `id` (fingerprint hash), `runner`, `runner_version`, `mode`, `model`, `effort`, `tools`, `settings_hash`, `allow_list_hash`, `os` |
+| `environment` | `id` (fingerprint hash), `runner`, `runner_version`, `mode`, `auth_mode`, `model`, `effort`, `tools`, `settings_hash`, `allow_list_hash`, `os` |
 | `case` | `id` (hash of message, inputs, graders), `suite`, `message_blob`, `inputs_manifest`, `graders_blob` |
 | `experiment` | `id`, `change_id`, `environment_id`, `criteria_blob`, `runs_per_case`, `cost_cap`, `status`, `created_at` |
 | `experiment_case` | `experiment_id`, `case_id`, `is_target` |
@@ -368,13 +384,33 @@ runs on SQLite and Postgres (D-07); migrations are plain SQL kept per dialect an
   `analysis.completed`, `backup.scheduled`. No event is sent while a run is in progress (F-32).
 - Fixes from formatters and reviewers come back as text edits; accepting one creates a prompt
   version, never an edit in place (F-33).
+- Invariants (D-10e): a plugin never declares the data class or purpose of its own model calls;
+  the host derives both from the active request and refuses calls outside one. One process per
+  plugin; when a request's data class differs from the process's, the host restarts it, and its
+  state folder is split by data class. A plugin that may receive `local-only` data has no network
+  grant and no write scope under a synced folder. Host allow-lists for network are not offered
+  until a host-side proxy enforces them. A `redactor` extension point is reserved (D-10c).
 
 ## 13. Data classes and egress (N-01, N-02)
 
-All network access goes through `egress.Send(dest, payload, classes)`. `dest` is one of
-`model_provider:<name>`, `cloud`, `backup:<target>`, `plugin:<id>`. The rule table is in one file
-and has a test per row. Every call writes an `audit` row. The rule for `local-only` data and model
-providers is open (Q-02).
+All network access the Go process makes goes through `egress.Send(dest, payload, classes)`. A
+CLI runner's child process connects on its own, so the engine calls `egress.Authorize` before it
+spawns the process; both write an `audit` row. `dest` is one of `model_provider:<name>`, `cloud`,
+`backup:<target>`, `plugin:<id>`. The rule table is in one file and has a test per row.
+
+Model calls carry a purpose with a fixed payload; the host sets the purpose (D-10a):
+
+| Purpose | Payload | `local-only` |
+|---|---|---|
+| `run` | prompt version, case (never `private/`) | allowed when the author starts the experiment, after cost and provider confirmation (N-01) |
+| `judge` | final reply, declared output files, model and tool turns with `system/init`, stderr, and local paths removed | same provider and same `auth_mode` as the run, or a local model; another `auth_mode` needs the author's approval before the experiment starts |
+| `review` | prompt version, guide set (F-18) | allowed when the author starts it; never from an event |
+| `analyse` (includes F-23 suggestions) | analysis inputs | local model only (N-02) |
+
+Other destinations: `cloud` never receives `local-only` (D-07, D-10c). `redacted` data is sent
+nowhere until a redactor has run and succeeded (fail-closed, D-10c). A model counts as local only
+if the address actually dialled is loopback (`127.0.0.0/8`, `::1`), checked in the transport's
+dial hook, with redirects refused (D-10d). Backups follow section 14.
 
 ## 14. Backup (F-26)
 
@@ -387,8 +423,15 @@ providers is open (Q-02).
 4. Restore test: restore into a temp folder, compare record counts per table and blob hashes, and
    record the result. A backup without a passed restore test is shown as unverified.
 
-Because backups are encrypted on the machine, the targets see only ciphertext; whether that is
-allowed for `local-only` data is part of Q-02.
+Because backups are encrypted on the machine, the targets see only ciphertext. Decided in D-10b:
+- `local-only` data may go to a backup target only inside this archive; the age identity is kept
+  only in the non-synced local login keychain and a recovery code the author has confirmed.
+- Backups stay full snapshots. Turning on a remote target lists the `local-only` projects it will
+  include; creating a `local-only` project while a remote target is on asks again. Declining does
+  not create the project; the author turns the remote target off or uses a separate data folder.
+- A `local_disk` target counts as remote if, after resolving symlinks, it is under
+  `~/Library/Mobile Documents`, `~/Library/CloudStorage`, Dropbox, OneDrive, an iCloud ubiquitous
+  item, or a non-local mount. Other sync tools (Syncthing) cannot always be detected.
 
 ## 15. Cloud sync (F-27, phase 6)
 
@@ -412,5 +455,6 @@ keys from the keychain. Row Level Security is required on every table; the sync 
 
 | ID | Question | Why it matters |
 |---|---|---|
-| Q-01 | Authentication for `controlled` mode: `--bare` needs an API key | Without a key, controlled mode is not available, or it runs without `--bare` and loads harness skills |
-| Q-02 | Which destinations `local-only` data may reach: N-01 allows model calls the author starts, N-02 forbids sending it to an analyser model; runs themselves send the prompt and case to the model provider | The egress rule table (section 13) cannot be written until this is settled |
+| Q-01 | Authentication for `controlled` mode: `--bare` needs an API key | Closed by D-09 |
+| Q-02 | Which destinations `local-only` data may reach | Closed by D-10a to D-10f |
+| Q-03 | Does `controlled` mode (`--bare` with an API key) honour `ANTHROPIC_BASE_URL`? If it does, controlled runs also go through the capture proxy | Checked in phase 0; decides whether the system prompt sent in controlled mode is recorded or only known |
