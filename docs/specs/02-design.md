@@ -333,6 +333,9 @@ Data classes (D-10f): a project has a class. Prompt versions and cases keep glob
 IDs (F-01) and belong to projects through membership tables; their class is the strictest class
 of all projects they belong to (`shareable < redacted < local-only`), so the same bytes never have
 two classes. Importing content that raises the class of objects in other projects asks first.
+No class is stored on a prompt version or case: it is derived, so raising it never edits a row
+(N-04). A prompt version produced by a suggestion (F-23) also gets a `version_floor` row with the
+class of its source claim or review; its class is the strictest of its projects and its floor rows.
 Experiments, runs, analyses, and claims take the strictest class of their project, prompt versions
 A and B, and cases; a review takes the strictest of project and prompt version; a suggestion takes
 at least the class of its source claim or review.
@@ -342,13 +345,14 @@ at least the class of its source claim or review.
 | `project` | `id`, `name`, `data_class`, `created_at` |
 | `project_prompt` | `project_id`, `version_id`, `added_at` |
 | `project_case` | `project_id`, `case_id`, `added_at` |
-| `prompt_version` | `id` (manifest hash), `parent_id`, `label`, `kind` (file, skill, plugin), `manifest_blob`, `data_class`, `created_at` |
+| `prompt_version` | `id` (manifest hash), `parent_id`, `label`, `kind` (file, skill, plugin), `manifest_blob`, `created_at` |
+| `version_floor` | `version_id`, `data_class`, `source_kind` (claim, review), `source_id`, `added_at` |
 | `change` | `id`, `a_version`, `b_version`, `created_at` |
 | `change_unit` | `change_id`, `seq`, `kind`, `scope`, `file`, `a_range`, `b_range`, `a_text_hash`, `b_text_hash` |
 | `sentence` | `text_hash`, `text_blob`, `lang` (for history search) |
 | `environment` | `id` (fingerprint hash), `runner`, `runner_version`, `mode`, `auth_mode`, `model`, `effort`, `tools`, `settings_hash`, `allow_list_hash`, `os` |
 | `case` | `id` (hash of message, inputs, graders), `suite`, `message_blob`, `inputs_manifest`, `graders_blob` |
-| `experiment` | `id`, `change_id`, `environment_id`, `criteria_blob`, `runs_per_case`, `cost_cap`, `status`, `created_at` |
+| `experiment` | `id`, `project_id`, `change_id`, `environment_id`, `criteria_blob`, `runs_per_case`, `cost_cap`, `status`, `created_at` |
 | `experiment_case` | `experiment_id`, `case_id`, `is_target` |
 | `run` | `id`, `experiment_id`, `case_id`, `arm`, `repeat`, `slot`, `order`, `status` (passed, failed, env_failed, cancelled), `env_failure_reason`, `system_prompt_hash`, `answered_models`, `cost_usd`, `cost_source`, `tokens_in`, `tokens_out`, `duration_ms`, `started_at` |
 | `run_artifact` | `run_id`, `kind` (trace, reply, stderr, file, system_prompt, loaded_list), `path`, `blob` |
@@ -358,7 +362,7 @@ at least the class of its source claim or review.
 | `vote` | `experiment_id`, `case_id`, `pair`, `shown_first`, `choice`, `voter`, `at` |
 | `guide_entry` | `hash`, `layer`, `source_url`, `fetched_at`, `quote`, `text_blob` |
 | `guide_set` | `id`, `target_model`, `entry_hashes` |
-| `review` | `id`, `version_id`, `guide_set_id`, `model`, `effort`, `lens_version`, `output_blob`, `cost_usd` |
+| `review` | `id`, `project_id`, `version_id`, `guide_set_id`, `model`, `effort`, `lens_version`, `output_blob`, `cost_usd` |
 | `review_finding` | `review_id`, `seq`, `range`, `severity`, `entry_hash` or `uncited`, `message`, `fix_version_id` |
 | `lens` | `name`, `version`, `definition_blob` |
 | `analysis` | `id`, `experiment_id`, `lens`, `lens_version`, `model`, `effort`, `inputs_hash`, `output_blob`, `cost_usd` |
@@ -458,3 +462,5 @@ keys from the keychain. Row Level Security is required on every table; the sync 
 | Q-01 | Authentication for `controlled` mode: `--bare` needs an API key | Closed by D-09 |
 | Q-02 | Which destinations `local-only` data may reach | Closed by D-10a to D-10f |
 | Q-03 | Does `controlled` mode (`--bare` with an API key) honour `ANTHROPIC_BASE_URL`? If it does, controlled runs also go through the capture proxy | Checked in phase 0; decides whether the system prompt sent in controlled mode is recorded or only known |
+| Q-04 | Where F-34 evidence links between a lint rule and experiments are stored, and how "reproduced across models" is counted. Candidate: an append-only `rule_evidence` table keyed by plugin, plugin commit, and rule; its class is the experiment's | Before phase 4; without it a rule's evidence level cannot rise above its manifest default |
+| Q-05 | Does redaction apply to `run` and `judge` calls, or only to sync, backup, review, and analysis? Section 13 blocks every send of `redacted` data until a redactor has run, so a `redacted` project cannot run an experiment, while `local-only` can; a redactor that rewrites the `run` payload makes the model see a different prompt from the recorded version | Until decided, creating a `redacted` project is disabled, which is safe under N-02 either way; also decides whether `redactor` joins F-30 and in which phase |
