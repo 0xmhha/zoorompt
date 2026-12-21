@@ -393,7 +393,7 @@ runs on SQLite and Postgres (D-07); migrations are plain SQL kept per dialect an
   plugin; when a request's data class differs from the process's, the host restarts it, and its
   state folder is split by data class. A plugin that may receive `local-only` data has no network
   grant and no write scope under a synced folder. Host allow-lists for network are not offered
-  until a host-side proxy enforces them. A `redactor` extension point is reserved (D-10c).
+  until a host-side proxy enforces them. A `redactor` extension point joins F-30 in phase 4 (D-10c, D-12).
 
 ## 13. Data classes and egress (N-01, N-02)
 
@@ -411,8 +411,11 @@ Model calls carry a purpose with a fixed payload; the host sets the purpose (D-1
 | `review` | prompt version, guide set (F-18) | allowed when the author starts it; never from an event |
 | `analyse` (includes F-23 suggestions) | analysis inputs | local model only (N-02) |
 
-Other destinations: `cloud` never receives `local-only` (D-07, D-10c). `redacted` data is sent
-nowhere until a redactor has run and succeeded (fail-closed, D-10c). A model counts as local only
+Other destinations: `cloud` never receives `local-only` (D-07, D-10c). `redacted` data follows
+the `local-only` rules wherever `local-only` may go, unredacted. Where `local-only` may not go and
+`shareable` may (cloud, external `analyse`, cross-provider `judge`, `plugin:<id>` with network or
+synced-folder writes, exports for sharing), only the output of a redactor that ran and succeeded
+is sent; with no redactor, or on its failure, the send is refused (D-12). A model counts as local only
 if the address actually dialled is loopback (`127.0.0.0/8`, `::1`), checked in the transport's
 dial hook, with redirects refused (D-10d). Backups follow section 14.
 
@@ -443,7 +446,9 @@ Records sync by ID: push sends rows the cloud lacks, pull fetches rows the machi
 never updated, so there are no conflicts except `status` columns, which take the latest event.
 Blobs go to object storage under their hash. Supabase is configured with a Postgres URL and S3
 keys from the keychain. Row Level Security is required on every table; the sync refuses to run if
-`pg_class.relrowsecurity` is false for any of them.
+`pg_class.relrowsecurity` is false for any of them. Redacted copies have their own content
+hashes, so how `redacted` data syncs (for example, publish-only snapshots) is defined before
+phase 6 (D-12).
 
 ## 16. Risks
 
@@ -463,4 +468,4 @@ keys from the keychain. Row Level Security is required on every table; the sync 
 | Q-02 | Which destinations `local-only` data may reach | Closed by D-10a to D-10f |
 | Q-03 | Does `controlled` mode (`--bare` with an API key) honour `ANTHROPIC_BASE_URL`? If it does, controlled runs also go through the capture proxy | Checked in phase 0; decides whether the system prompt sent in controlled mode is recorded or only known |
 | Q-04 | Where F-34 evidence links between a lint rule and experiments are stored, and how "reproduced across models" is counted. Candidate: an append-only `rule_evidence` table keyed by plugin, plugin commit, and rule; its class is the experiment's | Before phase 4; without it a rule's evidence level cannot rise above its manifest default |
-| Q-05 | Does redaction apply to `run` and `judge` calls, or only to sync, backup, review, and analysis? Section 13 blocks every send of `redacted` data until a redactor has run, so a `redacted` project cannot run an experiment, while `local-only` can; a redactor that rewrites the `run` payload makes the model see a different prompt from the recorded version | Until decided, creating a `redacted` project is disabled, which is safe under N-02 either way; also decides whether `redactor` joins F-30 and in which phase |
+| Q-05 | Does redaction apply to `run` and `judge` calls, or only to destinations `local-only` may not reach? | Closed by D-12 |
