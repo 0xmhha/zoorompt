@@ -1,0 +1,416 @@
+# zoorompt design
+
+Status: draft for review (2026-12-15). Implements [`01-requirements.md`](01-requirements.md);
+decisions are cited as `D-nn` from [`00-decisions.md`](00-decisions.md). Plugin details are in
+`04-plugin-api.md`; this document fixes only what the core needs from plugins.
+
+Facts marked *(checked)* were verified on this machine on 2026-12-15 (Claude Code 2.1.347,
+Antigravity CLI `agy` 1.5.26) or read from an existing trace. Facts marked *(docs)* come from vendor
+documentation and were not run. Everything else is design.
+
+## 1. Components
+
+```
+                 browser / Electron (later)
+                         | HTTP + WebSocket, 127.0.0.1, token
++------------------------v-------------------------------------------+
+| zoorompt (one Go binary)                                           |
+|  api        REST + WS, serves the bundled React UI                 |
+|  engine     experiments: schedule, interleave, cost cap, cancel    |
+|  runners    claudecode, claudeapi (core); codex, antigravity later |
+|  capture    local recording proxy for the system prompt (5.3)      |
+|  trace      normalise runner output into behaviour events          |
+|  grade      graders, verdicts, statistics                          |
+|  review     guide composition, reviewer sessions                   |
+|  analyse    lenses, analyses, claims, suggestions                  |
+|  store      SQLite (records) + blob folder (content-addressed)     |
+|  egress     the only path to the network; checks data class        |
+|  plugins    host: spawn, JSON-RPC over stdio, permissions, events  |
+|  backup     snapshot, compress, encrypt, copy                      |
+|  sync       Postgres + S3-compatible storage (phase 6)             |
+|  secrets    OS keychain                                            |
++--------------------------------------------------------------------+
+        | child processes                     | child processes
+   claude / codex / agy (one per run)    plugin processes
+```
+
+Go packages follow the boxes (`internal/api`, `internal/engine`, ...). OS-specific code (keychain,
+iCloud path, file permissions, plugin sandbox) sits behind interfaces in `internal/osx` with a
+`darwin` implementation only (D-08). Dependencies stay CGO-free (N-06): `modernc.org/sqlite`,
+`jackc/pgx`, `zalando/go-keyring` (calls `/usr/bin/security` on macOS), `filippo.io/age`.
+
+Data folder: `~/Library/Application Support/zoorompt/` (`zoorompt.db`, `blobs/`, `runs/`,
+`plugins/`, `logs/`), mode 0700. It is never inside a git repository; the binary refuses a data
+folder that `git rev-parse` resolves (N-07).
+
+## 2. Local server security (N-03)
+
+1. Listen on `127.0.0.1:<random free port>`. Never `0.0.0.0`, never `localhost` (it can resolve to
+   `::1` or be remapped).
+2. A 256-bit token is generated per launch and written to `<data>/session.json` (mode 0600) with the
+   port. The binary opens the UI at `http://127.0.0.1:<port>/#token=<token>`; the fragment is not
+   sent to the server or written to history by most browsers' referrer logic. The UI moves it into
+   memory and clears the fragment.
+3. Every request needs `Authorization: Bearer <token>`. The WebSocket sends the token in its first
+   message; the server closes the socket if it is missing or wrong within 2 seconds.
+4. `Host` must be `127.0.0.1:<port>` (blocks DNS rebinding). `Origin`, when present, must be
+   `http://127.0.0.1:<port>`; requests with another Origin are refused (blocks cross-site requests
+   from pages the user has open).
+5. No CORS headers are ever sent. Responses carry `Cache-Control: no-store`.
+6. The Electron shell (later) reads `session.json` and passes the token the same way.
+
+## 3. Prompt versions and change units
+
+### Content addressing (F-01)
+
+A prompt version is a file or a folder. Its ID is `sha256` of a manifest: one line per file,
+sorted by path, `path\tmode\tsha256(bytes)`. Bytes are hashed as they are, without normalising
+line endings, because a format change is itself something to test. Each file body is a blob.
+`.git/`, `.DS_Store`, and any folder named `private` are skipped and listed in the import report.
+
+### Change units (F-02)
+
+Units are computed from the text, per file, in three passes:
+
+1. **Blocks.** Markdown is parsed into blocks: front matter keys, headings, paragraphs, list items,
+   table rows, code blocks. Blocks of A and B are aligned by an LCS over their normalised hashes
+   (whitespace collapsed). A block found at another position with the same hash is `reorder`.
+   Same normalised text with different bytes (indentation, markup, punctuation spacing) is
+   `format`.
+2. **Sentences.** Inside an aligned block whose text changed, sentences are split (rules for
+   English and Korean: `.`, `?`, `!`, `다.`, `요.`, line ends in lists) and aligned again.
+3. **Words.** Inside an aligned sentence pair, a word diff gives `modify` at word scope when at most
+   three words changed; otherwise the sentence is `modify` at sentence scope.
+
+Each unit stores: kind (`add`, `remove`, `modify`, `reorder`, `format`), scope (`word`, `sentence`,
+`structure`), file, A range, B range, A text hash, B text hash. Sentence hashes let F-24 search a
+sentence's history across experiments.
+
+## 4. Cases and graders (F-04)
+
+A case is a user message, input files, and graders. The `claude plugin eval` folder format is
+imported as it is; its graders map to:
+
+| Grader kind | Checks |
+|---|---|
+| `file` | a file exists, matches a glob, size range |
+| `regex` | a pattern in a written file or the final reply, with `must` or `must_not` |
+| `behaviour` | a behaviour event exists or not, for example no `install_attempt` (section 7) |
+| `llm` | a judge model answers a rubric question; judge model and effort are recorded |
+| `plugin` | a grader plugin returns pass, fail, or error with a reason |
+
+Input files are copied into the run's working folder before the run. Inputs may come from a
+project folder; the import refuses any path with a `private` segment.
+
+## 5. Runs
+
+### 5.1 Runner interface
+
+```go
+type Runner interface {
+    Name() string
+    Version(ctx context.Context) (string, error)   // pinned per experiment
+    Capabilities() Capabilities
+    Prepare(ctx context.Context, spec RunSpec) (Prepared, error) // temp home, workdir, skill install
+    Run(ctx context.Context, p Prepared, sink EventSink) (RunResult, error)
+}
+
+type Capabilities struct {
+    ReplaceSystemPrompt bool // controlled mode (D-04)
+    CaptureSystemPrompt bool // harness mode can record what was sent (5.3)
+    NoPersistence       bool // session not written, or written only into the temp home
+    ReportsModel        bool // trace names the model that answered (F-07)
+    ReportsCost         bool // trace has a cost; otherwise tokens x price table
+    ReportsLoaded       bool // trace lists the skills, plugins, tools, MCP servers loaded (F-05)
+    SkillInstall        string // "plugin-dir", "workdir-skills", "home-install"
+}
+```
+
+`RunSpec` holds the prompt version folder, case, model, effort, harness mode, the system prompt for
+controlled mode, allowed tools, declared MCP servers, timeout, and the slot (5.4). `RunResult` holds
+exit status, final reply, written files, usage, cost, answered models, the loaded list, and the
+blob IDs of the raw trace and stderr. Runners are trusted core code (F-32): `EventSink` is
+write-only from the runner to the engine, and nothing else can write to a running process.
+
+### 5.2 Claude Code runner
+
+Command, per run *(flags checked in `claude --help` 2.1.347)*:
+
+```
+claude -p <message> --output-format stream-json --verbose
+  --model <model> --effort <effort>            # never --fallback-model (F-07)
+  --plugin-dir <prompt version folder>
+  --setting-sources ""                         # no user, project, or local settings
+  --strict-mcp-config --mcp-config <declared or empty>
+  --no-session-persistence
+  --permission-mode dontAsk --allowedTools <declared>
+  [controlled] --bare --system-prompt-file <file>
+cwd = <slot workdir>
+env = only PATH, HOME=<temp home>, CLAUDE_CONFIG_DIR=<temp home>/.claude, TMPDIR=<temp>,
+      the auth variable, ANTHROPIC_BASE_URL=<capture proxy> (harness mode)
+```
+
+The environment is built from an empty map, never inherited, so no variable from the author's
+shell reaches the run.
+
+What the trace gives *(checked in a stream-json trace from Claude Code 2.1.345)*:
+
+| Need | Field |
+|---|---|
+| What was loaded (F-05) | `system/init`: `skills`, `plugins`, `tools`, `mcp_servers`, `memory_paths`, `cwd`, `model`, `claude_code_version` |
+| Model that answered (F-07) | `assistant.message.model` on every turn; `result.modelUsage` keys |
+| Cost, tokens, time (F-10) | `result.total_cost_usd`, `usage`, `duration_ms`, `num_turns` |
+| Denied commands (F-12) | `result.permission_denials`, tool results with `is_error` |
+
+The same trace shows a gap: a run made with `--plugin-dir` alone listed 19 skills, 3 built-in
+plugins, and the plugin under test. Bundled skills such as `dataviz` and `deep-research` were
+loaded. The hr-skill-lite experiments therefore ran with harness skills present, so R1 is not met
+by `--plugin-dir` alone.
+
+**Isolation check (replaces the self-report check of F-05).** Before grading, the engine compares
+`system/init` with the experiment's allow-list: the plugin under test plus the harness's own
+built-ins, recorded once per experiment as part of the environment. Anything else loaded (a user
+plugin, a CLAUDE.md in `memory_paths`, an MCP server, a different `cwd`) fails the run as an
+environment failure. In `harness` mode the built-ins are part of the harness being measured and
+are allowed; in `controlled` mode `--bare` is used, and whether bundled skills still load under it
+is checked in phase 1 and recorded.
+
+**Constraint found.** `--bare` accepts only `ANTHROPIC_API_KEY` or an `apiKeyHelper` for
+authentication; OAuth and the keychain are not read *(checked, `--help`)*. Controlled mode therefore
+needs an API key, while harness mode can use the author's subscription. See open question Q-01.
+
+### 5.3 What the system prompt was (F-06)
+
+Correction to D-04: `--system-prompt-snapshot` records the system prompt to reuse it on later
+turns of the same conversation; it does not export the prompt *(checked, `--help`)*. It cannot be
+how the tool stores the prompt that was sent.
+
+Design instead: in `harness` mode the runner sets `ANTHROPIC_BASE_URL` to a capture proxy inside
+the zoorompt process, on `127.0.0.1` with a per-run path secret. The proxy forwards each request
+unchanged to the real endpoint and stores, per request, only the `system` field and the `tools`
+list as blobs, plus their hashes in the run record. It never stores headers, so credentials are not
+written anywhere. The proxy passes streaming responses through without buffering.
+
+If the harness ignores `ANTHROPIC_BASE_URL` for the auth in use, the run records
+`system_prompt_hash = unknown` and the fingerprint says so; the experiment still runs. This is
+verified in phase 1.
+
+### 5.4 Slots and the working folder
+
+Paths appear in the harness system prompt (`cwd`, env info) unless they are excluded. The hr-skill-lite
+runs used random temp folders, so A and B saw different paths. Design: the engine keeps N slots
+(N = concurrency). Slot `k` always uses `<data>/runs/slot-k/home` and `<data>/runs/slot-k/work`,
+emptied and recreated before each run, outside any git repository. The A and B runs of the same
+case and repeat use the same slot, one after the other, so their paths are identical. After a run
+the slot's contents are moved to `<data>/runs/<run id>/` and collected (F-10); a `private` folder
+is deleted without being read.
+
+### 5.5 Claude API runner
+
+Calls the Messages API directly with the prompt version's text as the system prompt (always
+`controlled`), no tools unless the case declares them, a fixed `max_tokens`, and the model and
+effort of the experiment. The response's `model` field gives the answering model. This runner
+tests system prompts, not skills.
+
+### 5.6 Codex and Antigravity (F-36)
+
+| Check | Codex CLI *(docs)* | Antigravity CLI `agy` 1.5.26 *(checked, `--help` only)* |
+|---|---|---|
+| Non-interactive mode | `codex exec`; JSONL events with `--json` | `agy -p`; `--output-format stream-json`; also an `acp` stdio server |
+| Model, effort | `-m`; effort through `-c model_reasoning_effort=...` (exec support not confirmed) | `--model`, `--effort low..max` |
+| No persistence | `--ephemeral` | none seen; conversations are saved (`agy conversations clean`) |
+| Isolate user state | `CODEX_HOME=<temp>` relocates config, auth, logs, sessions; `--ignore-user-config` | state in `~/.gemini/antigravity-cli/`; no home flag seen; `--settings` applies settings for one session |
+| Replace system prompt | `model_instructions_file` replaces the built-in instructions | no flag seen |
+| Project instructions | `AGENTS.md` from the git root down to cwd, and from `CODEX_HOME`; no flag to disable, so a temp `CODEX_HOME` and a workdir outside git are needed | not checked |
+| Skill format | folder with `SKILL.md` (`name`, `description`), found in `.agents/skills` from cwd up to the repo root and in `$HOME/.agents/skills` | own plugin format (`plugin.json` at root or `.antigravity-plugin/`); `agy plugin validate` on a Claude Code plugin says `plugin install` converts it |
+| Trace | `thread.*`, `turn.*`, `item.*` (agent message, reasoning, command execution, file change, MCP tool call); `turn.completed` has token usage | stream-json schema not checked (no run made) |
+| Model that answered | not in the documented events | not checked |
+| Cost | not in the stream; tokens x price table | not checked |
+| Sandbox | `--sandbox read-only / workspace-write / danger-full-access` | `--sandbox`, `--mode` |
+
+Conclusion for the interface: both have a non-interactive mode, so neither is review-only. Codex
+fits `Capabilities` with `ReportsModel = false`, `ReportsCost = false`, `SkillInstall =
+"workdir-skills"`; the engine then marks the model as `unverified` instead of failing the run, and
+computes cost from tokens. Antigravity fits with `SkillInstall = "home-install"` and
+`ReplaceSystemPrompt = false`; its isolation (does `HOME=<temp>` move its state?) and trace schema
+are checked in phase 7 before its runner is written. The `Capabilities` fields above exist because
+of these gaps; the verdict screen shows which ones a run lacked.
+
+## 6. Experiments (F-09)
+
+1. **Criteria first.** An experiment stores, before any run: the question, the target cases, the
+   pass line in words, and the decision rule (section 8). The engine refuses to start without them;
+   once a run exists they are read-only (N-04).
+2. **Order.** For case `i` and repeat `r`, the pair runs A then B when `(i + r)` is even, else B
+   then A, on the same slot. This balances order and time of day across arms.
+3. **Environment.** The fingerprint (F-08) is computed once at start and checked on every run:
+   runner, runner version, mode, model, effort, tools, settings hash, allow-list hash, OS version.
+   A run whose fingerprint differs (for example the CLI updated mid-experiment) is an environment
+   failure.
+4. **Cost.** The estimate is the mean cost of past runs with the same runner, model, and case, or a
+   per-model default from a price table, times runs. The cap is checked after each run; when the
+   next pair would exceed it, the experiment pauses and asks.
+5. **Cancel.** Kills the run's process group, marks the run `cancelled`, keeps what was collected.
+
+## 7. Traces and behaviour events (F-12)
+
+Each runner's raw trace is stored as a blob and normalised into events:
+
+| Event | From (Claude Code) |
+|---|---|
+| `tool_call` (tool, input digest) | `assistant` content `tool_use` |
+| `tool_result` (ok or error, output digest) | `user` content `tool_result` |
+| `command` (argv digest) | `Bash` tool calls |
+| `file_read`, `file_write` (path) | `Read`, `Write`, `Edit` calls |
+| `permission_denied` | `result.permission_denials`, sandbox denial messages |
+| `install_attempt` | commands matching `pip`, `npm`, `brew`, `uv`, `go install` |
+| `network_attempt` | `curl`, `wget`, web tools |
+| `skill_load` | `Skill` tool calls |
+
+**Environment failures.** A run is an environment failure, not a prompt failure, when: the
+isolation check failed, the fingerprint differed, the API returned a rate limit or server error,
+the process crashed or timed out without a model turn, or the run failed and its last error event
+is a sandbox or permission denial of a command the case allows. Environment failures are counted
+apart and excluded from the verdict's denominator; the verdict shows how many there were. With
+this rule the two denied-`find` failures of the hr-skill-lite J runs are environment failures
+(F-12 done-when).
+
+## 8. Verdicts (F-11)
+
+Per case, with `k_A`, `k_B` passing runs out of `n_A`, `n_B` valid runs (environment failures
+removed), the 9-4 rule from the handbook, as used by `tools/skill-ab`:
+
+| Condition | Verdict |
+|---|---|
+| all runs pass on both arms | Tie |
+| no run passes on either arm | Hold |
+| `k_A = k_B` otherwise | Tie, unstable |
+| `k_B > k_A` | B wins |
+| `k_A > k_B` | A wins |
+
+The same table is computed per grader. Fisher's exact test (two-sided) is shown per case and per
+grader with its p-value and the run counts, labelled as descriptive because the runs per case are
+few. Adoption line: B may be adopted when no case is "A wins" and every target case is "B wins" or
+a full-pass tie, and no grader outside the change's intent got worse. The tool shows the result of
+the rule; the author decides.
+
+## 9. Guides and review (F-16 to F-19)
+
+- A guide entry is a short rule with its source URL, fetch date, quoted span, and content hash.
+  Layers: `common`, `vendor/<vendor>`, `model/<model>`. A guide set is the list of entry hashes
+  composed for a target model, stored as one record so a review names exactly what it used.
+- A review runs through the Claude API runner (or another runner in `controlled` mode with no
+  tools), in its own process, with the prompt version and the guide set as input. Its records are
+  in tables the run engine never reads; a test asserts that no run's input includes a review blob
+  (F-18).
+- Each finding must cite a guide entry ID and quote the span it rests on; the core checks that the
+  ID exists in the set and the quote occurs in the entry. A finding that fails the check is stored
+  as `uncited`.
+- Cache key: (prompt version, guide set, reviewer model, effort, review lens version).
+
+## 10. Analysis and claims (F-20 to F-24)
+
+- A lens is a versioned record: name, question, input selector (which change units, which runs,
+  which traces), output schema. The first lenses: sentence added, removed, modified; word replaced;
+  reorder; format; behaviour difference; environment failures.
+- An analysis stores lens version, analyser model, effort, inputs (hashes), output, and cost.
+- A claim stores its text, the analysis it came from, the runs it cites, and a status
+  (`hypothesis`, `verified`, `refuted`). Linking a follow-up experiment makes its verdict move the
+  status by a rule set at link time.
+- A suggestion is a new prompt version whose parent is version B and whose origin is the claim or
+  review finding it came from. It is never adopted; "start experiment" fills A and B.
+
+## 11. Data model (R9)
+
+All records are append-only (N-04). IDs are content hashes for content, ULIDs for events.
+
+| Table | Key columns |
+|---|---|
+| `prompt_version` | `id` (manifest hash), `parent_id`, `label`, `kind` (file, skill, plugin), `manifest_blob`, `data_class`, `created_at` |
+| `change` | `id`, `a_version`, `b_version`, `created_at` |
+| `change_unit` | `change_id`, `seq`, `kind`, `scope`, `file`, `a_range`, `b_range`, `a_text_hash`, `b_text_hash` |
+| `sentence` | `text_hash`, `text_blob`, `lang` (for history search) |
+| `environment` | `id` (fingerprint hash), `runner`, `runner_version`, `mode`, `model`, `effort`, `tools`, `settings_hash`, `allow_list_hash`, `os` |
+| `case` | `id` (hash of message, inputs, graders), `suite`, `message_blob`, `inputs_manifest`, `graders_blob` |
+| `experiment` | `id`, `change_id`, `environment_id`, `criteria_blob`, `runs_per_case`, `cost_cap`, `status`, `created_at` |
+| `experiment_case` | `experiment_id`, `case_id`, `is_target` |
+| `run` | `id`, `experiment_id`, `case_id`, `arm`, `repeat`, `slot`, `order`, `status` (passed, failed, env_failed, cancelled), `env_failure_reason`, `system_prompt_hash`, `answered_models`, `cost_usd`, `cost_source`, `tokens_in`, `tokens_out`, `duration_ms`, `started_at` |
+| `run_artifact` | `run_id`, `kind` (trace, reply, stderr, file, system_prompt, loaded_list), `path`, `blob` |
+| `grader_result` | `run_id`, `grader_id`, `result`, `reason`, `judge_model`, `judge_effort` |
+| `behaviour_event` | `run_id`, `seq`, `kind`, `subject`, `detail_hash`, `is_error` |
+| `verdict` | `experiment_id`, `case_id`, `grader_id` (null for the case), `k_a`, `n_a`, `k_b`, `n_b`, `env_failures`, `result`, `fisher_p` |
+| `vote` | `experiment_id`, `case_id`, `pair`, `shown_first`, `choice`, `voter`, `at` |
+| `guide_entry` | `hash`, `layer`, `source_url`, `fetched_at`, `quote`, `text_blob` |
+| `guide_set` | `id`, `target_model`, `entry_hashes` |
+| `review` | `id`, `version_id`, `guide_set_id`, `model`, `effort`, `lens_version`, `output_blob`, `cost_usd` |
+| `review_finding` | `review_id`, `seq`, `range`, `severity`, `entry_hash` or `uncited`, `message`, `fix_version_id` |
+| `lens` | `name`, `version`, `definition_blob` |
+| `analysis` | `id`, `experiment_id`, `lens`, `lens_version`, `model`, `effort`, `inputs_hash`, `output_blob`, `cost_usd` |
+| `claim` | `id`, `analysis_id`, `text`, `cited_runs`, `status`, `followup_experiment_id` |
+| `plugin` | `id`, `source`, `commit`, `manifest_blob`, `granted_permissions`, `installed_at` |
+| `audit` | `seq`, `at`, `actor`, `action`, `target`, `destination` (every egress and install) |
+
+Blobs live in `blobs/<first 2 hex>/<sha256>`, written to a temp file and renamed. The same schema
+runs on SQLite and Postgres (D-07); migrations are plain SQL kept per dialect and tested on both.
+
+## 12. Plugins and events (F-28 to F-34)
+
+- The host starts each plugin as a child process with a minimal environment and talks JSON-RPC 2.0
+  over stdio. Diagnostics use the LSP `Diagnostic` shape. Full API in `04-plugin-api.md`.
+- The host enforces what it hands out: a plugin receives only events it subscribed to and whose
+  data class its grant allows, and only the blobs referenced by that event. Network and file
+  permissions are also enforced at the OS level with a `sandbox-exec` profile on macOS; that tool
+  is deprecated by Apple, so this layer is best-effort and is tested on every macOS update
+  (risk R-03).
+- Events and what they carry: `prompt.changed` (text, to deterministic linters only, no network
+  grant allowed), `prompt.saved` (version ID), `experiment.before` (experiment, read-only),
+  `run.completed` (run record and artifacts, after the process has exited), `experiment.completed`,
+  `analysis.completed`, `backup.scheduled`. No event is sent while a run is in progress (F-32).
+- Fixes from formatters and reviewers come back as text edits; accepting one creates a prompt
+  version, never an edit in place (F-33).
+
+## 13. Data classes and egress (N-01, N-02)
+
+All network access goes through `egress.Send(dest, payload, classes)`. `dest` is one of
+`model_provider:<name>`, `cloud`, `backup:<target>`, `plugin:<id>`. The rule table is in one file
+and has a test per row. Every call writes an `audit` row. The rule for `local-only` data and model
+providers is open (Q-02).
+
+## 14. Backup (F-26)
+
+1. Snapshot with SQLite's `VACUUM INTO` to a temp file (consistent while the app runs).
+2. Pack the snapshot and the blob folder into a tar stream, compress with zstd, encrypt with age
+   (X25519 recipient; the identity lives in the keychain and is printed once as a recovery code).
+3. Copy to a target: the iCloud Drive folder (`~/Library/Mobile Documents/com~apple~CloudDocs/zoorompt/`),
+   the Google Drive desktop folder, or the Drive API with the `drive.file` scope. Blobs already in
+   the previous backup are skipped by hash (incremental after the first).
+4. Restore test: restore into a temp folder, compare record counts per table and blob hashes, and
+   record the result. A backup without a passed restore test is shown as unverified.
+
+Because backups are encrypted on the machine, the targets see only ciphertext; whether that is
+allowed for `local-only` data is part of Q-02.
+
+## 15. Cloud sync (F-27, phase 6)
+
+Records sync by ID: push sends rows the cloud lacks, pull fetches rows the machine lacks; rows are
+never updated, so there are no conflicts except `status` columns, which take the latest event.
+Blobs go to object storage under their hash. Supabase is configured with a Postgres URL and S3
+keys from the keychain. Row Level Security is required on every table; the sync refuses to run if
+`pg_class.relrowsecurity` is false for any of them.
+
+## 16. Risks
+
+| ID | Risk | Handling |
+|---|---|---|
+| R-01 | A harness update changes the system prompt between A and B | Version pinned per experiment; fingerprint check per run (section 6, item 3) |
+| R-02 | The capture proxy may not work with subscription auth | Record `unknown`; check in phase 1 (5.3) |
+| R-03 | `sandbox-exec` is deprecated | Host-side enforcement is the primary control; OS layer tested per macOS update |
+| R-04 | The 9-4 rule and Fisher's test on 3 to 5 runs per case have little power | Show counts and p-values together; never a single "significant" badge |
+| R-05 | Bundled harness skills affect results in `harness` mode | Recorded in the allow-list and fingerprint; `controlled` mode measures without them |
+
+## 17. Open questions
+
+| ID | Question | Why it matters |
+|---|---|---|
+| Q-01 | Authentication for `controlled` mode: `--bare` needs an API key | Without a key, controlled mode is not available, or it runs without `--bare` and loads harness skills |
+| Q-02 | Which destinations `local-only` data may reach: N-01 allows model calls the author starts, N-02 forbids sending it to an analyser model; runs themselves send the prompt and case to the model provider | The egress rule table (section 13) cannot be written until this is settled |

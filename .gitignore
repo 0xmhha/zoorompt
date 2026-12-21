@@ -1,0 +1,23 @@
+# N-07: the repository holds no raw data, databases, backups, or results.
+# The data folder lives outside any git repository (02-design.md section 1);
+# these patterns are a second guard.
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-*
+blobs/
+runs/
+backups/
+results/
+exports/
+*.age
+*.tar.zst
+
+# N-08: secrets never live in files.
+.env
+.env.*
+
+# OS
+.DS_Store
