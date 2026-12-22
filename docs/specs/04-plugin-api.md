@@ -1,16 +1,16 @@
 # zoorompt plugin API
 
-Status: draft for review (2026-12-21); cites D-01 to D-15.
-Implements [`01-requirements.md`](01-requirements.md) (`F-28` to `F-34`, `N-02`) and
+Status: draft for review (updated 2026-12-22); cites D-01 to D-15 (approved) and D-16 to D-18 (open).
+Implements [`01-requirements.md`](01-requirements.md) (`F-28` to `F-34`, `F-41`, `F-49`, `N-02`, `N-11`, `N-12`) and
 [`02-design.md`](02-design.md) (sections 11, 12, 13). Decisions are cited as `D-nn` from
 [`00-decisions.md`](00-decisions.md).
 
 This specification fixes:
-1. the plugin manifest, catalog discovery metadata, and installation provenance (`F-28`, `F-41`, `D-06`),
-2. the permission, data-class isolation, and process-restart model (`N-01`, `N-02`, `D-10e`, `D-12`, `F-31`),
-3. the stdio JSON-RPC 2.0 transport, framing, lifecycle, timeouts, progress, and cancellation (`F-29`),
+1. the plugin manifest, catalog discovery metadata, Security Guard & trust tiers, and installation provenance (`F-28`, `F-41`, `F-49`, `D-06`, `D-17`),
+2. the permission, data-class isolation, redaction, and process-restart model (`N-01`, `N-02`, `D-10e`, `D-12`, `F-31`),
+3. the stdio JSON-RPC 2.0 transport, framing, pre-spawn integrity verification, lifecycle, timeouts, progress, and cancellation (`F-29`, `F-49`),
 4. every extension point contract, including `redactor` and reserved `tutorialPack` (`F-30`, `F-32`, `F-45`, `D-12`),
-5. the LSP-shaped diagnostic, candidate-fix, and declarative UI contribution formats (`F-29`, `F-33`, `F-34`, `F-41`).
+5. the LSP-shaped diagnostic, security-scanned candidate-fix, and declarative UI contribution formats (`F-29`, `F-33`, `F-34`, `F-41`, `N-11`).
 
 ---
 
@@ -19,12 +19,13 @@ This specification fixes:
 Every external plugin runs as a **separate child process** spawned by `internal/plugins`.
 
 - **No in-process plugins**: Plugins may be written in any language (Go, Python, TypeScript/Node, Rust, etc.) as long as they speak JSON-RPC 2.0 over `stdin`/`stdout`.
+- **Pre-spawn integrity & trust check (`F-49`, `D-17`)**: Before every spawn, the host verifies the plugin is neither `revoked` nor `quarantined` and recomputes the installed directory's `tree_sha256`. Any tampering immediately blocks execution with `-32008 IntegrityCheckFailed`, quarantines the plugin, and appends an `audit` row.
 - **One process per plugin, split by data class (`D-10e`)**: The host runs at most one active process per installed plugin at a time, bound to a single `data_class` (`shareable`, `redacted`, or `local-only`). Whenever a request or event arrives with a `data_class` different from the running process's bound class, the host cleanly shuts down (`shutdown` → `exit`) and restarts the plugin process bound to the new class before dispatching the request.
 - **State folder split by data class (`D-10e`)**: `ZOOROMPT_DATA_DIR` is set to `<data>/plugins/<id>/state/<data_class>` (mode `0700`) so disk state never mixes across data classes.
 - **Clean environment**: The host builds `cmd.Env` from an empty map and passes only `PATH` (minimal system path), `HOME=<plugin-temp-dir>`, `TMPDIR=<plugin-temp-dir>`, `ZOOROMPT_PLUGIN_ID`, `ZOOROMPT_API_VERSION=1`, `ZOOROMPT_DATA_CLASS=<data_class>`, and `ZOOROMPT_DATA_DIR=<data>/plugins/<id>/state/<data_class>`. No user shell variables or API keys are inherited (`N-08`).
 - **Zero-secret rule**: Plugins never receive LLM API keys, OAuth tokens, or cloud credentials. Any LLM call a plugin is permitted to make goes through the host reverse-RPC `host/requestLlmCall`, which routes through `internal/egress` (deriving `data_class` and `purpose` on the host, checking cost cap, reading Keychain, and writing an `audit` row).
-- **OS sandbox (best effort, macOS first — `D-08`, `R-03`)**: On macOS, `internal/osx` wraps plugin execution with a generated `sandbox-exec` Seatbelt profile restricting filesystem reads/writes to the plugin install directory, its active `<data_class>` state directory, and any explicitly granted file scopes, and denying network sockets unless `permissions.network.allowed == true`. Because `sandbox-exec` is deprecated, **host-side enforcement is always the primary control**.
-- **Trust boundary for runners (`F-32`)**: Runners (`claudecode`, `claudeapi`, later `codex`, `antigravity`) are compiled-in trusted core extensions implementing the Go `Runner` interface (`02-design.md` §5.1). External plugins cannot register as runners in v1 and cannot inspect or inject input into an in-progress run.
+- **Resource caps & OS sandbox (best effort, macOS first — `D-08`, `R-03`, `N-12`)**: The host enforces OS resource caps (`rlimit` CPU/memory/FD) and per-request reverse-RPC rate limits (`-32009 RateLimitExceeded`). On macOS, `internal/osx` wraps plugin execution with a generated `sandbox-exec` Seatbelt profile restricting filesystem reads/writes to the plugin install directory, its active `<data_class>` state directory, and any explicitly granted file scopes, and denying network sockets unless `permissions.network.allowed == true`. Because `sandbox-exec` is deprecated, **host-side enforcement is always the primary control**.
+- **Trust boundary for runners (`F-32`)**: Runners (`claudecode`, `claudeapi`, Phase 4 `ollama`, Phase 7 `openai`, `codex`, `antigravity`) are compiled-in trusted core extensions implementing the Go `Runner` interface (`02-design.md` §5.1). External plugins cannot register as runners in v1 and cannot inspect or inject input into an in-progress run.
 
 ---
 
@@ -51,17 +52,18 @@ sequenceDiagram
     participant Host as zoorompt Host (internal/plugins)
     participant Plug as Plugin Process (bound to data_class)
 
-    Host->>Plug: spawn (clean env, ZOOROMPT_DATA_DIR=.../state/<data_class>, sandbox)
+    Host->>Host: Verify trust tier, non-revoked, and tree_sha256 integrity (-32008)
+    Host->>Plug: spawn (clean env, rlimit, ZOOROMPT_DATA_DIR=.../state/{data_class}, sandbox)
     Host->>Plug: request "initialize" { apiVersion, pluginId, dataClass, grantedPermissions }
     Plug-->>Host: result { name, version, capabilities, extensionPoints }
     Host->>Plug: notification "initialized" {}
 
     loop Active Session (same data_class)
-        Host->>Plug: request "<extPoint>/<method>" (per-method timeout)
-        opt Optional Progress (reviewer / lens)
+        Host->>Plug: request "{extPoint}/{method}" (per-method timeout)
+        opt Optional Progress (reviewer / lens / grader / storage)
             Plug->>Host: notification "$/progress" { token, message, percentage?, spentUsd? }
         end
-        opt Reverse Host RPC (only inside an active request)
+        opt Reverse Host RPC (only inside an active request, rate-limited)
             Plug->>Host: request "host/readBlob" or "host/requestLlmCall"
             Host-->>Plug: result (host-derived data_class & purpose, egress & ACL checked)
         end
@@ -156,8 +158,28 @@ Every plugin root directory must contain `zoorompt-plugin.json`.
    - Local directory path — copied or linked with manifest content hash recorded in `plugin.manifest_blob`.
    - Git repository URL **strictly pinned to a full 40-character hexadecimal commit SHA** (`https://...#<40-hex-sha>` or `--commit <40-hex-sha>`). Unpinned URLs, branch names (`main`), or mutable tags (`v1.0.0`) are **refused**.
 2. **Reserved provenance fields (`D-06`)**: `publisher` (`string | null`) and `signature` (`{ algorithm, publicKeyId, value } | null`) are schema-validated if present and reserved for a future signed registry without bumping `apiVersion`.
-3. **Approval gate**: Installation displays every requested permission (`network.allowed`, `files.read`, `files.write`, `llmCalls`, `dataClasses`, `events`) and requires explicit author approval before saving `plugin.granted_permissions`.
-4. **Upgrade re-approval**: Any upgrade that expands permissions (enabling network, widening `files`, raising `maxUsdPerCall`, adding a `dataClass` or `event`) blocks activation until re-approved.
+3. **Approval gate**: Installation displays the Install Guard Risk Report (§3.3) plus every requested permission (`network.allowed`, `files.read`, `files.write`, `llmCalls`, `dataClasses`, `events`) and requires explicit author approval before recording `plugin_review` and saving `plugin.granted_permissions`.
+4. **Upgrade re-approval**: Any upgrade that expands permissions (enabling network, widening `files`, raising `maxUsdPerCall`, adding a `dataClass` or `event`) or changes `tree_sha256` blocks activation until re-scanned and re-approved.
+
+### 3.3 Install Guard static security scanner (`F-49`, `N-12`, `D-17`)
+
+Before the permission approval screen opens, `internal/plugins/install` runs deterministic checks and stores `scan_report_blob` in `plugin_review`:
+
+1. **Manifest invariants**: Enforces all §4.1 hard invariants (hard block on violation).
+2. **Entrypoint & path containment**: Rejects `..`, symlink escapes outside plugin root, shell wrapper invocations (`sh -c`, `bash -c`, `cmd /c`, `eval`), and unexpected executables.
+3. **Suspicious indicator scan**: Scans plugin scripts/sources for direct network imports/calls when `network.allowed == false`, sensitive path access (`~/.ssh`, `~/.aws`, `~/.claude`, Keychain `security` CLI), obfuscated execution (`base64 -d | sh`, dynamic `exec`), and undeclared binaries, classifying findings as `block` (hard refusal) or `warn` (Risk Report).
+4. **Integrity digest lock**: Computes canonical `tree_sha256` across all plugin files and locks it in `plugin.tree_sha256` for pre-spawn verification (§1).
+
+### 3.4 Trust tiers & Security Review workflow (`F-49`, `D-17`)
+
+| Trust Tier | Criteria | Allowed Capabilities |
+|---|---|---|
+| `core` | Compiled-in Go extensions (`internal/runners`) | Trusted runner execution (`F-32`) |
+| `verified` | Signed by trusted publisher (`publisher`/`signature`) + passed registry review + not revoked | Full declared permissions subject to author approval & `D-10e` |
+| `reviewed-local` | Passed Install Guard (`verdict != block`) + author completed security review checklist (`plugin_review`) + locked `tree_sha256` | Full declared permissions subject to author approval & `D-10e` |
+| `unverified` | Failed review checklist or missing signature/review sign-off | Blocked by default; explicit override allows only `shareable` + `network=false` + `files.write=[]` |
+
+Revoked plugins (author action or future advisory feed) are blocked immediately before spawn and logged in `audit`.
 
 ---
 
@@ -169,9 +191,9 @@ Every plugin root directory must contain `zoorompt-plugin.json`.
 |---|---|
 | **Deterministic linter rule (`F-31`)** | Any plugin subscribed to `prompt.changed` MUST declare `network.allowed == false` and `llmCalls.allowed == false`. Rejected at install time otherwise. |
 | **`local-only` manifest gate (`D-10e`)** | Any manifest listing `"local-only"` in `permissions.dataClasses` MUST declare `network.allowed == false` and MUST NOT declare any `files.write` scope resolving (after symlinks) under a synced/remote path (`~/Library/Mobile Documents`, `~/Library/CloudStorage`, Dropbox, OneDrive, non-local mounts — same check as `02-design.md` §14). Rejected at install time otherwise. |
-| **`storage` plugin gate (`D-10e`)** | A `storage` plugin MUST NOT list `"local-only"` in `dataClasses`; it receives only locally `age`-encrypted archive paths (`02-design.md` §14). |
-| **`redacted` data rule (`D-12`)** | Any `redactor` plugin MUST declare `network.allowed == false` and `llmCalls.allowed == false`. `redacted` data follows the `local-only` rules wherever `local-only` may go (including `host/requestLlmCall` for `judge` to the run's provider and `auth_mode` or a loopback model, author-started `review`, loopback `analyse`; plugins never make `run` calls, `F-32`). It reaches a plugin with `network.allowed == true` or a synced-folder `files.write` scope, or a `host/requestLlmCall` whose destination and purpose `local-only` may not reach, only as the output of a redactor that ran on that payload and succeeded; no redactor, an error, or a timeout fails closed. |
-| **Post-run read-only isolation (`F-32`)** | No event is dispatched while a runner child process is alive. `event/run.completed` fires strictly after process exit, slot collection, and `private/` folder removal. |
+| **`storage` plugin gate (`D-10b`, `D-10e`)** | A `storage` plugin MUST NOT list `"local-only"` in `dataClasses` (it never receives plaintext `local-only` records or blobs). It transfers ONLY locally `age`-encrypted archive paths (`02-design.md` §14), and when a full backup snapshot includes `local-only` projects, the host enforces the `D-10b` author consent + confirmed recovery code gate before calling `storage/push`. |
+| **`redacted` data rule (`D-12`)** | Any `redactor` plugin MUST declare `network.allowed == false` and `llmCalls.allowed == false`. `redacted` data follows the `local-only` rules wherever `local-only` may go (including `host/requestLlmCall` for `judge` to the run's provider and `auth_mode` or a loopback model, author-started `review`, loopback `analyse`; plugins never make `run` calls, `F-32`). Before dispatching any `redacted` request, event, or `host/requestLlmCall` to a plugin with `network.allowed == true` or a synced-folder `files.write` scope (or to a destination/purpose `local-only` may not reach), the host runs `redactor/redact` first and passes ONLY the redacted output/blob hash; no redactor, an error, or a timeout fails closed (`-32007`). |
+| **Post-run read-only & cleaned-trace isolation (`F-32`, `D-10a`)** | No event is dispatched while a runner child process is alive. `event/run.completed` fires strictly after process exit, slot collection, and `private/` folder removal, and exposes ONLY cleaned artifacts (`replyBlob`, `cleanedTraceBlob`, declared `writtenFiles`) — NEVER raw `trace`, `stderr`, or `loaded_list`. |
 | **Push-only scoping & blob ACL (`D-10e`)** | The host pushes everything a call needs in request params. `host/readBlob(hash)` succeeds ONLY for blob hashes explicitly referenced in the currently active request or event delivered to that plugin process. No pull/search RPCs (`host/getChangeUnits`, etc.) exist. |
 | **Host-derived LLM policy (`D-10a`, `D-10e`)** | `host/requestLlmCall` accepts neither `dataClass` nor `purpose`. The host derives both from the active host-to-plugin request, refuses calls outside an active request, and applies `02-design.md` §13 (`D-10a`, `D-10d`). |
 | **Audit logging** | Every install, permission change, `host/requestLlmCall`, and egress authorization appends a row to `audit` (`02-design.md` §11). |
@@ -183,9 +205,9 @@ Events are sent as JSON-RPC notifications (`method: "event/<name>"`) only to plu
 | Event | Trigger | Allowed Subscribers | Payload Summary |
 |---|---|---|---|
 | `event/prompt.changed` | Editor buffer edit (debounced 250 ms) | Deterministic linters only (`network=false`, `llmCalls=false`) | `{ projectId, baseVersionId, file, text }` |
-| `event/prompt.saved` | New immutable `prompt_version` stored | Subscribed plugins permitted for effective `dataClass` | `{ projectId, versionId, parentId, kind, manifestBlob }` |
+| `event/prompt.saved` | New immutable `prompt_version` stored | Subscribed plugins permitted for effective `dataClass` (`redacted` → redacted blob if networked/synced) | `{ projectId, versionId, parentId, kind, manifestBlob }` |
 | `event/experiment.before` | Experiment validated, before first run | Read-only observers | `{ experimentId, projectId, changeId, environmentId, caseIds, runsPerCase, costCap }` |
-| `event/run.completed` | Single run exited & artifacts collected | Post-run graders/observers | `{ runId, experimentId, caseId, arm, status, artifactBlobs, behaviourEventCount }` |
+| `event/run.completed` | Single run exited & artifacts cleaned | Post-run graders/observers (**cleaned artifacts only**) | `{ runId, experimentId, caseId, arm, status, replyBlob, cleanedTraceBlob, writtenFiles, behaviourEventCount }` |
 | `event/experiment.completed` | All runs finished/cancelled & verdicts stored | Analysers/notifiers | `{ experimentId, status, verdictSummary, totalCostUsd }` |
 | `event/analysis.completed` | Analysis & claims stored | Suggestion/notification observers | `{ analysisId, experimentId, lens, lensVersion, claimIds }` |
 | `event/backup.scheduled` | Backup schedule tick | Storage/backup plugins | `{ backupId, target, archivePath, manifestHash }` |
@@ -309,7 +331,7 @@ The host verifies that every `citedRuns` ID belongs to `experimentId` and saves 
 ### 5.8 `storage` — Custom backup backend (`F-26`, `F-30`, `D-10e`)
 
 - **Tables fed**: none (writes `audit` rows via host).
-- **Constraints (`D-10e`)**: Must NOT declare `"local-only"` in `dataClasses`. Receives only `age`-encrypted, `zstd`-compressed archive files produced by `internal/backup` (`02-design.md` §14).
+- **Constraints (`D-10b`, `D-10e`)**: Must NOT declare plaintext `"local-only"` in `dataClasses`. Receives only `age`-encrypted, `zstd`-compressed archive files produced by `internal/backup` (`02-design.md` §14); pushing a full snapshot containing `local-only` projects requires the `D-10b` author consent and confirmed recovery code gate.
 - **Methods**:
   - `storage/push` (`{ "archivePath", "manifestHash", "incremental": true }`) → `{ "remoteRef", "bytesTransferred" }`
   - `storage/pull` (`{ "remoteRef", "destPath" }`) → `{ "manifestHash", "bytesVerified": true }`
@@ -394,7 +416,7 @@ Diagnostics conform to the Language Server Protocol `Diagnostic` object, with zo
 - `severity`: LSP enum (`1` Error, `2` Warning, `3` Information, `4` Hint).
 - `data.citation`: `null` or `{ "uncited": true }` when a reviewer finding lacks a verified guide entry (`F-17`).
 - `data.evidence.level`: `"guide-only"` | `"one-experiment"` | `"reproduced"` (`F-34`). The host computes the level; a level sent by a plugin is never shown above `guide-only`. How evidence links are stored and counted across models is open in `Q-04` (open; candidate agreed for review: append-only `rule_evidence` with `plugin_version_ref` (git commit, or manifest/folder hash for folder installs), `supported_arm`, direction `supports`/`contradicts`/`withdrawn`; only the author links; the host computes the level; re-checked against phase 1 traces and decided before phase 4).
-- `data.candidateFixes`: Applied **only** via the Candidate Diff preview flow (`F-33`).
+- `data.candidateFixes`: Statically scanned for suspicious directives (`N-11`) and applied **only** via the Candidate Diff preview flow (`F-33`).
 
 ### 7.1 Declarative UI contributions (`F-41`)
 
@@ -440,6 +462,8 @@ Commit-pinned plugin catalogs (local JSON or Git-hosted directory) list entries 
 | `-32005` | `InvalidCitation` | Reviewer finding failed guide-set citation verification |
 | `-32006` | `NoActiveRequest` | `host/requestLlmCall` invoked outside an active host-to-plugin request (`D-10e`) |
 | `-32007` | `RedactionFailed` | `redactor/redact` failed, timed out, or refused an unsupported content type; send blocked (fail closed, `D-12`) |
+| `-32008` | `IntegrityCheckFailed` | Pre-spawn `tree_sha256` mismatch or plugin revoked; process blocked and quarantined (`F-49`) |
+| `-32009` | `RateLimitExceeded` | Plugin exceeded reverse-RPC call/log rate limit (`N-12`) |
 
 ---
 
@@ -455,5 +479,6 @@ Every extension point has a sample plugin under `examples/plugins/<extension-poi
    - Switching a plugin from `local-only` to `shareable` restarts the process with a distinct `ZOOROMPT_DATA_DIR`.
    - `host/requestLlmCall` outside an active request returns `-32006`; `host/readBlob` for an unrelated hash returns `-32003`.
 3. **Redacted data test (`D-12`)**: A `redacted` payload reaches a networked plugin only as successful redactor output and is blocked when no redactor is configured or it returns an error or timeout; a `judge` call under `D-10a` receives it unredacted.
-4. **Run isolation test (`F-32`)**: While a mock runner executes, zero run events are emitted; `event/run.completed` arrives only after process exit.
-5. **Candidate-only fix test (`F-33`)**: Accepting a `formatter` or `linter` `candidateFix` creates a new `prompt_version` with `parent_id` pointing to the original version while leaving the original blob untouched.
+4. **Run & cleaned-trace isolation test (`F-32`, `D-10a`)**: While a mock runner executes, zero run events are emitted; `event/run.completed` arrives only after process exit and never exposes raw `trace`, `stderr`, or `loaded_list`.
+5. **Candidate-only fix test (`F-33`, `N-11`)**: Accepting a `formatter` or `linter` `candidateFix` creates a new `prompt_version` with `parent_id` pointing to the original version while leaving the original blob untouched; suspicious shell/exfiltration directives trigger security warnings.
+6. **Install Guard, integrity & `storage` consent tests (`F-49`, `D-10b`, `D-17`)**: Path traversal / `sh -c` entrypoints are rejected at install; post-install file tampering triggers `-32008` and quarantine; revoked plugin refuses spawn; `storage/push` on a snapshot containing `local-only` projects blocks without `D-10b` consent and confirmed recovery code.

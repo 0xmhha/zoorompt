@@ -268,7 +268,7 @@ UI 레이어는 React 18로 작성되지만, **상태와 제어권은 Plugin 시
 ```mermaid
 flowchart LR
     subgraph Storage["Storage Abstraction"]
-        Proxy["WorkspaceProviderProxy<br/>(Pinned EventManager)"]
+        Proxy["WorkspaceProviderProxy (Pinned EventManager)"]
         IDB["IndexedDB / LightningFS"]
         Cloud["CloudWorkspaceProvider"]
         LocalFS["Electron FS / remixd"]
@@ -289,9 +289,9 @@ flowchart LR
 
     subgraph EditorDiff["Editor & Multi-Diff Engine (Monaco)"]
         EdPlugin["Editor Plugin"]
-        Sessions["diffSessions Map<br/>(diff_1, diff_2, ...)"]
-        Split["SplitView State<br/>(leftPath | rightContent)"]
-        Deco["Plugin-Scoped Decorations<br/>(Markers / Highlights / Breakpoints)"]
+        Sessions["diffSessions Map (diff_1, diff_2, ...)"]
+        Split["SplitView State (leftPath | rightContent)"]
+        Deco["Plugin-Scoped Decorations (Markers / Highlights / Breakpoints)"]
         EdUI["Monaco Editor / DiffEditor UI"]
 
         EdPlugin --> Sessions
@@ -334,22 +334,22 @@ Remix가 단순 에디터를 넘어 **검증·디버깅·분석 워크벤치**�
 
 ```mermaid
 flowchart LR
-    Source["Source Files<br/>(Editor / FileManager)"] --> Compiler["Compiler Plugins<br/>(Solidity / Vyper / etc.)"]
-    Compiler -->|"compilationFinished"| ArtBus["CompilerArtefacts<br/>(Central Artifact Store)"]
+    Source["Source Files (Editor / FileManager)"] --> Compiler["Compiler Plugins (Solidity / Vyper / etc.)"]
+    Compiler -->|"compilationFinished"| ArtBus["CompilerArtefacts (Central Artifact Store)"]
 
-    ArtBus -->|"AST + Metadata"| Analyzer["Static Analyzer<br/>(AstWalker + Rule Modules)"]
-    Analyzer -->|"Warnings + Locations"| EdDeco["Editor Annotations<br/>& FileDecorator"]
+    ArtBus -->|"AST + Metadata"| Analyzer["Static Analyzer (AstWalker + Rule Modules)"]
+    Analyzer -->|"Warnings + Locations"| EdDeco["Editor Annotations & FileDecorator"]
 
-    ArtBus -->|"ABI + Bytecode"| Runner["TxRunner & udapp<br/>(Multi-Env Execution)"]
-    Runner -->|"Journal JSON"| Recorder["TransactionsPlugin<br/>(Save & Replay Scenario)"]
+    ArtBus -->|"ABI + Bytecode"| Runner["TxRunner & udapp (Multi-Env Execution)"]
+    Runner -->|"Journal JSON"| Recorder["TransactionsPlugin (Save & Replay Scenario)"]
     Recorder -->|"runScenario()"| Runner
 
-    ArtBus -->|"Compiled Tests"| Tester["remix-tests<br/>(IDE Plugin + CLI)"]
+    ArtBus -->|"Compiled Tests"| Tester["remix-tests (IDE Plugin + CLI)"]
     Tester -->|"assertionEvents"| TestUI["Test Results & LearnEth Grader"]
 
-    Runner -->|"Tx Hash / Trace"| TraceMgr["remix-debug<br/>(TraceManager + CallTree)"]
+    Runner -->|"Tx Hash / Trace"| TraceMgr["remix-debug (TraceManager + CallTree)"]
     ArtBus -->|"SourceMap"| TraceMgr
-    TraceMgr -->|"OffsetToLineColumn + Cost"| StepUI["Step Debugger &<br/>Editor Line Highlight"]
+    TraceMgr -->|"OffsetToLineColumn + Cost"| StepUI["Step Debugger & Editor Line Highlight"]
 ```
 
 ---
@@ -384,31 +384,31 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    User["User / RemixAIAssistant UI"] -->|"prompt / threadId"| Mgr["DeepAgentManager<br/>(Lock / DeferredReinit / ModelManager)"]
+    User["User / RemixAIAssistant UI"] -->|"prompt / threadId"| Mgr["DeepAgentManager (Lock / DeferredReinit / ModelManager)"]
     Mgr --> Agent["DeepAgentInferencer (LangGraph)"]
 
     subgraph MW["Agent Middleware Stack"]
-        M1["RemixDeepAgentMiddleware<br/>(Context Envelope + Cache Breakpoint)"]
+        M1["RemixDeepAgentMiddleware (Context Envelope + Cache Breakpoint)"]
         M2["ContextLeakGuardMiddleware"]
         M3["RemixVisionMiddleware"]
-        M4["DriftMonitorMiddleware<br/>(ToolLoop / Echo / InstructionDrift)"]
+        M4["DriftMonitorMiddleware (ToolLoop / Echo / InstructionDrift)"]
         M1 --> M2 --> M3 --> M4
     end
 
     Agent --> MW
-    Agent --> Harness["HarnessProfiles<br/>(Model-specific Suffix & Tool Rules)"]
-    Agent --> CP["IndexedDBCheckpointSaver<br/>(Thread Persistence)"]
-    Agent --> Obs["Langfuse Callback<br/>(Trace & Cost Observability)"]
+    Agent --> Harness["HarnessProfiles (Model-specific Suffix & Tool Rules)"]
+    Agent --> CP["IndexedDBCheckpointSaver (Thread Persistence)"]
+    Agent --> Obs["Langfuse Callback (Trace & Cost Observability)"]
 
-    MW --> ModelFac["ModelFactory<br/>(OpenRouter / Bedrock / Ollama / BYOK)"]
+    MW --> ModelFac["ModelFactory (OpenRouter / Bedrock / Ollama / BYOK)"]
 
-    Agent --> Gate["ToolApprovalGate<br/>(Human-in-the-Loop)"]
-    Gate --> InternalMCP["RemixMCPServer<br/>(Security -> Validation -> FilePerm -> AuditLog)"]
-    Gate --> ExtMCP["MCPServerManager<br/>(External MCP Servers)"]
+    Agent --> Gate["ToolApprovalGate (Human-in-the-Loop)"]
+    Gate --> InternalMCP["RemixMCPServer (Security -> Validation -> FilePerm -> AuditLog)"]
+    Gate --> ExtMCP["MCPServerManager (External MCP Servers)"]
 
-    InternalMCP --> Handlers["17+ Tool Handlers<br/>(File / Compile / Debug / SkillLoader / UIAutomation)"]
-    InternalMCP --> Providers["Resource Providers<br/>(Project / Compilation / Debug / Context)"]
-    Handlers -->|"plugin.call()"| IDE["Remix Core Plugins<br/>(fileManager / editor / dgit / tests)"]
+    InternalMCP --> Handlers["17+ Tool Handlers (File / Compile / Debug / SkillLoader / UIAutomation)"]
+    InternalMCP --> Providers["Resource Providers (Project / Compilation / Debug / Context)"]
+    Handlers -->|"plugin.call()"| IDE["Remix Core Plugins (fileManager / editor / dgit / tests)"]
 ```
 
 ---
@@ -425,270 +425,77 @@ flowchart TB
 
 ---
 
-## 4. 신규 프로젝트 적용 블루프린트: Prompt & Skill Workbench IDE
+## 4. zoorompt 프로젝트 적용 블루프린트 (정식 스펙 정합안)
 
-사용자가 구상 중인 **Prompt/Skill 작성·실행·버전 History·Diff·영향도 분석·학습 툴**은 Remix의 아키텍처 패턴을 **도메인 엔진 계층만 치환·확장**하는 방식으로 매우 체계적으로 구축할 수 있습니다.
+> **정합성 기준**: 이 섹션은 [`docs/specs/`](../specs/README.md)(확정 `D-01`–`D-15`, 미결 `D-16`–`D-18`, `F-01`–`F-49`, `N-01`–`N-12`) 및 [`zoorompt-diagrams.md`](zoorompt-diagrams.md)를 단일 진실 공급원(SSOT)으로 삼아, Remix의 검증된 IDE 패턴을 **`zoorompt`의 Go 18개 패키지 코어 + React(Vite + CodeMirror 6 + typed reducers + Zod + pnpm, `D-11`) + OS 프로세스 격리 + 35테이블 Append-only + CISO 방어 아키텍처**에 맞춰 선별 매핑합니다.
 
-### 4.1 Remix ↔ Prompt/Skill IDE 모듈 1:1 매핑
+### 4.1 Remix ↔ zoorompt 모듈 1:1 매핑
 
-| 계층 | Remix 모듈 | Prompt/Skill IDE 대응 모듈 | 핵심 설계 변경/확장 포인트 |
+| 계층 | Remix 원본 모듈 | zoorompt 대응 모듈 (`docs/specs/`) | 핵심 채택 및 의도적 아키텍처 전환 |
 |---|---|---|---|
-| **Kernel** | `RemixEngine` + `RemixAppManager` + `remix-api` | `WorkbenchEngine` + `PluginManager` + `@prompt-ide/api` | 경량 Typed RPC/Event Bus + Zod 런타임 스키마 검증(User Rules 준수) + `AbortSignal` 기반 실행 취소 |
-| **Lifecycle** | `AppLifecycle` (XState v5) + `EventGuard` | `AppLifecycle` + `EventGuard` | 그대로 채택 (에디터, 워크스페이스, Git, LLM/Agent Provider, Eval Store 초기화 경합 방지) |
-| **UI Shell** | `Layout`, `SidePanel`, `MainPanel`, `RightSidePanel`, `Terminal` | 동일 4-Zone Workbench Shell | `MainPanel`에 **Prompt Editor / Dual Diff / Matrix Comparison / Trace Inspector** 멀티뷰 탭 지원 |
-| **Storage** | `FileManager` + `WorkspaceProviderProxy` | `WorkspaceService` + `StorageProxy` | 로컬(IndexedDB/Electron FS) ↔ 클라우드 투명 전환. `prompts/`, `skills/*/SKILL.md`, `datasets/`, `evals/`, `.runs/` 표준 디렉토리 규약 |
-| **Versioning** | `DGitProvider` (`isomorphic-git`) | `VersionControlPlugin` (`isomorphic-git`) | 프롬프트/스킬 파일의 모든 변경을 Git 커밋(OID) 또는 자동 스냅샷 브랜치(`exp/*`)로 관리. **Git OID ↔ Run Artifact ID 양방향 링크** |
-| **Diff View** | `Editor` (`diffSessions`, `openSplitView`, `acceptDiff`) | `PromptDiffPlugin` + `OutputDiffPlugin` | **Synchronized Dual Diff**: 상/좌측 Prompt·Skill Diff(v1 vs v2) ↔ 하/우측 LLM Output·Tool Trace·Metric Diff 동시 비교 |
-| **Compiler** | `remix-solidity` + `CompilerArtefacts` | `PromptCompiler` + `PromptArtifactStore` | 템플릿 변수 해석(`{{var}}`), `SKILL.md` frontmatter/리소스 번들링, Prompt AST(섹션·규칙·예시 블록 파싱), 토큰 예산 계산 결과를 중앙 아티팩트로 발행 |
-| **Static Analysis** | `remix-analyzer` + `remix-astwalker` | `PromptLinterPlugin` (AST Visitor 규칙 엔진) | 모호한 지시문, 상충 규칙, 프롬프트 인젝션 취약점, 미선언 변수, 토큰 과다, `SKILL.md` 스키마 오류를 에디터 인라인 마커로 표시 |
-| **Execution** | `udapp` + `txRunner` + `TransactionsPlugin` (Recorder) | `ExecutionRunnerPlugin` + `ScenarioRecorder` | **Multi-Adapter 실행**: 직접 LLM API(OpenAI/Anthropic/Gemini/OpenRouter/Ollama) + **Agent Client**(Claude Code / Codex / Gemini CLI / MCP Host). 멀티턴 대화/툴 호출 시나리오 JSON 저장·재실행 |
-| **Unit Testing** | `remix-tests` (IDE + CLI) | `EvalRunnerPlugin` (IDE + CLI) | 데이터셋 기반 배치 실행 + 결정론적 Assertion(JSON Schema, Regex, Tool Call 검증) + LLM-as-a-Judge 채점. CI/CD용 CLI 동시 지원 |
-| **Debugger** | `remix-debug` (`TraceManager` + `StepManager`) | `TraceDebuggerPlugin` + `ImpactAnalyzerPlugin` | Agent 실행 트레이스(Prompt 주입 → Skill 로드 → Reasoning → Tool Call → Observation → Final Output) 스텝별 재생 + **Prompt 변경 구간과 결과 변화의 영향도(Impact) 역매핑** |
-| **AI & MCP** | `remix-ai-core` (`DeepAgent`, `HarnessProfiles`, `DriftMonitor`, `RemixMCPServer`) | `PromptOptimizerAgent` + `HarnessProfileRegistry` + `DriftMonitor` | 모델/하네스별 실행 매트릭스(A/B/N 비교), 드리프트/루프 감지, 프롬프트 자동 개선 제안(`showCustomDiff` → Accept/Discard) |
-| **Education** | `apps/learneth` + `remix-workshops` + `WalkthroughService` | `PromptAcademyPlugin` + `ReviewPlaybook` | Before/After 버전 Diff 기반 학습 코스("이 제약조건 한 줄이 왜 Tool Loop를 80% 줄였는가") 및 자동 평가 챌린지 |
+| **코어 런타임** | 브라우저 JS `RemixEngine` + 선택적 Electron | **단일 CGO-free Go 바이너리 (`cmd/zoorompt`, 18개 `internal/*`)** + `127.0.0.1` API 전용 React UI (`D-03`, `N-06`) | CLI 에이전트 자식 프로세스 격리, 캡처 프록시, 프로세스 그룹 제어에 Go가 최적 |
+| **UI 쉘 & 에디터** | React 18 + Monaco + XState v5 `AppLifecycle` | **Vite + React + CodeMirror 6(`@codemirror/merge`) + typed reducers + Zod + pnpm (`D-11`)** + 엄격 CSP + Opaque `<iframe sandbox>` (`N-10`) | `go:embed` 경량화, `default-src 'self'` CSP 충돌 제거, LLM HTML 산출물 Stored XSS 차단 |
+| **작성·검증·Diff** | `DGitProvider` + `remix-solidity` + `Editor` `diffSessions` | **`internal/diff`** (Manifest SHA-256 `F-01`, 3-Pass Change Unit `F-02`, Phase 1 임포트 구조 검증 `F-37`, 동기화 v1↔v2 Prompt & 결과/컨텍스트 Diff `F-14`) + Phase 3 토큰/호환성 `linter` | 1바이트·줄바꿈 차이를 불변 해시로 기록하고, 모든 수정 제안은 보안 스캔 후 Candidate-Only(`F-33`, `N-11`)로만 생성 |
+| **빠른 실행 & A/B 실험** | `Remix VM` + `udapp` + `TransactionsPlugin` | **`internal/engine` + `internal/runners`** (신뢰 코어 `F-32`: Claude Code/API Ph1, Ollama Ph4, OpenAI/Codex/Agy Ph7) + Playground `exploratory`(`F-38`, `D-13`) + `scenario` 재생(`F-39`) + 정식 교차 A/B(`F-09`) | 탐색(`exploratory`)·학습(`tutorial`) 실행과 정식 실험(`experiment`)의 Verdict 오염 원천 차단 |
+| **세션 컨텍스트 관리** | `RemixDeepAgentMiddleware` 컨텍스트 봉투 | **`internal/capture` 하드닝 프록시 + `run_context_turn` 원장 (`F-06`, `F-47`, `D-18`)** | 턴별 `system`, `tools`, `messages`, 스킬, 토큰 비중을 헤더 없이 기록하고 실제 API 키는 프록시에서만 아웃바운드 주입 |
+| **시각 디버거** | `remix-debug` (`TraceManager` + `SourceMap`) | **`internal/trace` (6종 `trace_step` + 9종 `behaviour_event`) + 5살도 이해하는 시각 의사결정 타임라인 & A/B 최초 분기점 디버거 (`F-12`, `F-40`)** | 평문 노드-화살표 플로우 + 클릭 상세 드로어 + 프롬프트 Change Unit 하이라이트 |
+| **평가 & 판정** | `remix-tests` (IDE + CLI) | **`internal/grade`** (`file`/`regex`/`behaviour`/논스-격리 무도구 `llm`/`plugin`, 9-4 규칙, 양측 Fisher 검정, 블라인드 투표 `F-04`, `F-11`, `F-13`) | 환경 실패(`env_failed`) 분모 분리 및 LLM Judge 프롬프트 인젝션 방어 (`N-11`) |
+| **가이드·리뷰·분석** | `remix-analyzer` + `harnessProfiles` + `DeepAgent` | **`internal/review`** (3계층 가이드, 격리 무도구 리뷰, `uncited` 검증 `F-16`–`F-19`) + **`internal/analyse`** (데이터 기반 `lens`, Loopback 전용 `local-only`, `claim`, `F-20`–`F-24`) | 런타임 `DriftMonitor` `act` 개입은 실험 오염 방지를 위해 의도적 비채택 |
+| **플러그인 & 보안** | Iframe/Native 플러그인 + `remix-plugins-directory` | **`internal/plugins` (stdio JSON-RPC 2.0)** + 커밋 고정 카탈로그 & 무원격 선언적 `uiCards[]`(`F-41`) + **3계층 보안 가드 & 리뷰(`F-49`, `D-17`)** | Install Guard 정적 스캔, Trust Tiers, 스폰 전 `tree_sha256` 검증(`-32008`), Data-Class 재시작(`D-10e`), Zero-Secret `host/requestLlmCall`, `cleanedTraceBlob` 전용 이벤트 |
+| **배포 & 실클라이언트** | MetaMask 배포 + Sourcify 검증 | **`internal/publish` (`F-42`–`F-44`, `D-14`)**: 크로스벤더 패키징 → `shareable` 전용 GitHub PR/Tag/Release → 기본 읽기전용 확인 + 옵트인 설치/Undo/스모크 테스트 | `slot-k` 실험 환경과 실사용 Agent Client의 물리적 분리 유지 |
+| **인터랙티브 교육** | `apps/learneth` + `remix-workshops` + `WalkthroughService` | **`internal/tutorial` (`F-45`, `F-46`, `D-15`)**: 모델별 선언적 Git 워크샵(`run_kind = tutorial`, 비신뢰 데이터 격리) + `shareable` 실험의 워크샵 내보내기 | 플러그인 자동 설치·`mcp_servers` 금지, `allowedTools` 승인 및 비용 상한(`N-05`) 강제 |
+| **저장소·백업·동기화** | IndexedDB + Gist/Cloud Proxy | **35개 Append-only SQLite/Postgres + Content Blobs (`internal/store`)** + **단일 `internal/egress` 관문** + `age` 백업(`internal/backup`, Tar-Slip 방어) + RLS 동기화(`internal/sync`) | `shareable < redacted < local-only` 래티스(`D-10f`), Fail-Closed `redactor`(`D-12`), 전수 `audit` |
 
 ---
 
-### 4.2 Target Blueprint Diagram (Prompt & Skill Workbench IDE)
+### 4.2 zoorompt 목표 아키텍처 요약 (Diagram 7)
 
-#### Diagram 7: 신규 Prompt & Skill IDE 목표 아키텍처
+전체 Level 1–3 다이어그램, 35개 테이블 ERD, 상태 4종, 케이스별 개별 유즈케이스(`UC-01`–`UC-09`), 시퀀스 8종은 [`zoorompt-diagrams.md`](zoorompt-diagrams.md)를 참고하세요.
 
 ```mermaid
 flowchart TB
-    subgraph Shell["1. Workbench Shell & Views (React + Monaco)"]
-        Explorer["Workspace & Skill Explorer<br/>(prompts/, skills/, datasets/, evals/)"]
-        EditorZone["Center Workspace<br/>- Prompt/Skill Editor (AST Decorated)<br/>- Version Diff View (vA vs vB)<br/>- Split Output & Metric Diff View"]
-        RightPane["Inspector & AI Coach<br/>- Run Parameters & Harness Matrix<br/>- Trace Step Debugger<br/>- Impact Attribution Report"]
-        BottomPane["Eval Matrix / Run History / Streaming Console"]
+    subgraph Shell["1. React Workbench UI (Vite + CodeMirror 6 + Zod + CSP + Opaque iframe sandbox, D-11, N-10)"]
+        EditorZone["프롬프트·스킬 에디터 & 동기화 v1-v2 Diff 스튜디오 (F-03, F-14, F-37)"]
+        DebugZone["Playground · 5살도 이해하는 시각 의사결정 디버거 · 컨텍스트 인스펙터 (F-38, F-40, F-47)"]
+        LifeZone["판정·블라인드 투표 · GitHub 릴리스 · 모델별 튜토리얼 · 선언적 uiCards (F-13, F-41..F-46)"]
     end
 
-    subgraph Kernel["2. Typed Microkernel & Lifecycle"]
-        Bus["PluginEngine (Typed RPC + Pub/Sub + AbortSignal)"]
-        Life["AppLifecycle (XState v5) + EventGuard"]
-        ACL["Permission & Secret Vault<br/>(API Keys / Tool Approval Gate)"]
+    subgraph Gate["2. 로컬 API 보안 경계 (127.0.0.1, 1회용 #code 교환, Host/Origin/Sec-Fetch-Site, No CORS)"]
+        API["internal/api (REST + WS)"]
     end
 
-    subgraph Core["3. Versioned Artifact & Diff Core"]
-        FS["WorkspaceService + StorageProxy<br/>(IndexedDB / Local FS / Cloud)"]
-        VCS["GitVersionService (isomorphic-git)<br/>Commits / Branches / Tags / Blobs"]
-        Compiler["Prompt/Skill Compiler & AST Parser<br/>(Frontmatter + Sections + Variables + Tokens)"]
-        ArtStore["Run & Artifact Store (SQLite / IndexedDB)<br/>Immutable Link: Git OID <-> RunID <-> Trace <-> Scores"]
-        DiffEngine["Diff & Impact Analysis Engine<br/>(Text/AST Diff + Output Semantic/Metric Diff)"]
+    subgraph GoCore["3. 단일 CGO-free Go 바이너리 (18개 internal 패키지)"]
+        Workflow["diff · engine · trace · grade · review · analyse · publish · tutorial"]
+        Runtime["runners (신뢰 코어) · capture (컨텍스트 원장 + 키 주입) · plugins (Install Guard + tree_sha256 + stdio)"]
+        Infra["store (35 Append-only SQLite/PG + Blobs) · egress (단일 관문) · backup (age) · sync (RLS) · secrets · osx"]
     end
 
-    subgraph Exec["4. Execution, Eval & Debug Engines"]
-        Runner["Execution Runner & Scenario Recorder<br/>(Single / Batch / Multi-turn Replay)"]
-        Adapters["Runtime Adapters<br/>- Direct LLM APIs (Anthropic/OpenAI/Gemini/Ollama)<br/>- Agent Clients (CLI / SDK / ACP)<br/>- MCP Tool Servers"]
-        Eval["Eval & Regression Runner (IDE + CLI)<br/>(Deterministic + Schema + LLM-Judge)"]
-        Linter["Static Prompt/Skill Analyzer<br/>(AST Visitor Rule Plugins)"]
-        TraceDbg["Agent Trace Debugger<br/>(Step Timeline + Drift Detector + Rule Attribution)"]
+    subgraph Isolated["4. 격리 실행 프로세스 & 실클라이언트 경계"]
+        RunProc["Slot-k 격리 CLI/API 러너 (빈 env, 더미 키) & 로컬 Loopback Ollama"]
+        PlugProc["외부 stdio 플러그인 (rlimit, sandbox-exec, state/data_class, Zero-Secret)"]
+        LiveClient["실사용 로컬 Agent Client (F-44, slot-k와 완전 분리)"]
     end
 
-    subgraph Learn["5. Learning & Extension Ecosystem"]
-        Academy["Prompt Academy Plugin (LearnEth Pattern)<br/>Git-based Curriculum + Auto-Grading"]
-        ExtPlugins["3rd-Party Plugins (Iframe / MCP)<br/>Custom Evaluators / Custom Judges / Model Adapters"]
-    end
-
-    Shell <--> Bus
-    Bus <--> Core
-    Bus <--> Exec
-    Bus <--> Learn
-    FS --> VCS
-    Compiler -->|"PromptAST + ResolvedBundle"| ArtStore
-    VCS -->|"Commit OID (v1, v2)"| ArtStore
-    Runner --> Adapters
-    Runner -->|"RunSnapshot + Trace"| ArtStore
-    Eval --> Runner
-    Eval -->|"Score Matrix"| ArtStore
-    ArtStore --> DiffEngine
-    VCS --> DiffEngine
-    DiffEngine --> EditorZone
-    DiffEngine --> RightPane
-    Compiler --> Linter
-    Linter --> EditorZone
-    ArtStore --> TraceDbg
-    TraceDbg --> RightPane
+    Shell <--> API <--> Workflow
+    Workflow <--> Runtime
+    Workflow --> Infra
+    Runtime --> Infra
+    Runtime --> RunProc
+    Runtime <--> PlugProc
+    Workflow -.->|"읽기전용 확인 / 옵트인 설치"| LiveClient
 ```
 
 ---
 
-### 4.3 핵심 기능별 상세 설계 전략 (Remix 패턴의 심화 적용)
+### 4.3 단계별 구현 로드맵 연계 (`03-plan.md` Phase 0–7 정합)
 
-#### 전략 1: Git OID와 불변 실행 스냅샷의 결합 (재현 가능한 History 관리)
-Remix의 `DGitProvider`(코드 버전)와 `CompilerArtefacts`(빌드 산출물)를 하나로 엮어 **Content-Addressable Run Provenance** 모델을 구축합니다.
+세부 패키지, 테스트 기준("Done when"), Spike A–F 검증 계획은 [`docs/specs/03-plan.md`](../specs/03-plan.md)에 정의되어 있습니다:
 
-```typescript
-// 모든 실행 결과는 "무엇을(Prompt/Skill Git OID + AST), 어떤 환경에서(Model + Harness + Tools), 어떤 입력으로" 실행했는지 불변 기록
-export interface PromptRunSnapshot {
-  readonly runId: string;                 // UUID
-  readonly gitCommitOid: string;          // isomorphic-git commit SHA (dirty 시 자동 snapshot commit 생성)
-  readonly parentRunId?: string;          // 직전 비교 기준(Baseline) Run ID
-  readonly targetFiles: readonly {
-    readonly path: string;                // e.g. "skills/code-review/SKILL.md"
-    readonly blobOid: string;             // Git blob SHA
-    readonly astSections: readonly PromptSectionNode[]; // 섹션별 라인/컬럼 범위
-  }[];
-  readonly runtime: {
-    readonly adapter: 'llm-api' | 'agent-client' | 'mcp-agent';
-    readonly provider: string;            // e.g. "anthropic", "google", "ollama", "claude-code"
-    readonly modelId: string;
-    readonly harnessProfileId: string;    // Remix harnessProfiles 패턴
-    readonly parameters: Record<string, unknown>; // temperature, seed, reasoning_effort 등
-    readonly mcpServers: readonly string[];
-  };
-  readonly input: {
-    readonly variables: Record<string, unknown>;
-    readonly scenarioId?: string;         // Remix Recorder 패턴 (멀티턴 입력 시나리오)
-  };
-  readonly trace: readonly ExecutionStep[]; // 스텝 디버거용 타임라인
-  readonly output: {
-    readonly finalText: string;
-    readonly structuredOutput?: unknown;
-    readonly toolCalls: readonly ToolCallRecord[];
-    readonly driftFindings: readonly DriftFinding[]; // Remix DriftMonitor 패턴
-  };
-  readonly metrics: {
-    readonly inputTokens: number;
-    readonly outputTokens: number;
-    readonly latencyMs: number;
-    readonly estimatedCostUsd: number;
-  };
-  readonly evalResults?: readonly EvalCaseResult[];
-  readonly createdAt: string;
-}
-```
-
-> [!TIP]
-> **Auto-Snapshot 커밋 전략**: 사용자가 프롬프트를 조금 수정하고 바로 Run을 눌렀을 때 매번 수동 커밋하게 하면 UX가 무너집니다. `isomorphic-git`의 숨김 ref(`refs/snapshots/<timestamp>`)나 자동 WIP 커밋을 백그라운드로 생성해 두면, **단 한 번의 실행도 원본 프롬프트 텍스트가 유실되지 않으며** 언제든 두 Run 간의 정확한 파일 Diff를 복원할 수 있습니다.
-
----
-
-#### 전략 2: Synchronized Version Diff & Impact Analyzer (변경 영향도 분석)
-사용자가 가장 강조한 **"버전별 diff로 어떤 변경을 수행했고, 그 변경이 결과에 어떤 영향을 주었는지 분석·학습"**하기 위한 3계층 Diff 파이프라인입니다.
-
-```mermaid
-flowchart LR
-    subgraph Input["Selected Comparison: Version A (OID_1) vs Version B (OID_2)"]
-        VA["Version A<br/>Prompt/Skill Blob + Run A"]
-        VB["Version B<br/>Prompt/Skill Blob + Run B"]
-    end
-
-    subgraph LayerA["1. Structural Prompt/Skill Diff"]
-        LineDiff["Line/Word Diff<br/>(Monaco DiffEditor)"]
-        ASTDiff["Section/Rule AST Diff<br/>(Added/Removed/Modified Rules,<br/>Frontmatter, Tool Permissions, Examples)"]
-    end
-
-    subgraph LayerB["2. Execution & Output Diff"]
-        OutDiff["Response Text / JSON Structural Diff"]
-        TraceDiff["Agent Trace Diff<br/>(Tool Sequence, Turn Count, Drift Events)"]
-        MetricDiff["Delta Metrics<br/>(Pass Rate, Latency, Tokens, Cost)"]
-    end
-
-    subgraph LayerC["3. Impact Attribution & Learning Summary"]
-        DeltaMatrix["Case-by-Case Regression Matrix<br/>(Fixed / Regressed / Unchanged / Flaky)"]
-        Attr["Causal Attribution Engine<br/>(AST Hunk <-> Failing/Fixed Eval Cases<br/>+ Optional Ablation / Counterfactual Runner)"]
-        Note["Structured Diff Review Note<br/>(Saved to History for Team Learning)"]
-    end
-
-    VA --> LineDiff
-    VB --> LineDiff
-    VA --> ASTDiff
-    VB --> ASTDiff
-    VA --> OutDiff
-    VB --> OutDiff
-    VA --> TraceDiff
-    VB --> TraceDiff
-    VA --> MetricDiff
-    VB --> MetricDiff
-
-    ASTDiff --> Attr
-    OutDiff --> DeltaMatrix
-    TraceDiff --> DeltaMatrix
-    MetricDiff --> DeltaMatrix
-    DeltaMatrix --> Attr
-    Attr --> Note
-```
-
-- **Impact Analysis의 3가지 현실적 기법**:
-  1. **Metric & Regression Delta (결정론적)**: 동일 데이터셋/시나리오에서 v1 대비 v2의 `Pass → Fail (Regression)` 및 `Fail → Pass (Improvement)` 케이스, 툴 호출 횟수 변화, 토큰/지연시간 변화, Drift 발생률 변화를 즉시 수치화.
-  2. **AST Section-level Diff & Ablation Runner (실험적 인과 검증)**: 프롬프트를 Markdown 헤더/XML 태그/YAML frontmatter 단위의 `PromptAST`로 파싱합니다. v1→v2 사이에 3개 섹션(예: `Role`, `Constraints`, `Few-shot`)이 동시에 바뀌었다면, **Ablation Runner**가 각 변경 Hunk를 하나씩만 적용한 중간 실험(`v1 + Hunk1`, `v1 + Hunk2`, `v1 + Hunk3`)을 자동 배치 실행해 **어떤 문구 변경이 실제 성능 향상/회귀의 주원인이었는지 정량적으로 증명**합니다.
-  3. **Semantic Judge Attribution**: 변경된 Hunk 목록 + 회귀/개선된 출력 쌍을 별도 분석 LLM에 전달해 *"제약조건 3번 추가로 인해 JSON 파싱 실패 4건이 해결되었으나, 출력 토큰이 22% 증가함"* 형태의 리뷰 리포트를 생성하고 버전에 태깅합니다.
-
----
-
-#### 전략 3: Agent Client & LLM API 통합 어댑터 (Remix `ModelFactory` + `MCPServerManager` 응용)
-Remix가 `OpenRouter` / `Bedrock` / `Ollama` / `MCP`를 추상화했듯, 실행 엔진은 단일 인터페이스 `ExecutionAdapter` 뒤에 다음을 수용합니다:
-- **Direct LLM API Adapter**: OpenAI / Anthropic / Google Gemini / OpenRouter / Ollama (파라미터 제어, 시드 고정, 토큰/로그프로브 수집).
-- **Agent Client Adapter**: 로컬 CLI/SDK 에이전트(예: Claude Code, Gemini CLI, Codex, LangGraph Agent)를 샌드박스 워크스페이스에서 실행하고, 표준화된 `ExecutionStep` 이벤트 스트림(Thought, Skill Loaded, Tool Call, File Diff, Exit Status)을 수집.
-- **Mock/Replay Adapter**: Remix의 `TransactionsPlugin`처럼 녹화된 툴 응답을 재생해, 외부 API 부작용 없이 프롬프트 변경의 영향만 격리 테스트(Remix `remix-ai-plugin`의 `simulate-only` 철학 적용).
-
----
-
-#### 전략 4: Step-by-Step Agent/Prompt Debugger (Remix `remix-debug` 패턴)
-- Remix 디버거가 EVM Opcode 트레이스의 각 스텝을 Solidity 소스의 정확한 `(line, col)`에 역매핑하듯, Prompt/Skill 디버거는:
-  - 에이전트 실행의 각 스텝(`Turn 1: System+Skill 조립` → `Turn 2: Tool Call` → `Turn 3: Drift 감지` → `Turn 4: Final Answer`)을 타임라인 슬라이더로 탐색.
-  - 각 스텝에서 **실제 LLM에 전송된 정확한 컨텍스트 윈도우(Resolved Prompt + Injected Skills + History)**와 **토큰 점유율**을 인스펙트.
-  - 특정 스텝에서 발생한 실패/드리프트가 프롬프트 또는 `SKILL.md`의 어느 섹션/라인과 관련되는지 에디터 하이라이트로 연동.
-
----
-
-#### 전략 5: 학습 및 체계적 검토 워크플로우 (`LearnEth` + `Walkthrough` 패턴)
-- **Diff Review & Playbook 모드**: 사용자가 과거 버전 히스토리(`v1 → v2 → v3`)를 타임라인으로 넘기며 각 커밋의 **Prompt Diff + Output Diff + Impact Note(배운 점)**를 슬라이드/케이스스터디 형태로 복기.
-- **Interactive Prompt/Skill Workshops (`LearnPrompt`)**: Remix의 `remix-workshops` 형식(`config.yml` + `step/starter.prompt.md` + `step/eval.yaml` + `step/answer.prompt.md`)을 그대로 채택하여, 학습자가 프롬프트를 고치고 `Run Eval`로 자동 채점받으며 프롬프트/스킬 엔지니어링을 체득.
-
----
-
-### 4.4 Remix에서 채택할 패턴 vs 현대화(개선)할 항목
-
-Remix는 10년 가까이 진화한 프로젝트이므로, **검증된 아키텍처 패턴은 적극 채택**하되 **레거시 부채는 의도적으로 제거**해야 합니다.
-
-| 구분 | 채택할 Remix 검증 패턴 | 신규 프로젝트에서 현대화/개선할 항목 |
-|---|---|---|
-| **플러그인 통신** | Profile 기반 선언적 RPC + Pub/Sub + Queue Timeout 차등 + `sensitiveCalls` 권한 모델 | Remix 일부 파일의 JS/`any` 잔재 제거 → **Strict TypeScript + Zod 런타임 스키마 검증 + `Result<T, E>` 패턴 + `AbortSignal` 취소 전파** |
-| **부팅/상태관리** | XState v5 `AppLifecycle` + `EventGuard` (`all`/`any`/`sequence`) | `Registry` 싱글톤과 React Context 혼재 제거 → DI 컨테이너 또는 Typed Store(Zustand) + XState 일원화 |
-| **스토리지/Git** | `WorkspaceProviderProxy` (Pinned Event) + `isomorphic-git` 브라우저/데스크톱 이중 지원 | `window.remixFileSystemCallback` 전역 오염 제거 → 명시적 VFS 인터페이스 주입; 대용량 Run Trace는 IndexedDB/SQLite(OPFS/Better-SQLite3)로 분리 |
-| **에디터/Diff** | Monaco 기반 다중 `diffSessions`, `diffSource`(Accept/Discard), `SplitView`, 플러그인별 데코레이션 | `editor.js`(1,100줄 JS 파일)의 단일 비대 클래스 대신 `EditorService`, `DiffSessionManager`, `DecorationManager`로 SRP 분리 |
-| **AI/Agent 실행** | `HarnessProfiles`, `DriftMonitorMiddleware`, `ToolApprovalGate`, `RemixMCPServer` 미들웨어 체인 | `DeepAgentInferencer`(1,500줄)를 `AgentOrchestrator`, `MiddlewarePipeline`, `CheckpointStore`, `TraceCollector`로 분해 |
-| **빌드/모노레포** | 앱/코어/UI 패키지 엄격 분리, IDE + CLI 듀얼 모드 테스트 러너 | Webpack 5 + Yarn v1 + Nx 15 대신 **Turborepo/Nx(최신) + pnpm + Vite + Vitest + Playwright**로 빌드/테스트 속도 극대화 |
-
----
-
-### 4.5 권장 모노레포 디렉토리 구조 (신규 프로젝트 초안)
-
-```text
-prompt-workbench/
-├── apps/
-│   ├── web-ide/                    # 메인 웹 워크벤치 (Remix apps/remix-ide 대응)
-│   ├── desktop/                    # Electron 래퍼 (로컬 FS + 로컬 CLI Agent 실행 지원)
-│   ├── cli/                        # CI/CD용 Eval/Diff/Lint 헤드리스 CLI (remix-tests CLI 대응)
-│   └── prompt-academy/             # 독립 Iframe 학습 플러그인 (apps/learneth 대응)
-└── packages/
-    ├── plugin-kernel/              # Typed Engine, PluginManager, PermissionGuard, EventGuard (XState v5)
-    ├── plugin-api/                 # Zod 스키마 기반 모든 플러그인 RPC/Event 계약 (remix-api 대응)
-    ├── workspace-vfs/              # WorkspaceProviderProxy, IndexedDB/OPFS/LocalFS/Cloud 어댑터
-    ├── vcs-git/                    # isomorphic-git 래퍼 + Auto-Snapshot + Blob/Commit Diff
-    ├── prompt-compiler/            # Prompt/SKILL.md 파서, AST, 템플릿 변수/토큰 계산, ArtifactStore
-    ├── prompt-analyzer/            # AST Visitor 기반 정적 린터 & 보안/규칙 검증기 (remix-analyzer 대응)
-    ├── execution-engine/           # ModelFactory, HarnessProfiles, LLM/AgentClient/MCP 어댑터, ScenarioRecorder
-    ├── eval-runner/                # Dataset 배치 실행기, Assertions, LLM-Judge, Regression Matrix
-    ├── trace-debugger/             # Execution Trace 캐시, StepManager, DriftMonitor, Rule Attribution
-    ├── impact-analyzer/            # Prompt AST Diff <-> Output/Metric Diff 매핑 & Ablation Runner
-    └── ui-kit/                     # Monaco Editor/Diff, Split View, Trace Timeline, Eval Matrix React 컴포넌트
-```
-
----
-
-### 4.6 단계별 구현 로드맵 (MVP → Full Workbench)
-
-1. **Phase 1 — Kernel + Versioned Prompt Playground (기반 구축)**
-   - `plugin-kernel` (Typed RPC/Event + `AppLifecycle`/`EventGuard`), `workspace-vfs` (`StorageProxy`), `vcs-git` (`isomorphic-git` 자동 스냅샷), Monaco Editor + `DiffSessionManager`.
-   - 단일 Prompt / `SKILL.md` 작성 → LLM API 실행 → Git OID와 연결된 `RunSnapshot` 저장 → 두 버전의 Prompt Diff + Output Split View 비교.
-2. **Phase 2 — Multi-Adapter Execution, Eval Runner & Regression Diff (테스트·영향도 분석)**
-   - `execution-engine`에 Agent Client(CLI/SDK) 및 MCP 서버 어댑터 + `ScenarioRecorder` 추가.
-   - `eval-runner` (데이터셋 배치 실행, 결정론적 + LLM-Judge 채점) 및 `impact-analyzer` (Case별 Pass/Fail 회귀 매트릭스 + Prompt AST Section Diff + Ablation 실험).
-3. **Phase 3 — Trace Debugger, Static Analyzer & AI Coach (디버깅·자동 최적화)**
-   - `trace-debugger` (에이전트 스텝 타임라인 + `DriftMonitorMiddleware` + 프롬프트 라인 하이라이트 역매핑).
-   - `prompt-analyzer` (정적 규칙 린터) + AI 프롬프트 개선 제안(`showCustomDiff` → Accept/Discard).
-4. **Phase 4 — Plugin Marketplace & Prompt Academy (확장·학습 생태계)**
-   - 외부 Iframe/MCP 플러그인 레지스트리(커스텀 평가기, 커스텀 모델 어댑터).
-   - `prompt-academy` + Git 기반 커리큘럼(버전별 Diff 사례 학습 및 자동 채점 챌린지).
+- **Phase 0**: Empirical Spikes A–E (`--bare` 번들 스킬, Capture Proxy OAuth/API키 및 더미 키 주입, 비동기화 Keychain argv 누출, CLI 멀티턴 `stream-json` 입력) + Go 모듈·`N-07` pre-commit 가드.
+- **Phase 1**: Go 코어 엔진, 임포트 구조 검증(`F-37`), 고정 슬롯 격리, 하드닝 Capture Proxy 컨텍스트 원장(`F-47`), Claude Code/API 러너, 35테이블 저장소, 1회용 인증·엄격 CSP API/CLI.
+- **Phase 2**: `D-11` React UI(Vite + CodeMirror 6 + typed reducers + Zod + pnpm), 동기화 v1↔v2 Diff(`F-14`), Playground(`F-38`), 시나리오 재생(`F-39`), 시각 의사결정 타임라인 & 분기점 디버거(`F-40`), 컨텍스트 인스펙터(`F-47`), 블라인드 투표, Export.
+- **Phase 3**: 계층 가이드·격리 리뷰, stdio 플러그인 호스트 + 3계층 보안 가드(`F-49`), 커밋 고정 카탈로그 & 무원격 선언적 `uiCards[]`(`F-41`), Python 린터·토큰/호환성 린터 등 참조 플러그인.
+- **Phase 4**: 로컬 Loopback Ollama 프로바이더(`F-48`), 다관점 Lens 분석·Claim·보안 스캔 제안, 문장 히스토리 검색, `redactor`(`D-12`), `F-34` 근거 규칙.
+- **Phase 5**: Spike F(타깃 패키지 레이아웃 검증) + `VACUUM INTO`·`zstd`·`age` 증분 백업 및 Tar-Slip 방어 복원 테스트 + 크로스벤더 패키징·`shareable` 전용 GitHub 릴리스(`F-42`, `F-43`).
+- **Phase 6**: `internal/egress` 경유 Postgres RLS 전수 검사 기반 클라우드 동기화 + S3(`F-27`).
+- **Phase 7**: OpenAI/ChatGPT API(`F-48`), Codex, Antigravity 러너, `storage` 백업 플러그인, 실 Agent Client 읽기전용/옵트인 설치·스모크 테스트(`F-44`), 모델별 인터랙티브 튜토리얼(`F-45`, `F-46`), 얇은 Electron 쉘(`D-03`).

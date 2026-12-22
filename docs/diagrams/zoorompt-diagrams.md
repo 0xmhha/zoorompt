@@ -1,7 +1,7 @@
 # zoorompt 아키텍처 및 상세 설계 다이어그램 문서 (v2 — 6단계 IDE 라이프사이클 `a`~`f` 반영)
 
 > **기준 스펙**: `zoorompt/docs/specs/` ([00-decisions.md](../specs/00-decisions.md), [01-requirements.md](../specs/01-requirements.md), [02-design.md](../specs/02-design.md), [03-plan.md](../specs/03-plan.md), [04-plugin-api.md](../specs/04-plugin-api.md))
-> **적용 범위**: 확정 결정 `D-01`~`D-15` · 기능 `F-01`~`F-46` · Go 18개 내부 패키지 · 32개 테이블
+> **적용 범위**: 확정 결정 `D-01`–`D-15` (미결 `D-16`–`D-18`) · 기능 `F-01`–`F-49` · 비기능/보안 `N-01`–`N-12` · Go 18개 내부 패키지 · 35개 테이블
 > **비교 문서**: 동일 체계의 [remix-diagrams.md](remix-diagrams.md) 및 6축(`a`~`f`) 상세 대조표 [remix-vs-zoorompt-comparison.md](remix-vs-zoorompt-comparison.md)를 함께 참고하세요.
 > **Use Case 작성 규칙**: 모든 유스케이스는 **케이스별 개별 다이어그램(`UC-01`~`UC-09`)**으로 분리하여 액터·포함(`include`)·확장(`extend`) 관계를 명확히 표현합니다.
 
@@ -10,7 +10,7 @@
 ## 목차
 
 1. [아키텍처 다이어그램 (Level 1 → Level 2 → Level 3)](#1-아키텍처-다이어그램-level-1--level-2--level-3)
-2. [모듈 상세 다이어그램 (Module A~G & 31개 테이블 ERD)](#2-모듈-상세-다이어그램-module-ag--31개-테이블-erd)
+2. [모듈 상세 다이어그램 (Module A~G & 35개 테이블 ERD)](#2-모듈-상세-다이어그램-module-ag--35개-테이블-erd)
 3. [상태 다이어그램 (State Diagrams)](#3-상태-다이어그램-state-diagrams)
 4. [유스케이스 다이어그램 (케이스별 개별 다이어그램 UC-01 ~ UC-09)](#4-유스케이스-다이어그램-케이스별-개별-다이어그램-uc-01--uc-09)
 5. [시퀀스 다이어그램 (Sequence Diagrams)](#5-시퀀스-다이어그램-sequence-diagrams)
@@ -35,15 +35,15 @@ flowchart TB
     subgraph LocalEnv["로컬 머신 자원 (macOS 우선, D-08)"]
         IsoCLIs["격리 테스트용 CLI (slot-k: Claude Code / 추후 Codex, Antigravity)"]
         LiveClient["실사용 로컬 Agent Client (설치·스모크 테스트용, slot-k와 완전 분리 - F-44)"]
-        LocalLLM["로컬 Loopback 모델 (127.0.0.0/8, ::1 - D-10d)"]
+        LocalLLM["로컬 Loopback 모델 (Ollama / OpenAI 호환, 127.0.0.0/8 · ::1 - D-10d, F-48)"]
         Keychain["macOS 비동기화 로컬 로그인 Keychain (N-08, D-10b)"]
-        LocalFS["로컬 데이터 폴더 (SQLite 31테이블 + Blobs, 0700)"]
+        LocalFS["로컬 데이터 폴더 (SQLite 35테이블 + Blobs, 0700)"]
     end
 
     subgraph ExternalNet["외부 네트워크 서비스 (internal/egress 단일 관문 통제)"]
-        LLMAPI["외부 모델 API (Claude API / 모델 프로바이더)"]
+        LLMAPI["외부 모델 API (Claude API / 추후 OpenAI·ChatGPT API, F-48)"]
         GitHub["GitHub (릴리스 PR/Tag/Release 배포 F-43, 플러그인·워크샵·가이드 원본)"]
-        BackupCloud["암호화 백업 타깃 (iCloud Drive / Google Drive - age 암호화)"]
+        BackupCloud["암호화 백업 타깃 (iCloud Drive / Google Drive / storage 플러그인 - 로컬 age 암호화)"]
         CloudDB["클라우드 동기화 (Supabase Postgres RLS + S3 - D-07)"]
     end
 
@@ -73,28 +73,29 @@ flowchart TB
 
 ```mermaid
 flowchart TB
-    subgraph UIContainer["UI 컨테이너 (브라우저 또는 추후 Electron 쉘 - D-03)"]
-        ReactUI["React Local Web UI (API-only, Declarative Plugin UI 카드 렌더링 F-41)"]
+    subgraph UIContainer["UI 컨테이너 (브라우저 또는 추후 Electron 쉘 - D-03, D-11)"]
+        ReactUI["React Workbench UI (CodeMirror 6, 동기화 Diff, 시각 의사결정 디버거, 컨텍스트 인스펙터, 선언적 uiCards F-41)"]
+        SandboxIframe["Opaque iframe sandbox (HTML/SVG 산출물 격리 미리보기, allow-same-origin 금지, N-10)"]
     end
 
-    subgraph SecurityBoundary["로컬 API 보안 경계 (N-03)"]
-        HTTPWS["127.0.0.1:랜덤포트 REST + WebSocket (Bearer 256-bit Token, Host/Origin 검증, No CORS, CSP default-src 'self')"]
+    subgraph SecurityBoundary["로컬 API 보안 경계 (N-03, N-10, D-18)"]
+        HTTPWS["127.0.0.1:랜덤포트 REST+WS (1회용 #code 교환, Host/Origin/Sec-Fetch-Site, No CORS, 엄격 CSP default-src 'self')"]
     end
 
-    subgraph GoBinary["zoorompt 단일 CGO-free Go 바이너리 (N-06)"]
-        CoreAPI["API & UI 번들 서빙 (internal/api)"]
-        DiffMod["임포트 검증 & Diff 코어 (internal/diff: F-01, F-02, F-37 Phase 1)"]
-        Orchestrator["실험·플레이그라운드·디버깅·분석 코어 (engine, trace, grade, review, analyse)"]
+    subgraph GoBinary["zoorompt 단일 CGO-free Go 바이너리 (N-06, 18개 internal 패키지)"]
+        CoreAPI["API & 보안 UI 번들 서빙 (internal/api)"]
+        DiffMod["임포트 검증 & 동기화 Diff 코어 (internal/diff: F-01, F-02, F-14, F-37 Ph1)"]
+        Orchestrator["실험·플레이그라운드·시각 디버깅·분석 코어 (engine, trace, grade, review, analyse)"]
         PubTut["배포 & 교육 코어 (publish [D-14], tutorial [D-15])"]
-        CoreRunners["신뢰 코어 러너 (internal/runners - F-32)"]
-        CaptureProxy["로컬 캡처 프록시 (127.0.0.1, system+tools 해시 기록)"]
-        PluginMgr["플러그인 호스트 (internal/plugins - stdio JSON-RPC, Data Class 재시작)"]
-        EgressGate["단일 네트워크 관문 (internal/egress - Send / Authorize / Loopback Dial Hook / Audit)"]
+        CoreRunners["신뢰 코어 러너 (internal/runners - F-32, F-48)"]
+        CaptureProxy["하드닝 Capture Proxy (127.0.0.1, 턴별 컨텍스트 원장 F-47, 아웃바운드 키 주입 D-18)"]
+        PluginMgr["플러그인 호스트 + Install Guard (정적 스캔, 스폰 전 tree_sha256 검증 F-49, Data Class 재시작)"]
+        EgressGate["단일 네트워크 관문 (internal/egress - Send / Authorize / Loopback Dial Hook / Redactor / Audit)"]
         StorageLayer["영속성·백업·동기화 (store, backup, sync, secrets, osx)"]
     end
 
     subgraph ChildRunners["격리 실행 자식 프로세스 (experiment / exploratory / tutorial)"]
-        SlotK["Slot-k 환경 (빈 env, 고정 slot-k/home & slot-k/work, --no-session-persistence)"]
+        SlotK["Slot-k 환경 (빈 env, 더미 키 D-18, 고정 slot-k/home·work, --no-session-persistence)"]
     end
 
     subgraph RealClient["실사용 Agent Client 환경 (F-44, slot-k와 완전 격리)"]
@@ -102,15 +103,16 @@ flowchart TB
     end
 
     subgraph ChildPlugins["격리 플러그인 자식 프로세스 (플러그인당 1개, Data Class 바인딩)"]
-        PluginProc["외부 플러그인 (언어 무관, Content-Length stdio, sandbox-exec, state/data_class)"]
+        PluginProc["외부 플러그인 (언어 무관, Content-Length stdio, rlimit, sandbox-exec, state/data_class)"]
     end
 
     subgraph Persistence["로컬 저장소 (~/Library/Application Support/zoorompt, 0700)"]
-        SQLite["zoorompt.db (Append-only 32테이블, modernc.org/sqlite)"]
+        SQLite["zoorompt.db (Append-only 35테이블, modernc.org/sqlite)"]
         Blobs["blobs/xx/sha256 (원자적 저장)"]
     end
 
-    ReactUI <-->|"HTTP Bearer + WS 2초 인증"| HTTPWS
+    ReactUI --> SandboxIframe
+    ReactUI <-->|"인증 쿠키/Bearer + WS 2초 인증"| HTTPWS
     HTTPWS <--> CoreAPI
     CoreAPI <--> DiffMod
     CoreAPI <--> Orchestrator
@@ -124,16 +126,18 @@ flowchart TB
 
     CoreRunners -->|"egress.Authorize"| EgressGate
     CoreRunners --> SlotK
-    SlotK -->|"ANTHROPIC_BASE_URL"| CaptureProxy
-    CaptureProxy --> EgressGate
+    SlotK -->|"ANTHROPIC_BASE_URL (Run별 비밀 경로)"| CaptureProxy
+    CaptureProxy -->|"실제 키 Keychain 주입 후 검증 호스트 전달"| EgressGate
+    CaptureProxy -->|"run_context_turn + system/tools Blob"| StorageLayer
     PluginMgr <-->|"JSON-RPC 2.0 stdio"| PluginProc
     PluginMgr -->|"host/requestLlmCall"| EgressGate
+    EgressGate -->|"redacted 필요 시 로컬 redactor 실행"| PluginMgr
 
     Orchestrator --> StorageLayer
     PubTut --> StorageLayer
     StorageLayer --> SQLite
     StorageLayer --> Blobs
-    StorageLayer --> EgressGate
+    StorageLayer -->|"Drive API / RLS 검사 포함 클라우드 동기화"| EgressGate
 ```
 
 ---
@@ -147,33 +151,33 @@ flowchart TB
     Entry["cmd/zoorompt (진입점: CLI + 서버 기동 + 웹 번들)"]
 
     subgraph L1["1. Interface Layer"]
-        api["internal/api (REST, WS, 토큰·Origin 검증, CSP default-src 'self', 블라인드 마스킹 F-13)"]
+        api["internal/api (REST, WS, 1회용 인증·CSP·샌드박스 아티팩트 N-10, 블라인드 마스킹 F-13)"]
     end
 
     subgraph L2["2. Authoring, Workflow & Lifecycle Layer"]
-        diff["internal/diff (매니페스트 SHA-256, 임포트 구조 검증 F-37 Ph1, 3-Pass Change Unit F-01, F-02)"]
+        diff["internal/diff (매니페스트 SHA-256, 임포트 구조 검증 F-37 Ph1, 3-Pass Change Unit, 동기화 Diff F-14)"]
         engine["internal/engine (정식 A/B 실험 & Playground[D-13], 슬롯 풀, 시나리오 재생 F-09, F-38, F-39)"]
-        review["internal/review (계층 가이드 조합, 격리 리뷰 세션, 인용 검증 F-16..F-19)"]
-        analyse["internal/analyse (버전별 렌즈, 분석 실행, Claim 검증, 후보 제안 F-20..F-24)"]
+        review["internal/review (계층 가이드 조합, 격리 무도구 리뷰, 인용 검증, 프로젝트별 캐시 F-16..F-19)"]
+        analyse["internal/analyse (버전별 렌즈, 분석 실행, Claim 검증, 보안 스캔 후보 제안 F-20..F-24)"]
         publish["internal/publish (D-14: 패키징, shareable 전용 GitHub 릴리스, 읽기전용/옵트인 실클라이언트 검사 F-42..F-44)"]
-        tutorial["internal/tutorial (D-15: 선언적 Git 워크샵, 격리 학습 채점, 플레이북 내보내기 F-45, F-46)"]
+        tutorial["internal/tutorial (D-15: 모델별 선언적 Git 워크샵, 격리 학습 채점, 플레이북 내보내기 F-45, F-46)"]
     end
 
-    subgraph L3["3. Execution, Debugging & Extension Layer"]
-        runners["internal/runners (Core Runner 인터페이스, ClaudeCode, ClaudeAPI, 추후 Codex/Agy)"]
-        capture["internal/capture (127.0.0.1 시스템 프롬프트·도구 스트리밍 캡처)"]
-        trace["internal/trace (behaviour_event 정규화, 환경 실패 판정, Arm A/B 분기점 디버거 F-12, F-40)"]
-        grade["internal/grade (file/regex/behaviour/llm/plugin 채점, 9-4 규칙, Fisher 검정)"]
-        plugins["internal/plugins (stdio JSON-RPC, 카탈로그, 무원격 uiCards[], 토큰/호환성 Linter Ph3, Data Class 재시작, redactor)"]
+    subgraph L3["3. Execution, Context, Debugging & Extension Layer"]
+        runners["internal/runners (Core Runner: ClaudeCode, ClaudeAPI, Ollama Ph4, OpenAI/Codex/Agy Ph7, F-48)"]
+        capture["internal/capture (127.0.0.1 하드닝 프록시: 턴별 컨텍스트 원장 F-47 + 아웃바운드 키 주입 D-18)"]
+        trace["internal/trace (6종 trace_step 시각 타임라인, 9종 behaviour_event, cleaned_trace, 분기점 디버거 F-12, F-40)"]
+        grade["internal/grade (file/regex/behaviour/반인젝션 llm/plugin 채점, 9-4 규칙, Fisher 검정)"]
+        plugins["internal/plugins (stdio JSON-RPC, Install Guard & tree_sha256 F-49, 무원격 uiCards[], Data Class 재시작, redactor)"]
     end
 
     subgraph L4["4. Persistence, Security & OS Layer"]
-        store["internal/store (Append-only SQLite/Postgres 27합의테이블 + Blob 저장소)"]
-        egress["internal/egress (단일 네트워크 관문: Send/Authorize + Loopback 훅 + Audit)"]
-        backup["internal/backup (VACUUM INTO + tar/zstd + age 암호화 + 복원 검증)"]
-        sync["internal/sync (Postgres RLS 검사 + S3 Content-Hash 동기화)"]
+        store["internal/store (Append-only SQLite/Postgres 35테이블 + Content-Addressed Blob 저장소)"]
+        egress["internal/egress (단일 네트워크 관문: Send/Authorize + Loopback 훅 + Redactor + Audit)"]
+        backup["internal/backup (VACUUM INTO + tar/zstd + age 암호화 + Tar-Slip 방어 복원 검증)"]
+        sync["internal/sync (egress 경유 Postgres RLS 검사 + S3 Content-Hash 동기화)"]
         secrets["internal/secrets (비동기화 로컬 Keychain 래퍼)"]
-        osx["internal/osx (OS 인터페이스: darwin 구현 - Keychain, 원격마운트 감지, sandbox-exec)"]
+        osx["internal/osx (OS 인터페이스: darwin 구현 - Keychain, 원격마운트 감지, 경로 격리, sandbox-exec)"]
     end
 
     Entry --> api
@@ -211,10 +215,15 @@ flowchart TB
     publish --> osx
 
     runners --> capture
+    runners --> egress
     runners --> osx
+    capture --> egress
+    capture --> secrets
+    capture --> store
     grade --> plugins
     grade --> egress
     review --> runners
+    review --> plugins
     review --> egress
     review --> store
     analyse --> plugins
@@ -228,10 +237,12 @@ flowchart TB
     backup --> store
     backup --> secrets
     backup --> egress
+    backup --> plugins
     backup --> osx
     sync --> store
     sync --> secrets
     sync --> egress
+    egress --> plugins
     egress --> store
     egress --> secrets
     secrets --> osx
@@ -239,7 +250,7 @@ flowchart TB
 
 ---
 
-## 2. 모듈 상세 다이어그램 (Module A~G & 31개 테이블 ERD)
+## 2. 모듈 상세 다이어그램 (Module A~G & 35개 테이블 ERD)
 
 ### Module Level A: 임포트 구조 검증 · Phase 3 린터 · 3-Pass Change Unit 모듈 (`diff` + `linter`, 축 `a`)
 
@@ -278,14 +289,15 @@ flowchart TB
     ScenRun --> SlotPool
 
     SlotPool["고정 Slot-k 풀 (slot-k/home & slot-k/work 초기화)"] --> Auth["egress.Authorize + audit"]
-    Auth --> Runner["Runner 실행 (빈 env, --no-session-persistence, Capture Proxy)"]
-    Runner --> Collect["수집 및 격리 검증 (system/init Allow-list, answered_models, private/ 삭제)"]
+    Auth --> Runner["Runner 실행 (빈 env, 더미 키 D-18, --no-session-persistence)"]
+    Runner -->|"Run별 비밀 경로"| Cap["하드닝 Capture Proxy (헤더 미저장, 실제 키 아웃바운드 주입, egress 경유 -> run_context_turn F-47)"]
+    Runner --> Collect["수집 및 격리 검증 (system/init Allow-list, answered_models, private/ 미열람 삭제)"]
 
     Collect -->|"격리/환경 위반"| EnvFail["status = env_failed (분모 제외)"]
-    Collect -->|"정상"| Norm["behaviour_event 정규화 + cleanedTraceBlob 생성"]
+    Collect -->|"정상"| Norm["6종 trace_step (시각 의사결정 타임라인) + 9종 behaviour_event + cleaned_trace 생성"]
 
-    Norm --> DivDbg["Trace Divergence 디버거 (F-40: Arm A vs B 최초 분기 턴·도구 탐지 <-> Change Unit 연동)"]
-    Norm --> Graders["Grader 실행 (file / regex / behaviour / llm-judge / plugin)"]
+    Norm --> DivDbg["시각 의사결정 흐름 & 분기점 디버거 (F-40: 5살도 이해하는 노드 플로우 + A/B 최초 분기 <-> Change Unit 연동)"]
+    Norm --> Graders["Grader 실행 (file / regex / behaviour / 논스-격리 무도구 llm-judge N-11 / plugin)"]
     Graders -->|"experiment만"| Verdict["9-4 규칙 + 양측 Fisher 정확검정 p-value"]
 ```
 
@@ -318,22 +330,22 @@ flowchart TB
 
 ---
 
-### Module Level D: 플러그인 호스트 · 카탈로그 · 선언적 UI 모듈 (`internal/plugins`, 축 `d`)
+### Module Level D: 플러그인 호스트 · 3계층 보안 가드 · 카탈로그 · 선언적 UI 모듈 (`internal/plugins`, 축 `d`, `F-49`)
 
 ```mermaid
 flowchart LR
-    Catalog["커밋 고정 플러그인 카탈로그 (F-41, 40-hex SHA)"] --> Installer["설치기 (권한 승인, local-only/storage 불변 검사, 업그레이드 재승인)"]
-    Installer --> ProcMgr["프로세스 관리자 (플러그인당 1개, Data Class 변경 시 재시작, state/data_class, 크래시 격리)"]
+    Catalog["커밋 고정 플러그인 카탈로그 (F-41, 40-hex SHA)"] --> Guard["Install Guard (D-10e 불변식, 경로/심링크/sh -c 차단, 정적 위험 스캔 -> Risk Report & plugin_review F-49)"]
+    Guard --> ProcMgr["프로세스 관리자 (스폰 전 tree_sha256 검증 -32008, Trust Tier, rlimit, Data Class 재시작, 크래시 격리)"]
     ProcMgr --> Framing["JSON-RPC 2.0 Content-Length 프레이머 (stdout 전용, 손상 시 즉시 종료)"]
 
-    Framing <--> Dispatch["디스패처 (실행 중 run 이벤트 차단, 차등 타임아웃, $/progress, $/cancelRequest)"]
-    Framing <--> RevRPC["역방향 프록시 (Blob 범위 제한 readBlob, 호스트 파생 requestLlmCall, log)"]
+    Framing <--> Dispatch["디스패처 (실행 중 run 차단, cleanedTraceBlob 전용 run.completed, redacted 선행, 차등 타임아웃)"]
+    Framing <--> RevRPC["역방향 프록시 (Blob 범위 제한 -32003, 호스트 파생 requestLlmCall -32006, 속도제한 -32009)"]
 
     subgraph ExtPoints["외부 stdio Extension Points (F-30 + D-12 + 예약 tutorialPack)"]
-        E1["linter (2s) & formatter (5s, Candidate Fix F-33)"]
+        E1["linter (2s) & formatter (5s, 보안 스캔 Candidate Fix F-33)"]
         E2["reviewer (180s) & guidePack (5s) & snippet (5s)"]
         E3["grader (60s) & lens (180s, cleanedTraceBlob 전용)"]
-        E4["redactor (Phase 4, 5s, Fail-Closed) & storage (120s, age 전용)"]
+        E4["redactor (Phase 4, 5s, Fail-Closed) & storage (120s, 평문 local-only 금지, age+D-10b 동의)"]
         E5["tutorialPack (이름만 예약, Phase 7 미구현, D-15)"]
     end
 
@@ -384,9 +396,9 @@ flowchart LR
 
 ---
 
-### Module Level G: 32개 테이블 ERD (`02-design.md` §11)
+### Module Level G: 35개 테이블 ERD (`02-design.md` §11)
 
-> **스키마 구분**: `02-design.md` §11의 확정 스키마는 **32개 테이블**입니다. `project_scenario`, `scenario`, `run.run_kind`(`D-13`), `release`, `deployment_smoke_test`(`D-14`), `tutorial_progress`(`D-15`)는 2026-12-22 승인으로 추가되었습니다.
+> **스키마 구분**: `02-design.md` §11의 스키마는 **35개 테이블**입니다(2026-12-22 승인 32개 테이블 + `run_context_turn`[`F-47`], `trace_step`[`F-40`], `plugin_review`[`F-49`]). SQL 마이그레이션에서는 예약어(`"case"`, `"order"`)를 이중 인용하고 Postgres 복합 PK 호환을 위해 케이스 판정의 `verdict.grader_id`는 빈 문자열(`""`)을 사용합니다.
 
 #### G-1. 프로젝트 · 버전 · 시나리오 · Data-Class Floor 영역 (11개 테이블)
 
@@ -435,6 +447,8 @@ erDiagram
         text kind "add | remove | modify | reorder | format"
         text scope "word | sentence | structure"
         text file
+        text a_range
+        text b_range
         text a_text_hash FK
         text b_text_hash FK
     }
@@ -478,7 +492,7 @@ erDiagram
     sentence ||--o{ change_unit : "문장 해시 참조"
 ```
 
-#### G-2. 실험 · 실행(정식/탐색/튜토리얼) · 트레이스 · 채점 · 판정 영역 (9개 테이블)
+#### G-2. 실험 · 실행(정식/탐색/튜토리얼) · 컨텍스트 원장 · 시각 타임라인 · 판정 영역 (11개 테이블)
 
 ```mermaid
 erDiagram
@@ -490,6 +504,8 @@ erDiagram
         text auth_mode "oauth | api_key | api_key_helper"
         text model
         text effort
+        text tools
+        text settings_hash
         text allow_list_hash
         text os
     }
@@ -523,34 +539,69 @@ erDiagram
         int slot
         int order
         text status "passed | failed | env_failed | cancelled"
+        text env_failure_reason
+        text context_capture_status "full | partial | unknown"
         text system_prompt_hash
+        text tools_hash
         text answered_models
         real cost_usd
+        text cost_source
+        int tokens_in
+        int tokens_out
+        int duration_ms
+        timestamp started_at
     }
     run_artifact {
         text run_id FK
-        text kind "trace | reply | stderr | file | system_prompt | loaded_list"
+        text kind "trace | cleaned_trace | reply | stderr | file | system_prompt | tools_schema | context_payload | loaded_list"
         text path
         text blob
+    }
+    run_context_turn {
+        text run_id PK,FK
+        int turn_seq PK
+        text system_prompt_hash
+        text tools_hash
+        text messages_blob
+        text segments_json
+        int tokens_in
+        int tokens_cached
+        int tokens_out
+        timestamp recorded_at
+    }
+    trace_step {
+        text run_id PK,FK
+        int step_seq PK
+        int turn_seq
+        text kind "context_loaded | llm_decision | skill_invoked | tool_action | observation | final_answer"
+        text title
+        text summary
+        text detail_blob
+        text prompt_ref
+        int duration_ms
+        int tokens
+        bool is_error
     }
     grader_result {
         text run_id FK
         text grader_id
         text result "pass | fail | error"
+        text reason
         text judge_model
         text judge_effort
     }
     behaviour_event {
         text run_id FK
         int seq
-        text kind
+        text kind "9종 행동 이벤트"
         text subject
+        text detail_hash
         bool is_error
     }
     verdict {
-        text experiment_id FK
-        text case_id FK
-        text grader_id
+        text experiment_id PK,FK
+        text case_id PK,FK
+        text grader_id PK "case 전체 판정은 빈 문자열"
         int k_a
         int n_a
         int k_b
@@ -560,6 +611,7 @@ erDiagram
         real fisher_p
     }
     vote {
+        text id PK "ULID"
         text experiment_id FK
         text case_id FK
         int pair
@@ -573,13 +625,15 @@ erDiagram
     experiment ||--o{ experiment_case : "대상 케이스"
     experiment ||--o{ run : "정식 실험 실행"
     run ||--o{ run_artifact : "산출물"
+    run ||--o{ run_context_turn : "턴별 컨텍스트 원장"
+    run ||--o{ trace_step : "시각 의사결정 타임라인"
     run ||--o{ grader_result : "채점"
     run ||--o{ behaviour_event : "행동 이벤트"
     experiment ||--o{ verdict : "통계 판정"
     experiment ||--o{ vote : "블라인드 투표"
 ```
 
-#### G-3. 가이드 · 리뷰 · 분석 · Claim · 플러그인 · 배포 · 튜토리얼 · 감사 영역 (12개 테이블)
+#### G-3. 가이드 · 리뷰 · 분석 · Claim · 플러그인 보안 · 배포 · 튜토리얼 · 감사 영역 (13개 테이블)
 
 ```mermaid
 erDiagram
@@ -641,9 +695,24 @@ erDiagram
         text id PK
         text source
         text commit "40-hex SHA"
+        text tree_sha256 "스폰 전 무결성 검증 해시"
+        text trust_tier "core | verified | reviewed-local | unverified"
         text manifest_blob
         text granted_permissions
         timestamp installed_at
+    }
+    plugin_review {
+        text id PK "ULID (F-49, D-17)"
+        text plugin_id FK
+        text commit
+        text tree_sha256
+        text scan_report_blob
+        text checklist_blob
+        text reviewer
+        text verdict "pass | warn | block"
+        text trust_tier
+        text signature
+        timestamp reviewed_at
     }
     release {
         text id PK
@@ -677,12 +746,14 @@ erDiagram
         timestamp updated_at
     }
     audit {
-        int seq PK
+        int seq PK "로컬 전용, 클라우드 미동기화"
         timestamp at
         text actor
         text action
         text target
         text destination
+        text data_class
+        text outcome
     }
 
     guide_entry }o--o{ guide_set : "계층 조합"
@@ -690,6 +761,7 @@ erDiagram
     review ||--o{ review_finding : "지적 사항"
     lens ||--o{ analysis : "관점 적용"
     analysis ||--o{ claim : "가설 도출"
+    plugin ||--o{ plugin_review : "보안 스캔·리뷰 기록"
     release ||--o{ deployment_smoke_test : "실 클라이언트 스모크 테스트"
 ```
 
@@ -747,25 +819,34 @@ stateDiagram-v2
     Cancelled --> [*]
 ```
 
-### State 3: Plugin 자식 프로세스 & Data-Class 격리 상태 전이 (`D-10e`, `04-plugin-api.md`)
+### State 3: Plugin 보안 스캔, 무결성 검증 & Data-Class 격리 상태 전이 (`F-49`, `D-10e`, `D-17`)
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Stopped : 설치 및 권한 승인 완료
-    Stopped --> Spawning : 요청/이벤트 수신 (target data_class)
-    Spawning --> Initializing : clean env + state/data_class + sandbox-exec
-    Initializing --> Ready : initialize 성공 + initialized
-    Initializing --> CrashBackoff : 초기화 실패 / 타임아웃(5s)
+    [*] --> Scanning : 설치 요청 (로컬 폴더 또는 40-hex 커밋 고정 Git)
+    Scanning --> Blocked : Install Guard 차단 (D-10e 위반, 경로 탈출, sh -c, 악성 지표)
+    Scanning --> PendingReview : Risk Report + tree_sha256 생성
+    PendingReview --> Stopped : 작성자 리뷰·권한 승인 (plugin_review 기록)
+    PendingReview --> Blocked : 작성자 거부
 
-    Ready --> Ready : 동일 data_class 처리 (차등 타임아웃 + $/progress + $/cancelRequest)
+    Stopped --> IntegrityCheck : 요청/이벤트 수신 (target data_class)
+    IntegrityCheck --> Quarantined : tree_sha256 불일치 (-32008) 또는 Revoked
+    IntegrityCheck --> Spawning : 무결성 통과 -> clean env + rlimit + state/data_class + sandbox-exec
+    Spawning --> Initializing : initialize 전송 (5s)
+    Initializing --> Ready : initialize 성공 + initialized
+    Initializing --> CrashBackoff : 초기화 실패 / 타임아웃
+
+    Ready --> Ready : 동일 data_class 처리 (차등 타임아웃 + 속도제한 + $/progress + $/cancelRequest)
     Ready --> SwitchingClass : 다른 data_class 요청 도착 (D-10e)
-    SwitchingClass --> Spawning : shutdown(3s) -> exit -> 새 data_class 재시작
+    SwitchingClass --> IntegrityCheck : shutdown(3s) -> exit -> 새 data_class 재시작
 
     Ready --> CrashBackoff : 비정상 종료 또는 stdout 프레이밍 손상
-    CrashBackoff --> Spawning : 지수 백오프 (1s -> 2s -> 4s)
+    CrashBackoff --> IntegrityCheck : 지수 백오프 (1s -> 2s -> 4s)
     CrashBackoff --> Quarantined : 60초 내 3회 크래시
     Quarantined --> Stopped : 작성자 수동 재활성화
 
+    Ready --> Revoked : 보안 권고 또는 작성자 폐기
+    Stopped --> Revoked : 보안 권고 또는 작성자 폐기
     Ready --> Stopping : 비활성화 / 앱 종료
     Stopping --> Stopped : shutdown -> exit (SIGTERM -> SIGKILL)
 ```
@@ -787,14 +868,15 @@ stateDiagram-v2
         Shareable --> LocalOnly : local-only 프로젝트 임포트 (확인) 또는 suggestion version_floor 추가 (자동)
     }
 
-    state "Release & Live Agent 배포 상태 (F-42..F-44, inferred)" as ReleaseState {
+    state "Release & Live Agent 배포 상태 (F-42..F-44, D-14, inferred)" as ReleaseState {
         [*] --> Packaging : 크로스벤더 번들 빌드 & CLI 포맷 검증
-        Packaging --> BlockedEgress : local-only 또는 redactor 실패 (D-12)
-        Packaging --> AwaitingApproval : Provenance 요약 확인 & 작성자 승인 대기
-        AwaitingApproval --> PublishedGitHub : GitHub PR/Tag/Release 푸시 완료 (release 기록)
-        PublishedGitHub --> LiveInstalled : 실 로컬 Agent Client 설치 (slot-k와 격리)
+        Packaging --> BlockedEgress : local-only 또는 redacted (shareable 전용, D-14)
+        Packaging --> AwaitingApproval : shareable 전용 Provenance 확인 & 작성자 승인 대기
+        AwaitingApproval --> PublishedGitHub : GitHub 새 브랜치 PR / 병합 커밋 Tag·Release (release 기록)
+        PublishedGitHub --> LiveReadCheck : 기본 읽기 전용 설치 상태 확인 (F-44)
+        LiveReadCheck --> LiveInstalled : 작성자 옵트인 설치 승인 (이전상태·Undo 기록, slot-k 격리)
         LiveInstalled --> SmokePassed : 스모크 테스트 통과
-        LiveInstalled --> SmokeFailed : 스모크 테스트 실패 (롤백/재수정 유도)
+        LiveInstalled --> SmokeFailed : 스모크 테스트 실패 (Undo 안내)
     }
 ```
 
@@ -827,7 +909,7 @@ flowchart LR
     EXT_Lint --> LinterSys
 ```
 
-### UC-02: 인터랙티브 Playground 빠른 실행 및 멀티턴 시나리오 녹화/재생 (축 `b`, `c` — `F-38`, `F-39`)
+### UC-02: 인터랙티브 Playground 빠른 실행, 컨텍스트 기록 및 멀티턴 시나리오 재생 (축 `b`, `c` — `F-38`, `F-39`, `F-47`)
 
 ```mermaid
 flowchart LR
@@ -837,7 +919,7 @@ flowchart LR
     UC_Main(("UC-02: Playground 빠른 실행 및 시나리오 재생"))
     INC_Slot(("Slot-k 격리 실행 (run_kind = exploratory)"))
     INC_Egress(("egress.Authorize 비용·프로바이더 확인"))
-    INC_Trace(("실시간 스트리밍 트레이스 및 비용 표시"))
+    INC_Trace(("실시간 스트리밍 트레이스 · 턴별 컨텍스트 원장 기록 (F-47)"))
     EXT_Record(("멀티턴 시나리오 JSON으로 저장 (F-39)"))
     EXT_Mock(("Mock 도구 응답 기반 결정론적 재생"))
     EXT_Promote(("정식 A/B 실험 케이스로 승격"))
@@ -852,17 +934,17 @@ flowchart LR
     INC_Slot --> RunnerSys
 ```
 
-### UC-03: 통제 A/B 실험 실행 및 격리 검증·판정 (축 `b`, `c` — `F-04`~`F-12`, `D-09`)
+### UC-03: 통제 A/B 실험 실행, 컨텍스트 캡처 및 격리 검증·판정 (축 `b`, `c` — `F-04`~`F-12`, `F-32`, `F-35`, `F-36`, `F-47`, `F-48`, `D-09`)
 
 ```mermaid
 flowchart LR
     Author(["작성자 (Author)"])
-    RunnerSys(["Claude Code / API / Codex / Agy Runner"])
-    JudgeSys(["Grader (file/regex/behaviour/llm/plugin)"])
+    RunnerSys(["Claude Code / API / Ollama / OpenAI / Codex / Agy Runner (F-48)"])
+    JudgeSys(["Grader (file/regex/behaviour/반인젝션 llm/plugin)"])
 
     UC_Main(("UC-03: 통제 A/B 실험 실행 및 판정"))
     INC_Criteria(("사전 Criteria 고정 및 Fingerprint 검증 (F-08, F-09)"))
-    INC_Interleave(("동일 Slot-k A/B 교차 실행 및 Capture Proxy 기록"))
+    INC_Interleave(("동일 Slot-k A/B 교차 실행 및 턴별 컨텍스트 원장·아티팩트 수집 (F-06, F-10, F-47)"))
     INC_Iso(("system/init Allow-list 및 answered_models 검사 (F-05, F-07)"))
     INC_Verdict(("9-4 규칙 + 양측 Fisher 정확검정 산출 (F-11)"))
     EXT_EnvFail(("환경 실패 분리 - 분모 제외 (F-12)"))
@@ -881,15 +963,16 @@ flowchart LR
     INC_Verdict --> JudgeSys
 ```
 
-### UC-04: 히스토리 · Change Unit · 트레이스 분기점 디버깅 및 블라인드 투표 (축 `c` — `F-13`, `F-14`, `F-15`, `F-24`, `F-40`)
+### UC-04: 동기화 v1↔v2 Diff · 시각 의사결정 디버거 · 컨텍스트 감사 및 블라인드 투표 (축 `c` — `F-13`, `F-14`, `F-15`, `F-24`, `F-40`, `F-47`)
 
 ```mermaid
 flowchart LR
     Author(["작성자 (Author)"])
 
-    UC_Main(("UC-04: A/B 결과 대조 및 스텝 분기점 디버깅"))
-    INC_Diff(("프롬프트 A/B Diff 및 Change Unit 조회 (F-14)"))
-    INC_Div(("Arm A vs B 트레이스 최초 분기 턴·도구 탐지 (F-40)"))
+    UC_Main(("UC-04: 동기화 v1-v2 Diff · 시각 디버깅 및 컨텍스트 감사"))
+    INC_Diff(("프롬프트/스킬 Diff + 응답/JSON/파일 동기화 Diff (F-14)"))
+    INC_Div(("5살도 이해하는 시각 의사결정 타임라인 + A/B 최초 분기점 (F-40)"))
+    INC_Ctx(("세션별 LLM Context 적재 원장 조회 및 v1-v2 컨텍스트 Diff (F-47)"))
     EXT_Hist(("특정 문장/단어의 과거 전체 실험 히스토리 검색 (F-24)"))
     EXT_Blind(("서버 마스킹 블라인드 쌍대 투표 수행 (F-13)"))
     EXT_Export(("실험 결과 CSV / JSON 내보내기 (F-15, D-12)"))
@@ -898,27 +981,28 @@ flowchart LR
     Author --> UC_Main
     UC_Main -.->|"<<include>>"| INC_Diff
     UC_Main -.->|"<<include>>"| INC_Div
+    UC_Main -.->|"<<include>>"| INC_Ctx
     EXT_Hist -.->|"<<extend>> (문장 클릭 / 검색 시)"| INC_Diff
     EXT_Blind -.->|"<<extend>> (정성 평가 필요 시)"| UC_Main
     EXT_Export -.->|"<<extend>> (리포트 추출 시)"| UC_Main
     EXT_Confound -.->|"<<extend>> (harness vs controlled auth_mode 상이 시)"| UC_Main
 ```
 
-### UC-05: 계층 가이드 격리 리뷰 및 다관점 Lens / Claim 분석 (축 `a`, `c` — `F-16`~`F-23`)
+### UC-05: 계층 가이드 격리 리뷰 및 다관점 Lens / Claim 분석 (축 `a`, `c` — `F-16`~`F-23`, `F-48`)
 
 ```mermaid
 flowchart LR
     Author(["작성자 (Author)"])
-    RevLLM(["Reviewer 모델 (독립 세션 F-18)"])
-    AnaLLM(["Analyser 모델 (local-only는 Loopback 전용 D-10a)"])
+    RevLLM(["Reviewer 모델 (독립 무도구 세션 F-18)"])
+    AnaLLM(["Analyser 모델 (local-only는 Loopback Ollama 전용 D-10a, F-48)"])
 
     UC_Main(("UC-05: 가이드 리뷰 및 다관점 Lens·Claim 분석"))
     INC_Guide(("타깃 모델별 3계층 가이드 조합 (common/vendor/model, F-16)"))
     INC_Cite(("인용 검증 및 실패 시 uncited 강등 (F-17)"))
     INC_Lens(("버전별 Lens 분석 실행 및 Claim 가설 생성 (F-20..F-22)"))
-    EXT_Cache(("동일 키 리뷰 캐시 즉시 반환 - 모델 호출 0회 (F-19)"))
+    EXT_Cache(("동일 키 프로젝트별 리뷰 캐시 즉시 반환 - 모델 호출 0회 (F-19)"))
     EXT_ClaimLink(("후속 실험 연결 -> Claim verified / refuted 전이"))
-    EXT_Suggest(("후보 버전 제안 생성 + version_floor 부여 (F-23, D-10f)"))
+    EXT_Suggest(("보안 스캔된 후보 버전 제안 생성 + version_floor 부여 (F-23, N-11)"))
 
     Author --> UC_Main
     UC_Main -.->|"<<include>>"| INC_Guide
@@ -931,7 +1015,7 @@ flowchart LR
     INC_Lens --> AnaLLM
 ```
 
-### UC-06: 외부 플러그인 설치, 권한 승인 및 Candidate Fix 적용 (축 `d` — `F-28`~`F-34`, `F-41`)
+### UC-06: 플러그인 보안 스캔·리뷰, 안전 설치 및 Candidate Fix 적용 (축 `d` — `F-28`~`F-34`, `F-41`, `F-49`)
 
 ```mermaid
 flowchart LR
@@ -939,22 +1023,22 @@ flowchart LR
     PluginDev(["플러그인 개발자"])
     PlugProc(["외부 stdio 플러그인 프로세스"])
 
-    UC_Main(("UC-06: 플러그인 설치·실행 및 Candidate Fix 적용"))
+    UC_Main(("UC-06: 플러그인 보안 리뷰·설치·실행 및 Candidate Fix 적용"))
     INC_Pin(("로컬 폴더 또는 40-hex SHA 고정 Git 검증 (F-28)"))
-    INC_Perm(("권한 및 Data Class 불변 검사·승인 (D-10e)"))
-    INC_IsoProc(("Data Class별 프로세스 격리 실행 및 선언적 UI 카드 렌더링 (F-41)"))
-    EXT_CandFix(("Candidate Fix Diff 미리보기 -> 새 불변 버전 생성 (F-33)"))
-    EXT_Upgrade(("권한 확장 업그레이드 시 재승인 게이트"))
-    EXT_Quarantine(("프레이밍 손상 / 3회 크래시 시 플러그인 격리"))
+    INC_Guard(("Install Guard 정적 스캔·Trust Tier 리뷰·tree_sha256 잠금 (F-49, D-10e)"))
+    INC_IsoProc(("무결성 검증(-32008) + Data Class별 프로세스·이벤트 격리 + 선언적 UI 카드 (F-29~F-31, F-41)"))
+    EXT_CandFix(("보안 스캔된 Candidate Fix Diff -> 새 불변 버전 생성 (F-33, N-11)"))
+    EXT_Upgrade(("권한 확장 또는 해시 변경 업그레이드 시 재스캔·재승인"))
+    EXT_Quarantine(("해시 변조 / 프레이밍 손상 / 3회 크래시 시 플러그인 격리"))
 
     Author --> UC_Main
     PluginDev -->|"카탈로그 등록 및 테스트"| UC_Main
     UC_Main -.->|"<<include>>"| INC_Pin
-    UC_Main -.->|"<<include>>"| INC_Perm
+    UC_Main -.->|"<<include>>"| INC_Guard
     UC_Main -.->|"<<include>>"| INC_IsoProc
     EXT_CandFix -.->|"<<extend>> (Formatter/Reviewer 수정안 수락 시)"| UC_Main
-    EXT_Upgrade -.->|"<<extend>> (새 커밋 권한 확대 시)"| INC_Perm
-    EXT_Quarantine -.->|"<<extend>> (반복 장애 시)"| INC_IsoProc
+    EXT_Upgrade -.->|"<<extend>> (새 커밋 권한 확대 시)"| INC_Guard
+    EXT_Quarantine -.->|"<<extend>> (변조 / 반복 장애 시)"| INC_IsoProc
     INC_IsoProc --> PlugProc
 ```
 
@@ -1011,7 +1095,7 @@ flowchart LR
     EXT_ExportTut --> WorkRepo
 ```
 
-### UC-09: 암호화 증분 백업·복원 검증 및 RLS 클라우드 동기화 (`F-26`, `F-27`, `D-10b`, `D-12`)
+### UC-09: 암호화 증분 백업·복원 검증 및 RLS 클라우드 동기화 (`F-25`, `F-26`, `F-27`, `D-10b`, `D-12`)
 
 ```mermaid
 flowchart LR
@@ -1042,7 +1126,7 @@ flowchart LR
 
 ## 5. 시퀀스 다이어그램 (Sequence Diagrams)
 
-### Sequence 1: 로컬 서버 기동 및 `127.0.0.1` 보안 핸드셰이크 (`N-03`)
+### Sequence 1: 로컬 서버 기동, 1회용 인증 교환 & Anti-XSS 보안 핸드셰이크 (`N-03`, `N-10`, `D-18`)
 
 ```mermaid
 sequenceDiagram
@@ -1052,24 +1136,25 @@ sequenceDiagram
     participant API as internal/api (127.0.0.1:port)
 
     Bin->>FS: git rev-parse 검사 (git 내부면 즉시 거부, N-07)
-    Bin->>Bin: 256-bit 랜덤 토큰 생성 + 127.0.0.1:랜덤포트 바인딩
-    Bin->>FS: session.json 기록 (mode 0600)
-    Bin->>Browser: http://127.0.0.1:<port>/#token=<token> 오픈
-    Browser->>Browser: fragment 토큰 -> 메모리 보관 -> URL hash 즉시 제거
+    Bin->>Bin: 256-bit 세션 비밀키 + 1회용 30초 code 생성 + 127.0.0.1:랜덤포트 바인딩
+    Bin->>FS: session.json 기록 (mode 0600, Electron용)
+    Bin->>Browser: http://127.0.0.1:{port}/#code={oneTimeCode} 오픈
+    Browser->>Browser: fragment에서 code 추출 -> URL hash 즉시 제거
 
-    Browser->>API: HTTP GET /api/health (Host: 127.0.0.1:port, Bearer token)
-    API->>API: Host / Origin 엄격 검증 (CORS 없음, Cache-Control: no-store)
-    API-->>Browser: 200 OK
+    Browser->>API: POST /api/auth/exchange (Host, Origin, Sec-Fetch-Site 엄격 검증)
+    API->>API: 1회용 code 즉시 소비 + 엄격 CSP / nosniff / no-store 헤더 (CORS 없음)
+    API-->>Browser: Set-Cookie (HttpOnly, SameSite=Strict) + 1회용 WS ticket
 
-    Browser->>API: WebSocket 연결 -> 2초 내 첫 메시지로 토큰 전송
+    Browser->>API: WebSocket 연결 -> 2초 내 첫 메시지로 WS ticket 전송
     alt 유효
         API-->>Browser: auth_ok
     else 누락 / 오류 / 2초 초과
         API--xBrowser: 소켓 즉시 종료
     end
+    Note over Browser: LLM HTML/SVG 산출물은 opaque iframe sandbox(no allow-same-origin)로만 미리보기
 ```
 
-### Sequence 2: 임포트 구조 검증 → 통제 A/B 실험 → 분기점 디버깅 (`F-05`~`F-12`, `F-37`, `F-40`)
+### Sequence 2: 임포트 구조 검증 → 통제 A/B 실험 → 컨텍스트 원장 & 시각 의사결정 디버깅 (`F-05`–`F-12`, `F-37`, `F-40`, `F-47`, `N-11`)
 
 ```mermaid
 sequenceDiagram
@@ -1078,7 +1163,7 @@ sequenceDiagram
     participant Eng as internal/engine
     participant Egress as internal/egress
     participant Run as ClaudeCodeRunner
-    participant Cap as Capture Proxy
+    participant Cap as Capture Proxy (127.0.0.1)
     participant CLI as claude -p (Slot-k)
     participant Trace as trace & grade
     participant Store as Store
@@ -1091,25 +1176,31 @@ sequenceDiagram
 
     loop Case i, Repeat r (A/B 교차: (i+r)%2, 동일 Slot-k)
         Eng->>Egress: egress.Authorize(purpose="run", class) -> audit 기록
-        Eng->>Run: Prepare(slot-k 초기화, private/ 거부)
-        Run->>CLI: 스폰 (빈 env, --no-session-persistence, --strict-mcp-config)
-        CLI->>Cap: POST /v1/messages (ANTHROPIC_BASE_URL)
-        Cap->>Store: system + tools Blob/Hash 저장 (헤더 미저장)
-        Cap-->>CLI: 스트리밍 패스스루
-        CLI-->>Run: stream-json 종료 -> 수집 (private/ 삭제)
+        Eng->>Run: Prepare(slot-k 초기화, private/ 거부, 비밀경로 + 더미 키 D-18)
+        Run->>CLI: 스폰 (빈 env, 더미 키, --no-session-persistence, --strict-mcp-config)
+        loop 멀티턴 API 호출 (turn_seq = 1..T)
+            CLI->>Cap: POST /{runSecret}/v1/messages (ANTHROPIC_BASE_URL)
+            Cap->>Cap: 비밀경로 상수시간 검증 + 헤더 미저장 + Keychain 실제 키 아웃바운드 주입
+            Cap->>Store: run_context_turn + system_prompt + tools_schema 기록 (F-47)
+            Cap->>Egress: egress.Send(검증 업스트림 호스트, 리다이렉트 거부)
+            Egress-->>Cap: 스트리밍 응답 패스스루
+            Cap-->>CLI: 스트리밍 응답 반환
+        end
+        CLI-->>Run: stream-json 종료 -> 수집 (private/ 미열람 삭제)
 
         Eng->>Trace: 격리 검사 (system/init Allow-list, answered_models, Fingerprint)
         alt 격리/환경 위반
             Trace->>Store: run.status = env_failed (분모 제외)
         else 통과
-            Trace->>Store: behaviour_event + cleanedTraceBlob 저장
-            Trace->>Trace: Graders 실행 -> grader_result + run(passed/failed)
+            Trace->>Store: 6종 trace_step (F-40) + 9종 behaviour_event + cleaned_trace 저장
+            Trace->>Trace: Graders 실행 (LLM Judge는 논스 격리 + 무도구 + cleaned_trace, N-11)
+            Trace->>Store: grader_result + run(passed/failed) 저장
         end
     end
 
     Eng->>Trace: 9-4 판정 + Fisher p + Arm A/B 최초 분기점 계산 (F-40)
     Trace->>Store: verdict 저장
-    Eng-->>Author: 판정 + Prompt Diff <-> Trace Divergence 디버거 표시
+    Eng-->>Author: 판정 + 동기화 v1-v2 Diff · 시각 의사결정 다이어그램 · 컨텍스트 원장 표시
 ```
 
 ### Sequence 3: 격리된 Guide Review 및 Citation 검증 (`F-16`~`F-19`)
@@ -1136,39 +1227,46 @@ sequenceDiagram
     Rev-->>Author: 인용 검증 완료된 리뷰 표시
 ```
 
-### Sequence 4: 외부 플러그인 Data-Class 재시작, 선언적 UI 카드 & Candidate Fix (`F-28`~`F-33`, `F-41`)
+### Sequence 4: 플러그인 보안 스캔·무결성 검증, Data-Class 재시작, 선언적 UI & Candidate Fix (`F-28`–`F-33`, `F-41`, `F-49`)
 
 ```mermaid
 sequenceDiagram
     participant Author as 작성자 (UI)
     participant API as internal/api
-    participant PHost as internal/plugins
+    participant PHost as internal/plugins (Install Guard)
+    participant Redact as redactor 플러그인 (로컬)
     participant Plug as Plugin 자식 프로세스
     participant Egress as internal/egress
     participant Store as Store
 
     Author->>API: reviewer/formatter/lens 실행 요청
-    API->>PHost: 플러그인 호출 (유효 class = local-only)
-    alt 프로세스 class != local-only (D-10e)
-        PHost->>Plug: shutdown -> exit -> state/local-only로 재스폰
+    API->>PHost: 플러그인 호출 (유효 class 계산)
+    PHost->>PHost: revocation 확인 + 스폰 전 tree_sha256 무결성 재검증 (불일치 시 -32008 격리, F-49)
+    opt redacted 데이터 & 플러그인 network=true 또는 동기화 쓰기 보유 (D-12)
+        PHost->>Redact: redactor/redact 실행 (실패·미설치 시 -32007 Fail-Closed 중단)
+        Redact-->>PHost: redacted 출력 반환 + audit 기록
+    end
+    alt 프로세스 class != 요청 class (D-10e)
+        PHost->>Plug: shutdown -> exit -> state/{data_class}로 재스폰 (rlimit, sandbox-exec)
         PHost->>Plug: initialize -> initialized
     end
     PHost->>Plug: Content-Length JSON-RPC 요청
-    opt host/requestLlmCall
+    opt host/requestLlmCall (속도제한 적용)
         Plug->>PHost: host/requestLlmCall(provider, model, effort, messages)
         PHost->>Egress: 호스트 파생 class·purpose 검증 + Keychain 주입 + audit
         Egress-->>Plug: LLM 응답
     end
     Plug-->>PHost: ZooromptDiagnostic[] + candidateFixes[] + uiCards[]
+    PHost->>PHost: candidateFixes 정적 보안 스캔 (N-11)
     PHost-->>API: 결과 반환
-    API-->>Author: 선언적 UI 카드 렌더링(스크립트 금지) + Candidate Diff 미리보기 (F-33)
+    API-->>Author: 선언적 UI 카드 렌더링(CSP default-src 'self') + Candidate Diff 미리보기 (F-33)
     Author->>API: Candidate Fix 수락 요청 (POST /api/versions)
     API->>Store: 새 불변 prompt_version(parent_id=A) 저장
     Store-->>API: version B 반환
     API-->>Author: 새 버전 생성 완료 + 1클릭 "A/B 실험 시작" 제안
 ```
 
-### Sequence 5: 암호화 증분 백업 및 필수 복원 검증 (`F-26`, `D-10b`)
+### Sequence 5: 암호화 증분 백업 (storage 플러그인 포함) 및 Tar-Slip 방어 복원 검증 (`F-26`, `D-10b`, `N-12`)
 
 ```mermaid
 sequenceDiagram
@@ -1176,41 +1274,48 @@ sequenceDiagram
     participant Bkp as internal/backup
     participant SQLite as zoorompt.db
     participant KC as 비동기화 로그인 Keychain
-    participant Target as iCloud / Google Drive
+    participant Egress as internal/egress / osx
+    participant Target as iCloud / Google Drive / storage 플러그인
     participant Verify as Restore Verifier
 
-    Bkp->>Author: local-only 포함 원격 타깃 동의 확인 (D-10b)
+    Bkp->>Author: local-only 포함 원격 타깃 동의 및 복구코드 확인 (D-10b)
     Bkp->>SQLite: VACUUM INTO 임시 스냅샷
     Bkp->>Bkp: 증분 Blob 선별 -> tar + zstd
     Bkp->>KC: age X25519 공개키 조회 -> 로컬 암호화
-    Bkp->>Target: 암호화 아카이브 복사 (egress.Send + audit)
-    Bkp->>Verify: 임시 폴더 복호화 -> 테이블 행 수 + Blob SHA-256 검증
+    Bkp->>Egress: Drive API는 egress.Send / 폴더·storage는 osx + audit 기록
+    Egress->>Target: 암호화 아카이브 복사 (또는 storage/push)
+    Bkp->>Verify: 임시 폴더 복호화 -> Tar-Slip·심링크 차단 (N-12) + 행 수·Blob SHA-256 검증
     Verify-->>Author: verified / unverified 결과 기록
 ```
 
-### Sequence 6: 클라우드 동기화 (`F-27`, `D-07`, `D-12`)
+### Sequence 6: Egress 경유 RLS 검사 기반 클라우드 동기화 (`F-27`, `D-07`, `D-12`)
 
 ```mermaid
 sequenceDiagram
     participant Sync as internal/sync
+    participant KC as 비동기화 로그인 Keychain
+    participant Egress as internal/egress
     participant Store as Local SQLite + Blobs
     participant Redact as redactor 플러그인 (Phase 4+)
-    participant Egress as internal/egress
     participant PG as Supabase Postgres
     participant S3 as S3 Object Storage
 
-    Sync->>PG: pg_class.relrowsecurity 전수 검사
-    alt RLS 누락
-        Sync--xSync: 즉시 중단 (0건 전송)
+    Sync->>KC: Postgres URL 및 S3 자격증명 조회 (N-08)
+    Sync->>Egress: egress.Send(dest="cloud", preflight RLS check) + audit
+    Egress->>PG: pg_class.relrowsecurity 전수 검사 (동기화 34테이블, audit 제외)
+    PG-->>Egress: RLS 검사 결과
+    alt 1개 테이블이라도 RLS 비활성
+        Note over Sync,Egress: 즉시 중단 (행·Blob 0건 전송, audit에 차단 기록)
+    else 전 테이블 RLS 활성 확인
+        Sync->>Store: 미동기화 행·Blob 조회 -> local-only 전량 제외
+        opt redacted 데이터 존재 (D-12)
+            Sync->>Redact: redactor/redact (실패/미설치 시 Fail-Closed -32007)
+            Redact-->>Sync: redacted 출력 (새 해시) + audit
+        end
+        Sync->>Egress: egress.Send(dest="cloud", payload) + audit
+        Egress->>S3: 누락 Blob 해시 Push / Pull
+        Egress->>PG: 누락 Row ID Push / Pull
     end
-    Sync->>Store: 미동기화 행·Blob 조회 -> local-only 전량 제외
-    opt redacted 데이터 존재 (D-12)
-        Sync->>Redact: redactor/redact (실패/미설치 시 Fail-Closed -32007)
-        Redact-->>Sync: redacted 출력 (새 해시)
-    end
-    Sync->>Egress: egress.Send(dest="cloud") + audit
-    Sync->>S3: 누락 Blob 해시 Push / Pull
-    Sync->>PG: 누락 Row ID Push / Pull
 ```
 
 ### Sequence 7: `shareable` 전용 GitHub 릴리스 배포 & 실 로컬 Agent Client 검증/옵트인 설치 (축 `e` — `F-42`~`F-44`, `D-14`)
@@ -1235,9 +1340,11 @@ sequenceDiagram
     else shareable 확인
         Pub->>Author: 릴리스 diff, 근거 요약, 대상 repo/tag 최종 승인 요청
         Author-->>Pub: 승인
-        Pub->>KC: GitHub 토큰 조회 (로그 미노출)
-        Pub->>GH: 새 브랜치 + PR, 또는 병합 커밋에 Tag / Release (force push 금지, F-43)
-        GH-->>Pub: commit_sha 반환
+        Pub->>KC: GitHub 토큰 조회 (URL·argv·로그 미노출, N-08)
+        Pub->>Egress: egress.Send(dest="github:owner/repo", push PR/Tag/Release) + audit
+        Egress->>GH: 새 브랜치 + PR, 또는 병합 커밋에 Tag / Release (force push 금지, F-43)
+        GH-->>Egress: commit_sha 반환
+        Egress-->>Pub: commit_sha 반환
         Pub->>Store: release + audit 레코드 저장
     end
 

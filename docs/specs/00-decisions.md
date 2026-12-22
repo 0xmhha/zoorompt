@@ -25,6 +25,10 @@
 
 ## Open
 
-None.
+| ID | Question | Options | Needed by |
+|---|---|---|---|
+| D-16 | Additional LLM/agent runners and local loopback model phasing (`F-48`, `D-10a`, `D-10d`) | a: Phase 4 adds loopback-verified Ollama / OpenAI-compatible local provider (enabling `local-only` analysis), Phase 7 adds OpenAI/ChatGPT API alongside Codex and Antigravity; b: defer all non-Claude providers to Phase 7 (blocking `local-only` analysis until Phase 7) | Before phase 4 |
+| D-17 | Plugin Security Guard, integrity lock & trust tiers (`F-49`, `D-06`) | a: pre-install static security scanner (Risk Report) + pre-spawn `tree_sha256` verification (`-32008`) + trust tiers (`core`, `verified`, `reviewed-local`, `unverified`) + `plugin_review` checklist & revocation list + `rlimit`/RPC rate limits; b: manifest permission prompt only until signed registry launches | Before phase 3 |
+| D-18 | Local UI auth bootstrap, Capture Proxy outbound key injection & append-only state events (`N-10`, `N-04`) | a: single-use `#code` bootstrap exchange (`HttpOnly; SameSite=Strict` + `Sec-Fetch-Site`) + opaque `<iframe sandbox>` for HTML/SVG artifacts + Capture Proxy outbound real-key injection (child gets dummy token when verified in Spikes B/C) + optional append-only `version_lineage`/`*_event` tables before migrations freeze; b: keep `#token=` fragment and real API key in child env | Before phase 1 |
 
 New questions are added here as they come up.
