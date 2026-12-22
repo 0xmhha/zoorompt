@@ -13,15 +13,17 @@ Implements [`01-requirements.md`](01-requirements.md), [`02-design.md`](02-desig
 zoorompt/
 ├── cmd/zoorompt/              # Single CGO-free Go binary entrypoint (serves API + embedded web UI)
 ├── internal/
-│   ├── api/                   # HTTP REST + WS server (127.0.0.1, token, Host/Origin checks, no CORS)
-│   ├── engine/                # Experiment scheduler, A/B interleaving, slot pool, cost cap, cancel
+│   ├── api/                   # HTTP REST + WS server (127.0.0.1, token, Host/Origin checks, no CORS, CSP default-src 'self')
+│   ├── engine/                # Experiments (and playground pending D-13): schedule, interleave, slot pool, cost cap, cancel
 │   ├── runners/               # Core Runner interface + claudecode, claudeapi (+ codex, antigravity in Ph 7)
 │   ├── capture/               # Local 127.0.0.1 system-prompt & tools recording proxy
-│   ├── trace/                 # Raw trace -> behaviour_event normalizer + env-failure classifier
+│   ├── trace/                 # Stream-json -> behaviour_event normalizer, env-failure classifier, divergence diff (F-40)
 │   ├── grade/                 # file/regex/behaviour/llm/plugin graders, 9-4 verdict, Fisher exact test
-│   ├── diff/                  # Content-addressed manifest + 3-pass Change Unit parser (Block/Sentence/Word)
+│   ├── diff/                  # Content-addressed manifest, import structural checks (F-37), 3-pass Change Unit parser
 │   ├── review/                # Layered guide composition, isolated reviewer session, citation verifier
 │   ├── analyse/               # Versioned lenses, analysis runner, claim lifecycle, candidate suggestions
+│   ├── publish/               # (pending D-14) Cross-vendor packager, shareable-only GitHub publish & live check (F-42..F-44)
+│   ├── tutorial/              # (pending D-15) Declarative Git workshops, isolated learner grading & playbook export (F-45, F-46)
 │   ├── store/                 # Append-only SQLite (modernc.org/sqlite) + Postgres (pgx) + content-addressed blobs
 │   ├── egress/                # Single network gate (egress.Send + egress.Authorize + loopback dial hook + audit)
 │   ├── plugins/               # Subprocess JSON-RPC 2.0 stdio host, data-class restart, ACL, timeouts, redactor
@@ -63,18 +65,19 @@ zoorompt/
 | 0.3 | **Spike B (`R-02`)**: Run `claude -p ...` in `harness` mode against a minimal local capture proxy via `ANTHROPIC_BASE_URL` under both OAuth subscription auth and API key | Record results and update `02-design.md` §5.3 and §16 (`R-02`) |
 | 0.4 | **Spike C (`Q-03`)**: Run `claude -p --bare` with an API key against `ANTHROPIC_BASE_URL` capture proxy | Close `Q-03` in `02-design.md` §17 (decide whether controlled runs also go through capture proxy) |
 | 0.5 | **Spike D (`N-08`, `D-10b`)**: Verify whether `zalando/go-keyring` writes to the non-synced local login keychain (`login.keychain-db`, not iCloud Keychain) and whether `/usr/bin/security -w` leaks secrets via `ps`/argv | Record result; if `/usr/bin/security` exposes argv, replace with stdin (`security -i`) or darwin Security.framework alternative in `internal/osx` |
+| 0.6 | **Spike E (`F-39`)**: Verify whether unmocked multi-turn works inside a single `claude -p --no-session-persistence` process via `stream-json` input | Record result in `02-design.md` §4.2 before Phase 2 commits to CLI multi-turn replay |
 
 ---
 
 ### Phase 1: First usable release — Core engine, isolation, Claude runners, local store & CLI/API
 
-**Features**: `F-01`, `F-02`, `F-04`, `F-05`, `F-06`, `F-07`, `F-08`, `F-09`, `F-10`, `F-11`, `F-12`, `F-25`, `F-32`, `F-35`, `N-01`~`N-09`, `D-09`, `D-10a`–`D-10f`, `D-12`.
+**Features**: `F-01`, `F-02`, `F-04`, `F-05`, `F-06`, `F-07`, `F-08`, `F-09`, `F-10`, `F-11`, `F-12`, `F-25`, `F-32`, `F-35`, `F-37`, `N-01`~`N-09`, `D-09`, `D-10a`–`D-10f`, `D-12`.
 
 | Step | Package(s) | Work | Verification ("Done when") |
 |---|---|---|---|
 | 1.1 | `internal/osx`, `internal/secrets` | macOS `darwin` impl: `0700` data dir, `0600` `session.json`, non-synced login keychain (informed by Spike D), symlink + remote-mount (`MNT_LOCAL == 0`) / cloud-folder detector (`D-10b`), `git rev-parse` refusal check (`N-07`, `N-08`, `N-09`) | Unit tests: refusing a dir inside a git repo; remote-folder & symlink detection; keychain round-trip; secret redaction check ensuring logs never print keys |
 | 1.2 | `internal/store`, `migrations/` | Append-only core schema (`02-design.md` §11, incl. `project`, `project_prompt`, `project_case`, `environment.auth_mode`, and `version_floor`) in SQLite (`modernc.org/sqlite`) + Postgres mirror; effective data-class derivation (`shareable < redacted < local-only`, `D-10f`); `redacted` projects may be created and behave as `local-only` while no redactor exists, and the UI says so (`D-12`); atomic content-addressed blob store (`blobs/<2hex>/<sha256>`) (`F-25`, `N-04`) | Integration tests on SQLite & Postgres: duplicate blob stores once; importing identical bytes into a stricter project prompts class-elevation confirmation; a `redacted` project with no redactor is refused every send `local-only` would be refused (`D-12`); append-only invariants verified |
-| 1.3 | `internal/diff` | Manifest SHA-256 importer (exact bytes, excluding `.git/`, `.DS_Store`, `private/`) (`F-01`); 3-pass Change Unit parser: Markdown Blocks → EN/KR Sentences → Words (`F-02`) | Unit + property tests: same bytes → identical ID; 1-byte/CRLF diff → new ID; fixture pair matches hand-written expected Change Units; `private/` excluded and reported |
+| 1.3 | `internal/diff` | Manifest SHA-256 importer (exact bytes, excluding `.git/`, `.DS_Store`, `private/`) (`F-01`); 3-pass Change Unit parser (`F-02`); import-time zero-cost structural checks (`SKILL.md` frontmatter parse, missing referenced files, `private/` report, `F-37` phase 1) | Unit + property tests: same bytes → identical ID; 1-byte/CRLF diff → new ID; fixture pair matches expected Change Units; invalid frontmatter, missing referenced file, or `private/` fails import validation with zero model calls |
 | 1.4 | `internal/egress` | Single network gate: `egress.Send` (Go calls) + `egress.Authorize` (pre-spawn CLI runner approval) enforcing `D-10a`–`D-10d` (`run`/`judge`/`review`/`analyse`, loopback-only dial hook `127.0.0.0/8` & `::1` with redirects refused; `redacted` follows the `local-only` rules where `local-only` may go and needs a successful redactor elsewhere, fail-closed, `D-12`) and writing `audit` rows (`N-01`, `N-02`) | Table-driven tests covering every row of §13; verify DNS-rebind/redirect to non-loopback rejected for local models; verify every allowed & blocked call writes an `audit` row |
 | 1.5 | `internal/capture` | Streaming pass-through HTTP proxy on `127.0.0.1` with per-run secret path; captures only `system` & `tools` blobs + hashes; never stores headers (`F-06`) | Test with mock upstream SSE server: chunks stream without buffering, headers absent from blobs/logs, `system_prompt_hash` matches SHA-256 of sent system prompt |
 | 1.6 | `internal/runners` | Core `Runner` interface (`F-32`), `ClaudeCodeRunner` (clean env, fixed slot `slot-k/home` & `slot-k/work`, `--strict-mcp-config`, `--no-session-persistence`, `--setting-sources ""`, `harness` & `controlled` with `D-09` API-key enforcement and `auth_mode` in fingerprint), `ClaudeAPIRunner` (`F-05`~`F-08`, `F-35`) | Integration tests: `controlled` without API key fails (never bypasses `--bare`); `auth_mode` mismatch marks `env_failed`; `system/init` extra skill/CLAUDE.md/MCP fails as `env_failed`; answered model mismatch fails run (`F-07`); `private/` deleted uncollected (`F-10`); A and B share identical `cwd` |
@@ -84,10 +87,10 @@ zoorompt/
 
 ---
 
-### Phase 2: React Local Web UI, A/B Diff Studio, Blind Voting & Export
+### Phase 2: React Local Web UI, Playground, Divergence Debugger, Blind Voting & Export
 
-**Features**: `F-03`, `F-13`, `F-14`, `F-15`.
-**Prerequisite**: Decide `D-11` (Phase 2 UI stack: bundler, editor component, state management, schema validator, package manager) and add `02-design.md` §18 (UI architecture) before starting Step 2.1.
+**Features**: `F-03`, `F-13`, `F-14`, `F-15`, `F-38`, `F-39`, `F-40`.
+**Prerequisite**: Decide `D-11` (Phase 2 UI stack) and `D-13` (exploratory playground boundary) and add `02-design.md` §18 (UI architecture) before starting Step 2.1.
 
 | Step | Area | Work | Verification ("Done when") |
 |---|---|---|---|
@@ -97,19 +100,20 @@ zoorompt/
 | 2.3 | `web/` Editor & Diff Studio | Prompt/skill editor (`F-03`): saving creates new immutable `prompt_version` linked to `parent_id`; A/B prompt diff + Change Units + trace viewer + side-by-side outputs + `D-09` cross-`auth_mode` confound warning (`F-14`) | Browser E2E: edit + save creates new version linked to parent; every item of F-10 and F-11 is reachable from the experiment page |
 | 2.4 | `web/` + `internal/api` Blind Vote | Server-masked blind pairwise endpoint (strips arm names & version identifiers before sending, randomizes `shown_first`) + blind vote UI (`F-13`) | API + browser E2E: DOM and network responses contain zero arm names (`A`/`B`); stored vote records `shown_first` and `choice` |
 | 2.5 | `internal/api`, `web/` Export | Experiment CSV & JSON exporter (`F-15`); a local export outside synced folders is the raw file, an export to a synced folder or for sharing of `redacted` data is refused until a redactor exists (`D-12`) | Unit test: export has 1 row per run with `case, arm, model, effort, pass, failed_graders, cost` |
+| 2.6 | `internal/engine`, `internal/trace`, `web/` | Isolated playground quick-run (`run_kind = exploratory`, excluded from verdicts, `F-38`, pending `D-13`); multi-turn scenario recorder & replay (`ClaudeAPIRunner` / `controlled` for mocked tools with `mock` flag in fingerprint; CLI unmocked multi-turn per Spike E, `F-39`); step-by-step Arm A vs Arm B trace divergence & Change-Unit debugger (`F-40`) | Tests: exploratory run uses `slot-k` and never alters verdicts; mocked runs carry distinct fingerprint and never mix into unmocked verdicts; divergence debugger pinpoints first divergent tool/turn and links to Change Units |
 
 ---
 
 ### Phase 3: Layered Guides, Isolated Review & Plugin Host Runtime
 
-**Features**: `F-16`, `F-17`, `F-18`, `F-19`, `F-28`, `F-29`, `F-30` (linter, reviewer, formatter, snippet, guidePack), `F-31`, `F-33`. (`redactor` arrives in phase 4, `D-12`; until then plugins with network or synced-folder writes never receive `redacted` data.)
+**Features**: `F-16`, `F-17`, `F-18`, `F-19`, `F-28`, `F-29`, `F-30` (linter, reviewer, formatter, snippet, guidePack), `F-31`, `F-33`, `F-41`. (`redactor` arrives in phase 4, `D-12`; until then plugins with network or synced-folder writes never receive `redacted` data.)
 
 | Step | Area | Work | Verification ("Done when") |
 |---|---|---|---|
 | 3.1 | `internal/review` | Layered guide store (`common`, `vendor/*`, `model/*`) with URL, fetch date, hash; model → composed `guide_set` (`F-16`); isolated reviewer session via `ClaudeAPIRunner` with zero access to run tables (`F-18`); strict citation/span verifier (`uncited` fallback) (`F-17`); cache by `(version, guide_set, model, effort, lens_version)` (`F-19`); `D-10a` author-initiated-only enforcement for `local-only` | Tests: model selection returns exact 3 layers; fabricated guide ID/quote stored as `uncited`; repeated review returns cached record with 0 API calls; architecture test asserts `internal/runners` never reads `review` tables |
 | 3.2 | `internal/plugins` | Subprocess manager (`Content-Length` JSON-RPC 2.0 over stdio, protocol-only stdout, fail-fast framing), one-process-per-plugin data-class restart (`ZOOROMPT_DATA_DIR=.../state/<data_class>`), clean env, macOS `sandbox-exec` wrapper, per-method timeouts, `$/cancelRequest`, optional `$/progress`, crash quarantine, blob-scoped `host/readBlob`, host-derived `host/requestLlmCall` (`04-plugin-api.md`) | Conformance suite (`04-plugin-api.md` §9): framing violation kills process; data-class switch restarts process; out-of-scope blob rejected (`-32003`); `host/requestLlmCall` outside active request rejected (`-32006`); no event sent while run active (`F-32`) |
 | 3.3 | `internal/plugins/install` | Install from local folder or 40-hex commit-pinned git URL (refuse unpinned refs), permission approval workflow, `D-10e` install-time checks (`local-only` forbids network & synced `files.write`; `storage` forbids `local-only`), upgrade re-approval (`F-28`, `D-06`), fail-closed `redacted` guard for plugins with network or synced-folder writes (`D-12`) | Tests: unpinned URL/branch/tag refused; `prompt.changed` linter with network refused; `local-only` + network/synced write refused; `redacted` send fails closed while no redactor exists |
-| 3.4 | `examples/plugins/`, `web/` | Sample plugins: **Python linter** (`F-29`), formatter, reviewer, snippet, guidePack (`F-30`); editor LSP diagnostics, hover citations (`F-17`), and **Candidate Fix Diff** (`F-33`: Accept → new version + 1-click "Start Experiment") | E2E test: Python linter returns diagnostics shown in editor; accepting a formatter/reviewer fix creates a new version without mutating original and offers to start an experiment |
+| 3.4 | `examples/plugins/`, `web/` | Sample plugins: **Python linter** (`F-29`), token-budget & cross-harness compatibility linter (`F-37` phase 3), formatter, reviewer, snippet, guidePack (`F-30`); editor LSP diagnostics, hover citations (`F-17`), **Candidate Fix Diff** (`F-33`), plus commit-pinned plugin catalog discovery & host-rendered declarative UI cards with zero remote resources & CSP `default-src 'self'` (`F-41`) | E2E test: Python & token/compatibility linters return LSP diagnostics; accepting a fix creates a new version without mutating original; declarative UI card strips scripts/remote image URLs and is enforced by CSP |
 
 ---
 
@@ -127,15 +131,16 @@ zoorompt/
 
 ---
 
-### Phase 5: Encrypted Incremental Backup & Mandatory Restore Verification
+### Phase 5: Encrypted Incremental Backup, Restore Verification & GitHub Release Publishing
 
-**Features**: `F-26`, `D-10b`.
+**Features**: `F-26`, `F-42`, `F-43`, `D-10b`, pending `D-14`.
 
 | Step | Area | Work | Verification ("Done when") |
 |---|---|---|---|
 | 5.1 | `internal/backup` | Full `VACUUM INTO` snapshot, tar + `zstd` + `filippo.io/age` X25519 encryption (identity in non-synced local login keychain + author-confirmed recovery code), incremental blob manifest (`D-10b`) | Unit test: backup runs under concurrent SQLite writes; ciphertext unreadable without identity; second backup skips existing blobs |
 | 5.2 | `internal/backup/targets` | iCloud Drive folder, Google Drive desktop folder, Drive API (`drive.file` scope) via `internal/egress`, `local_disk` symlink/remote-mount detection (`D-10b`), explicit confirmation when enabling remote target with `local-only` projects or creating `local-only` project under active remote target | Tests: declining confirmation cancels project creation; symlink into `~/Library/CloudStorage` classified as remote |
 | 5.3 | `internal/backup/verify` | Automated restore test into clean temp dir verifying per-table row counts and SHA-256 of every blob; unverified backups flagged | E2E test: backup → wipe temp machine dir → restore → exact table counts and blob hashes match |
+| 5.4 | `internal/publish` | (pending `D-14`) Cross-vendor release packager (Claude Code `.claude-plugin` + `marketplace.json`, Codex `.agents/skills`, Antigravity `.antigravity-plugin`, `F-42`) + `shareable`-only GitHub PR/tag/Release publisher with `shareable`-only `provenance_blob` via Keychain token & `egress` (narrowing `D-12` for `github:<owner/repo>`, `F-43`) | Tests: packaged bundle passes target CLI validator; `local-only` and `redacted` publish refused; non-shareable experiments never named in `provenance_blob`; `shareable` publish creates `release` + `audit` rows |
 
 ---
 
@@ -150,16 +155,18 @@ zoorompt/
 
 ---
 
-### Phase 7: Multi-Vendor Runners (Codex & Antigravity), Storage Plugins & Desktop Shell
+### Phase 7: Multi-Vendor Runners, Live Client Install/Smoke Test, Interactive Tutorials & Desktop Shell
 
-**Features**: `F-30` (storage), `F-36` (live runners), `D-03` (Electron shell).
+**Features**: `F-30` (storage), `F-36` (live runners), `F-44`, `F-45`, `F-46`, `D-03` (Electron shell), pending `D-14`/`D-15`.
 
 | Step | Area | Work | Verification ("Done when") |
 |---|---|---|---|
 | 7.1 | `internal/runners/codex` | Live-verify Codex CLI isolation (`CODEX_HOME`, `--ephemeral`, `--ignore-user-config`, `AGENTS.md`, JSONL trace) and implement `CodexRunner` (`ReportsModel=false`, `ReportsCost=false`, `SkillInstall="workdir-skills"`) | Isolation test passes; verdict UI shows `model: unverified` and `cost_source: price_table` |
 | 7.2 | `internal/runners/antigravity` | Live-verify `agy -p --output-format stream-json` isolation (`HOME=<temp>`, state cleanup, plugin install) and implement `AntigravityRunner` (`ReplaceSystemPrompt=false`, `SkillInstall="home-install"`) | Isolation & trace normalization tests pass |
 | 7.3 | `examples/plugins/storage-sample` | Sample `storage` plugin (`storage/push`, `storage/pull`, `storage/list`, age-archive only per `D-10e`) (`F-30`) | Conformance test passes |
-| 7.4 | `desktop/` (Electron) | Thin Electron shell spawning `zoorompt` Go binary, reading `session.json`, loading `http://127.0.0.1:<port>` with zero shell-specific UI bindings (`D-03`) | Same React bundle runs unmodified in browser and Electron |
+| 7.4 | `internal/publish` | (pending `D-14`) Live agent client read-only status check by default + opt-in live install showing exact command/target path, requiring explicit confirmation (never from event/batch), recording prior state & undo command, and running a non-destructive smoke test strictly separated from `slot-k` (`F-44`) | Integration test: read-only check alters nothing; opt-in install records prior state, undo command, and `deployment_smoke_test`, leaving `slot-k` isolation allow-list unaffected |
+| 7.5 | `internal/tutorial`, `web/` | Declarative Git-based prompt/skill workshops (`config.yml`, starter, cases/graders, hints, verified answer, `F-45`), exporting verified A/B experiments as workshop steps & guided UI walkthroughs (`F-46`, pending `D-15`) | E2E test: 3-step workshop loads starter, grades wrong/right edits automatically, shows answer diff; exporting an experiment produces a valid importable step |
+| 7.6 | `desktop/` (Electron) | Thin Electron shell spawning `zoorompt` Go binary, reading `session.json`, loading `http://127.0.0.1:<port>` with zero shell-specific UI bindings (`D-03`) | Same React bundle runs unmodified in browser and Electron |
 
 ---
 
@@ -167,11 +174,12 @@ zoorompt/
 
 | Category | IDs | Primary Automated Verification |
 |---|---|---|
-| Prompts & Diff | `F-01`, `F-02`, `F-03` | Manifest hash property tests, EN/KR Change Unit golden fixtures, save-as-version browser E2E |
-| Isolation & Runners | `F-04`~`F-10`, `F-32`, `F-35`, `F-36`, `D-09` | Slot path identity test, `controlled` API-key & `auth_mode` fingerprint tests, `system/init` allow-list failure test, capture proxy streaming test, model-mismatch test, `private/` exclusion test |
-| Verdicts & UI | `F-11`~`F-15` | `hr-skill-lite` round 1 / R3 / J golden replay, server-masked blind-vote network/DOM test, CSV/JSON export schema test |
+| Prompts, Compile & Diff | `F-01`, `F-02`, `F-03`, `F-37` | Manifest hash property tests, EN/KR Change Unit golden fixtures, pre-flight frontmatter/link/token compiler tests, save-as-version browser E2E |
+| Isolation, Playground & Runners | `F-04`~`F-10`, `F-32`, `F-35`, `F-36`, `F-38`, `F-39`, `D-09` | Slot path identity test, `controlled` API-key & `auth_mode` fingerprint tests, `system/init` allow-list failure test, capture proxy streaming test, exploratory verdict-isolation test, 3-turn scenario replay test |
+| Verdicts, Debugger & UI | `F-11`~`F-15`, `F-40` | `hr-skill-lite` round 1 / R3 / J golden replay, divergence-point alignment test, server-masked blind-vote network/DOM test, CSV/JSON export schema test |
 | Guides & Review | `F-16`~`F-19` | Layer composition test, citation/span verifier (`uncited`) test, review-table isolation test, cache hit test |
 | Analysis & History | `F-20`~`F-24`, `F-34` | Data-only lens registration test, multi-model side-by-side analysis test, claim state transition test, sentence search test, `Q-04` evidence-level derivation test |
 | Storage, Backup, Sync | `F-25`~`F-27`, `D-10b`~`D-10f`, `D-12` | Dual SQLite/Postgres migration tests, `VACUUM INTO`+`age` restore test, symlink/remote-mount detector test, Postgres RLS refusal + `local-only` exclusion + fail-closed `redactor` test |
-| Plugins | `F-28`~`F-33`, `D-10e` | Unpinned git refusal test, Python stdio linter E2E, framing fail-fast test, data-class restart test, host-derived `requestLlmCall` test, candidate-only fix test |
+| Plugins & Catalog | `F-28`~`F-33`, `F-41`, `D-10e` | Unpinned git refusal test, Python stdio linter E2E, framing fail-fast test, data-class restart test, host-derived `requestLlmCall` test, candidate-only fix test, declarative UI card sanitization test |
+| Publish & Tutorials | `F-42`~`F-46` | Cross-vendor bundle validator tests, GitHub `egress` `local-only` refusal & provenance test, live smoke-test isolation check, 3-step workshop grading & experiment-to-tutorial export test |
 | Non-functional | `N-01`~`N-09` | `127.0.0.1`/Host/Origin/Token security suite, `egress` rule-table & loopback dial-hook tests, `CGO_ENABLED=0` build check, `git rev-parse` refusal check, keychain secret-leak scan |

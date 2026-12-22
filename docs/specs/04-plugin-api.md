@@ -6,11 +6,11 @@ Implements [`01-requirements.md`](01-requirements.md) (`F-28` to `F-34`, `N-02`)
 [`00-decisions.md`](00-decisions.md).
 
 This specification fixes:
-1. the plugin manifest and installation provenance (`F-28`, `D-06`),
+1. the plugin manifest, catalog discovery metadata, and installation provenance (`F-28`, `F-41`, `D-06`),
 2. the permission, data-class isolation, and process-restart model (`N-01`, `N-02`, `D-10e`, `D-12`, `F-31`),
 3. the stdio JSON-RPC 2.0 transport, framing, lifecycle, timeouts, progress, and cancellation (`F-29`),
-4. every extension point contract, including `redactor` (`F-30`, `F-32`, `D-12`),
-5. the LSP-shaped diagnostic and candidate-fix format (`F-29`, `F-33`, `F-34`).
+4. every extension point contract, including `redactor` and reserved `tutorialPack` (`F-30`, `F-32`, `F-45`, `D-12`),
+5. the LSP-shaped diagnostic, candidate-fix, and declarative UI contribution formats (`F-29`, `F-33`, `F-34`, `F-41`).
 
 ---
 
@@ -321,12 +321,18 @@ Runners are **not** external stdio plugins in v1. They compile into `internal/ru
 
 ### 5.10 `redactor` — Fail-closed redaction (`N-02`, `D-12`, phase 4)
 
-- **Status**: in `F-30` from phase 4 (`D-12`). Redaction applies only where `local-only` data may not go and `shareable` data may (cloud sync, external `analyse` and F-23 suggestions, cross-provider `judge`, plugins with network or synced-folder writes, exports for sharing). `run` payloads, and `judge` payloads to the run's provider and `auth_mode` or a loopback model, are not redacted, so experiments measure the recorded version; a cross-provider `judge` payload is. A `redacted` project with no redactor behaves as `local-only`.
+- **Status**: in `F-30` from phase 4 (`D-12`). Redaction applies only where `local-only` data may not go and `shareable` data may (cloud sync, external `analyse` and F-23 suggestions, cross-provider `judge`, plugins with network or synced-folder writes, exports for sharing). Note: GitHub releases (`F-43`, pending `D-14`) require `shareable` versions only and do not publish redacted outputs, because redacting alters the content hash. `run` payloads, and `judge` payloads to the run's provider and `auth_mode` or a loopback model, are not redacted, so experiments measure the recorded version; a cross-provider `judge` payload is. A `redacted` project with no redactor behaves as `local-only`.
 - **Tables fed**: none (writes an `audit` row on every redaction pass).
 - **Constraints (`D-12`)**: Must declare `network.allowed == false` and `llmCalls.allowed == false`. Runs locally before a `redacted` payload goes to one of the destinations above. Any error, crash, timeout, or unsupported content type fails closed and blocks the send.
 - **Method shape (finalized in phase 4)**: `redactor/redact`
   - **Params**: `{ "contentType": "text/plain" | "application/json", "text": "..." }` (or `{ "blobHash": "sha256:..." }`)
   - **Result**: `{ "redactedText": "...", "replacements": 3, "rulesVersion": "1.0.0" }` (the multi-blob and structured-content contract is finalized in phase 4).
+
+### 5.11 `tutorialPack` — Reserved declarative workshop provider (`F-45`, pending `D-15`)
+
+- **Status**: Reserved pending `D-15` (phase 7). Supplies structured Git-backed or bundled prompt-engineering workshops (`config.yml`, starter prompt/skill, cases/graders, hints, verified answer + A/B rationale) rendered inside the isolated tutorial workspace (`run_kind = tutorial`).
+- **Tables fed**: `tutorial_progress` (written by the host, never directly by the plugin).
+- **Method shape (reserved)**: `tutorialPack/list` → `{ "workshops": [{ "id", "name", "level", "tags", "stepCount" }] }`, `tutorialPack/getStep` (`{ "workshopId", "stepId" }`) → `{ "readme", "starterFiles", "cases", "hints", "answerFiles", "evidenceSummary" }`.
 
 ---
 
@@ -389,6 +395,35 @@ Diagnostics conform to the Language Server Protocol `Diagnostic` object, with zo
 - `data.citation`: `null` or `{ "uncited": true }` when a reviewer finding lacks a verified guide entry (`F-17`).
 - `data.evidence.level`: `"guide-only"` | `"one-experiment"` | `"reproduced"` (`F-34`). The host computes the level; a level sent by a plugin is never shown above `guide-only`. How evidence links are stored and counted across models is open in `Q-04` (open; candidate agreed for review: append-only `rule_evidence` with `plugin_version_ref` (git commit, or manifest/folder hash for folder installs), `supported_arm`, direction `supports`/`contradicts`/`withdrawn`; only the author links; the host computes the level; re-checked against phase 1 traces and decided before phase 4).
 - `data.candidateFixes`: Applied **only** via the Candidate Diff preview flow (`F-33`).
+
+### 7.1 Declarative UI contributions (`F-41`)
+
+Because external plugins run as isolated stdio processes (never injecting JavaScript into the React UI), `grader`, `lens`, `reviewer`, and `linter` responses may attach an optional `uiCards[]` array using a strict host-rendered declarative schema with **no remote resources of any kind** (no raw HTML, no `<script>`, no `<img>` or external media, no iframes, no URL-loading elements). The local web UI enforces `Content-Security-Policy: default-src 'self'` (`02-design.md` §2) so a plugin card can never trigger browser network traffic that bypasses `internal/egress` (`N-01`).
+
+```json
+{
+  "uiCards": [
+    {
+      "kind": "metric-table",
+      "title": "Prompt Constraint Coverage",
+      "columns": ["Rule", "Arm A", "Arm B", "Delta"],
+      "rows": [["No install attempts", "0/3", "3/3", "+3"]]
+    },
+    {
+      "kind": "callout",
+      "severity": "info",
+      "title": "First divergence at turn 2",
+      "body": "Arm B invoked Bash pip install after R3 was removed."
+    }
+  ]
+}
+```
+
+Supported `kind` values: `"callout"`, `"metric-table"`, `"key-value"`, `"markdown-sanitized"` (rendered through a strict allow-list sanitizer that strips images, embeds, raw HTML, and any element capable of fetching a remote URL; external links are not auto-fetched).
+
+### 7.2 Plugin catalog entry format (`F-41`, `D-06`)
+
+Commit-pinned plugin catalogs (local JSON or Git-hosted directory) list entries with `{ "id", "name", "description", "repoUrl", "commitSha", "apiVersion", "extensionPoints", "requestedPermissions", "publisher", "signature" }`. The host always verifies the 40-hex `commitSha` and runs the normal permission approval gate (§3.2) before install.
 
 ---
 

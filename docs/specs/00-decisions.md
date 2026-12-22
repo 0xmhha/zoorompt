@@ -24,5 +24,8 @@
 | ID | Question | Options | Needed by |
 |---|---|---|---|
 | D-11 | Phase 2 UI stack beyond React (D-03) | bundler (Vite); editor (Monaco, CodeMirror 6); UI state (XState v5, a typed reducer); schema validation (Zod); package manager (pnpm) | Before phase 2 |
+| D-13 | Exploratory Playground / Quick-Run boundary vs Formal A/B Experiment (F-38, F-39) | a: separate `run_kind = exploratory` table/flag stored in same append-only store, excluded from verdicts; b: ephemeral in-memory only; c: no playground mode | Before phase 2 |
+| D-14 | Release packaging, GitHub publish & Live Agent Client smoke-test scope (F-42 to F-44) | a: core `internal/publish` supporting Claude Code `.claude-plugin`, Codex `.agents/skills`, Antigravity `.antigravity-plugin` + GitHub PR/Release (`shareable` only, narrowing D-12 for `github:<owner/repo>` so published bytes match verified hashes; `provenance_blob` cites `shareable` objects only) + read-only live check default with opt-in preview/confirm/undo install; b: external plugin only; c: export folder only (no GitHub push) | Before phase 5 |
+| D-15 | Interactive Tutorial & Workshop architecture (F-45, F-46) | a: core `internal/tutorial` engine + declarative Git `config.yml` workshops + `tutorialPack` plugin extension; b: external plugin only | Before phase 7 |
 
 New questions are added here as they come up.
