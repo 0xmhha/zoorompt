@@ -1,6 +1,6 @@
 # zoorompt plugin API
 
-Status: draft for review (2026-12-21); cites D-01 to D-12.
+Status: draft for review (2026-12-21); cites D-01 to D-15.
 Implements [`01-requirements.md`](01-requirements.md) (`F-28` to `F-34`, `N-02`) and
 [`02-design.md`](02-design.md) (sections 11, 12, 13). Decisions are cited as `D-nn` from
 [`00-decisions.md`](00-decisions.md).
@@ -321,16 +321,16 @@ Runners are **not** external stdio plugins in v1. They compile into `internal/ru
 
 ### 5.10 `redactor` — Fail-closed redaction (`N-02`, `D-12`, phase 4)
 
-- **Status**: in `F-30` from phase 4 (`D-12`). Redaction applies only where `local-only` data may not go and `shareable` data may (cloud sync, external `analyse` and F-23 suggestions, cross-provider `judge`, plugins with network or synced-folder writes, exports for sharing). Note: GitHub releases (`F-43`, pending `D-14`) require `shareable` versions only and do not publish redacted outputs, because redacting alters the content hash. `run` payloads, and `judge` payloads to the run's provider and `auth_mode` or a loopback model, are not redacted, so experiments measure the recorded version; a cross-provider `judge` payload is. A `redacted` project with no redactor behaves as `local-only`.
+- **Status**: in `F-30` from phase 4 (`D-12`). Redaction applies only where `local-only` data may not go and `shareable` data may (cloud sync, external `analyse` and F-23 suggestions, cross-provider `judge`, plugins with network or synced-folder writes, exports for sharing). Note: GitHub releases (`F-43`, `D-14`) require `shareable` versions only and do not publish redacted outputs, because redacting alters the content hash. `run` payloads, and `judge` payloads to the run's provider and `auth_mode` or a loopback model, are not redacted, so experiments measure the recorded version; a cross-provider `judge` payload is. A `redacted` project with no redactor behaves as `local-only`.
 - **Tables fed**: none (writes an `audit` row on every redaction pass).
 - **Constraints (`D-12`)**: Must declare `network.allowed == false` and `llmCalls.allowed == false`. Runs locally before a `redacted` payload goes to one of the destinations above. Any error, crash, timeout, or unsupported content type fails closed and blocks the send.
 - **Method shape (finalized in phase 4)**: `redactor/redact`
   - **Params**: `{ "contentType": "text/plain" | "application/json", "text": "..." }` (or `{ "blobHash": "sha256:..." }`)
   - **Result**: `{ "redactedText": "...", "replacements": 3, "rulesVersion": "1.0.0" }` (the multi-blob and structured-content contract is finalized in phase 4).
 
-### 5.11 `tutorialPack` — Reserved declarative workshop provider (`F-45`, pending `D-15`)
+### 5.11 `tutorialPack` — Reserved declarative workshop provider (`F-45`, `D-15`)
 
-- **Status**: Reserved pending `D-15` (phase 7). Supplies structured Git-backed or bundled prompt-engineering workshops (`config.yml`, starter prompt/skill, cases/graders, hints, verified answer + A/B rationale) rendered inside the isolated tutorial workspace (`run_kind = tutorial`).
+- **Status**: Name reserved only; not built in phase 7 (`D-15`), because Git and folder workshops already satisfy `F-45`. If opened later, it would supply structured Git-backed or bundled prompt-engineering workshops (`config.yml`, starter prompt/skill, cases/graders, hints, verified answer + A/B rationale) rendered inside the isolated tutorial workspace (`run_kind = tutorial`).
 - **Tables fed**: `tutorial_progress` (written by the host, never directly by the plugin).
 - **Method shape (reserved)**: `tutorialPack/list` → `{ "workshops": [{ "id", "name", "level", "tags", "stepCount" }] }`, `tutorialPack/getStep` (`{ "workshopId", "stepId" }`) → `{ "readme", "starterFiles", "cases", "hints", "answerFiles", "evidenceSummary" }`.
 

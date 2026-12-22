@@ -1,6 +1,6 @@
 # zoorompt implementation plan
 
-Status: draft for review (2026-12-21); cites D-01 to D-12.
+Status: draft for review (2026-12-21); cites D-01 to D-15.
 Implements [`01-requirements.md`](01-requirements.md), [`02-design.md`](02-design.md), and
 [`04-plugin-api.md`](04-plugin-api.md). Decisions are cited as `D-nn` from
 [`00-decisions.md`](00-decisions.md).
@@ -14,7 +14,7 @@ zoorompt/
 ├── cmd/zoorompt/              # Single CGO-free Go binary entrypoint (serves API + embedded web UI)
 ├── internal/
 │   ├── api/                   # HTTP REST + WS server (127.0.0.1, token, Host/Origin checks, no CORS, CSP default-src 'self')
-│   ├── engine/                # Experiments (and playground pending D-13): schedule, interleave, slot pool, cost cap, cancel
+│   ├── engine/                # Experiments and playground runs (D-13): schedule, interleave, slot pool, cost cap, cancel
 │   ├── runners/               # Core Runner interface + claudecode, claudeapi (+ codex, antigravity in Ph 7)
 │   ├── capture/               # Local 127.0.0.1 system-prompt & tools recording proxy
 │   ├── trace/                 # Stream-json -> behaviour_event normalizer, env-failure classifier, divergence diff (F-40)
@@ -22,8 +22,8 @@ zoorompt/
 │   ├── diff/                  # Content-addressed manifest, import structural checks (F-37), 3-pass Change Unit parser
 │   ├── review/                # Layered guide composition, isolated reviewer session, citation verifier
 │   ├── analyse/               # Versioned lenses, analysis runner, claim lifecycle, candidate suggestions
-│   ├── publish/               # (pending D-14) Cross-vendor packager, shareable-only GitHub publish & live check (F-42..F-44)
-│   ├── tutorial/              # (pending D-15) Declarative Git workshops, isolated learner grading & playbook export (F-45, F-46)
+│   ├── publish/               # (D-14) Cross-vendor packager, shareable-only GitHub publish & live check (F-42..F-44)
+│   ├── tutorial/              # (D-15) Declarative Git workshops, isolated learner grading & playbook export (F-45, F-46)
 │   ├── store/                 # Append-only SQLite (modernc.org/sqlite) + Postgres (pgx) + content-addressed blobs
 │   ├── egress/                # Single network gate (egress.Send + egress.Authorize + loopback dial hook + audit)
 │   ├── plugins/               # Subprocess JSON-RPC 2.0 stdio host, data-class restart, ACL, timeouts, redactor
@@ -34,7 +34,7 @@ zoorompt/
 ├── migrations/
 │   ├── sqlite/                # Plain SQL migrations for SQLite (core tables per 02-design.md §11)
 │   └── postgres/              # Matching SQL migrations for Postgres (D-07)
-├── web/                       # React local web UI (Phase 2; bundler/editor/state/validator stack pending D-11)
+├── web/                       # React local web UI (Phase 2; Vite, CodeMirror 6, typed reducers, Zod, pnpm per D-11)
 ├── examples/plugins/          # Reference plugins for every extension point (F-30), incl. Python linter (F-29)
 ├── testdata/fixtures/         # Anonymized fixture pairs & hr-skill-lite format evaluation fixtures
 └── docs/specs/                # 00-decisions.md .. 04-plugin-api.md
@@ -48,7 +48,7 @@ zoorompt/
 2. **CGO-free invariant (`N-06`)**: CI builds with `CGO_ENABLED=0 go build ./cmd/zoorompt` and verifies zero dynamic C library linkage (`otool -L` on macOS).
 3. **No raw data in git (`N-07`)**: `.gitignore`, `AGENTS.md`, and `CLAUDE.md` already exist (`N-07`). Phase 0 adds the pre-commit guard and runtime `git rev-parse` refusal check on the data folder.
 4. **Dual SQL dialect CI (`D-07`)**: Every migration in `migrations/sqlite` has a twin in `migrations/postgres`; schema tests run against in-memory SQLite and a Postgres test container from Phase 1 onward.
-5. **Frontend stack deferral (`D-11`)**: `D-03` fixes only "React" communicating strictly over `127.0.0.1` HTTP + WebSocket. The Phase 2 UI stack (bundler, editor component, state management, schema validator, package manager) is decided in `D-11` before Phase 2 starts and is not assumed in Phase 0 or Phase 1.
+5. **Frontend stack (`D-11`)**: `D-03` fixes only "React" communicating strictly over `127.0.0.1` HTTP + WebSocket. The Phase 2 UI stack (bundler, editor component, state management, schema validator, package manager) is fixed by `D-11`; package versions and the schema generator are chosen in Step 2.0, and nothing in Phase 0 or Phase 1 depends on them.
 
 ---
 
@@ -56,11 +56,11 @@ zoorompt/
 
 ### Phase 0: Pre-flight repo checks & empirical spikes
 
-**Goal**: Run the four empirical spikes (`A`–`D`) that close `Q-03`, `R-02`, `R-05`, and `N-08` keychain behavior, and set up the Go module and pre-commit guard. (`Q-01` and `Q-02` are closed by `D-09` and `D-10a`–`D-10f`.)
+**Goal**: Run the five empirical spikes (`A`–`E`) that close `Q-03`, `R-02`, `R-05`, `N-08` keychain behavior, and CLI multi-turn replay (`F-39`), and set up the Go module and pre-commit guard. (`Q-01` and `Q-02` are closed by `D-09` and `D-10a`–`D-10f`.)
 
 | Step | Deliverable | Verification |
 |---|---|---|
-| 0.1 | Initialize Go module (`go.mod`), `cmd/zoorompt` skeleton, pre-commit hook enforcing `N-07`, and CI workflow (no `web/` setup yet; pending `D-11`) | `CGO_ENABLED=0 go build ./cmd/zoorompt` and `go test ./...` pass |
+| 0.1 | Initialize Go module (`go.mod`), `cmd/zoorompt` skeleton, pre-commit hook enforcing `N-07`, and CI workflow (no `web/` setup until Phase 2, `D-11`) | `CGO_ENABLED=0 go build ./cmd/zoorompt` and `go test ./...` pass |
 | 0.2 | **Spike A (`R-05`)**: Run `claude -p ... --bare --system-prompt-file ... --output-format stream-json` with an API key and inspect `system/init.skills` & `plugins` | Record exact bundled skill/plugin behavior under `--bare` in `02-design.md` §5.2 |
 | 0.3 | **Spike B (`R-02`)**: Run `claude -p ...` in `harness` mode against a minimal local capture proxy via `ANTHROPIC_BASE_URL` under both OAuth subscription auth and API key | Record results and update `02-design.md` §5.3 and §16 (`R-02`) |
 | 0.4 | **Spike C (`Q-03`)**: Run `claude -p --bare` with an API key against `ANTHROPIC_BASE_URL` capture proxy | Close `Q-03` in `02-design.md` §17 (decide whether controlled runs also go through capture proxy) |
@@ -90,17 +90,17 @@ zoorompt/
 ### Phase 2: React Local Web UI, Playground, Divergence Debugger, Blind Voting & Export
 
 **Features**: `F-03`, `F-13`, `F-14`, `F-15`, `F-38`, `F-39`, `F-40`.
-**Prerequisite**: Decide `D-11` (Phase 2 UI stack) and `D-13` (exploratory playground boundary) and add `02-design.md` §18 (UI architecture) before starting Step 2.1.
+**Prerequisite**: `D-11` (Phase 2 UI stack) and `D-13` (exploratory playground boundary) are decided; add `02-design.md` §18 (UI architecture) before starting Step 2.1.
 
 | Step | Area | Work | Verification ("Done when") |
 |---|---|---|---|
-| 2.0 | `docs/specs/` | Record `D-11` in `00-decisions.md` and write `02-design.md` §18 (React UI shell, boot lifecycle, diff views) | `D-11` approved by author |
+| 2.0 | `docs/specs/` | Pin the `D-11` package versions, choose the schema generator (single source for REST and WebSocket messages), and write `02-design.md` §18 (React UI shell, boot lifecycle, diff views) | §18 approved by author; Go↔TS contract golden test runs in CI; CI installs with `--frozen-lockfile` |
 | 2.1 | `web/` boot & API client | Fragment `#token` extraction → memory store → hash clear; deterministic UI boot & WS 2 s auth handshake; typed REST/WS client (`D-03`) | Unit + browser E2E: URL hash cleared immediately; API calls blocked until WS authenticated; reconnect recovers state |
 | 2.2 | `web/` Workbench Shell | Layout that shows prompt, diff, runs, and verdicts together (`F-14`); exact panel structure follows `D-11` and `02-design.md` §18 | Browser E2E: panel toggle, resize, and navigation work with zero shell-specific bindings |
 | 2.3 | `web/` Editor & Diff Studio | Prompt/skill editor (`F-03`): saving creates new immutable `prompt_version` linked to `parent_id`; A/B prompt diff + Change Units + trace viewer + side-by-side outputs + `D-09` cross-`auth_mode` confound warning (`F-14`) | Browser E2E: edit + save creates new version linked to parent; every item of F-10 and F-11 is reachable from the experiment page |
 | 2.4 | `web/` + `internal/api` Blind Vote | Server-masked blind pairwise endpoint (strips arm names & version identifiers before sending, randomizes `shown_first`) + blind vote UI (`F-13`) | API + browser E2E: DOM and network responses contain zero arm names (`A`/`B`); stored vote records `shown_first` and `choice` |
 | 2.5 | `internal/api`, `web/` Export | Experiment CSV & JSON exporter (`F-15`); a local export outside synced folders is the raw file, an export to a synced folder or for sharing of `redacted` data is refused until a redactor exists (`D-12`) | Unit test: export has 1 row per run with `case, arm, model, effort, pass, failed_graders, cost` |
-| 2.6 | `internal/engine`, `internal/trace`, `web/` | Isolated playground quick-run (`run_kind = exploratory`, excluded from verdicts, `F-38`, pending `D-13`); multi-turn scenario recorder & replay (`ClaudeAPIRunner` / `controlled` for mocked tools with `mock` flag in fingerprint; CLI unmocked multi-turn per Spike E, `F-39`); step-by-step Arm A vs Arm B trace divergence & Change-Unit debugger (`F-40`) | Tests: exploratory run uses `slot-k` and never alters verdicts; mocked runs carry distinct fingerprint and never mix into unmocked verdicts; divergence debugger pinpoints first divergent tool/turn and links to Change Units |
+| 2.6 | `internal/engine`, `internal/trace`, `web/` | Isolated playground quick-run (`run_kind = exploratory`, excluded from verdicts, `F-38`, `D-13`); multi-turn scenario recorder & replay (`ClaudeAPIRunner` / `controlled` for mocked tools with `mock` flag in fingerprint; CLI unmocked multi-turn per Spike E, `F-39`); step-by-step Arm A vs Arm B trace divergence & Change-Unit debugger (`F-40`) | Tests: exploratory run uses `slot-k` and never alters verdicts; a non-experiment run without `project_id`, `version_id`, or `environment_id` is rejected; mocked runs carry distinct fingerprint and never mix into unmocked verdicts; divergence debugger pinpoints first divergent tool/turn and links to Change Units |
 
 ---
 
@@ -133,14 +133,15 @@ zoorompt/
 
 ### Phase 5: Encrypted Incremental Backup, Restore Verification & GitHub Release Publishing
 
-**Features**: `F-26`, `F-42`, `F-43`, `D-10b`, pending `D-14`.
+**Features**: `F-26`, `F-42`, `F-43`, `D-10b`, `D-14`.
 
 | Step | Area | Work | Verification ("Done when") |
 |---|---|---|---|
+| 5.0 | **Spike F (`F-42`, `D-14`)** | Check the Claude Code, Codex, and Antigravity package layouts and whether each CLI has a validator | Record results in `02-design.md` §5.6 and §15.1 and clear or keep each `unverified` mark before Step 5.4 |
 | 5.1 | `internal/backup` | Full `VACUUM INTO` snapshot, tar + `zstd` + `filippo.io/age` X25519 encryption (identity in non-synced local login keychain + author-confirmed recovery code), incremental blob manifest (`D-10b`) | Unit test: backup runs under concurrent SQLite writes; ciphertext unreadable without identity; second backup skips existing blobs |
 | 5.2 | `internal/backup/targets` | iCloud Drive folder, Google Drive desktop folder, Drive API (`drive.file` scope) via `internal/egress`, `local_disk` symlink/remote-mount detection (`D-10b`), explicit confirmation when enabling remote target with `local-only` projects or creating `local-only` project under active remote target | Tests: declining confirmation cancels project creation; symlink into `~/Library/CloudStorage` classified as remote |
 | 5.3 | `internal/backup/verify` | Automated restore test into clean temp dir verifying per-table row counts and SHA-256 of every blob; unverified backups flagged | E2E test: backup → wipe temp machine dir → restore → exact table counts and blob hashes match |
-| 5.4 | `internal/publish` | (pending `D-14`) Cross-vendor release packager (Claude Code `.claude-plugin` + `marketplace.json`, Codex `.agents/skills`, Antigravity `.antigravity-plugin`, `F-42`) + `shareable`-only GitHub PR/tag/Release publisher with `shareable`-only `provenance_blob` via Keychain token & `egress` (narrowing `D-12` for `github:<owner/repo>`, `F-43`) | Tests: packaged bundle passes target CLI validator; `local-only` and `redacted` publish refused; non-shareable experiments never named in `provenance_blob`; `shareable` publish creates `release` + `audit` rows |
+| 5.4 | `internal/publish` | Cross-vendor release packager (Claude Code `.claude-plugin` + `marketplace.json`, Codex `.agents/skills`, Antigravity `.antigravity-plugin`, `F-42`) + `shareable`-only GitHub publisher (new branch + PR, or tag/Release on a merged commit; no default-branch or force push, `D-14`) with `shareable`-only `provenance_blob` via Keychain token & `egress` (narrowing `D-12` for `github:<owner/repo>`, `F-43`) | Tests: packaged bundle passes target CLI validator, or built-in schema checks where none exists; direct default-branch push and force push are refused; `local-only` and `redacted` publish refused; non-shareable experiments never named in `provenance_blob`; `shareable` publish creates `release` + `audit` rows |
 
 ---
 
@@ -157,15 +158,15 @@ zoorompt/
 
 ### Phase 7: Multi-Vendor Runners, Live Client Install/Smoke Test, Interactive Tutorials & Desktop Shell
 
-**Features**: `F-30` (storage), `F-36` (live runners), `F-44`, `F-45`, `F-46`, `D-03` (Electron shell), pending `D-14`/`D-15`.
+**Features**: `F-30` (storage), `F-36` (live runners), `F-44`, `F-45`, `F-46`, `D-03` (Electron shell), `D-14`, `D-15`.
 
 | Step | Area | Work | Verification ("Done when") |
 |---|---|---|---|
 | 7.1 | `internal/runners/codex` | Live-verify Codex CLI isolation (`CODEX_HOME`, `--ephemeral`, `--ignore-user-config`, `AGENTS.md`, JSONL trace) and implement `CodexRunner` (`ReportsModel=false`, `ReportsCost=false`, `SkillInstall="workdir-skills"`) | Isolation test passes; verdict UI shows `model: unverified` and `cost_source: price_table` |
 | 7.2 | `internal/runners/antigravity` | Live-verify `agy -p --output-format stream-json` isolation (`HOME=<temp>`, state cleanup, plugin install) and implement `AntigravityRunner` (`ReplaceSystemPrompt=false`, `SkillInstall="home-install"`) | Isolation & trace normalization tests pass |
 | 7.3 | `examples/plugins/storage-sample` | Sample `storage` plugin (`storage/push`, `storage/pull`, `storage/list`, age-archive only per `D-10e`) (`F-30`) | Conformance test passes |
-| 7.4 | `internal/publish` | (pending `D-14`) Live agent client read-only status check by default + opt-in live install showing exact command/target path, requiring explicit confirmation (never from event/batch), recording prior state & undo command, and running a non-destructive smoke test strictly separated from `slot-k` (`F-44`) | Integration test: read-only check alters nothing; opt-in install records prior state, undo command, and `deployment_smoke_test`, leaving `slot-k` isolation allow-list unaffected |
-| 7.5 | `internal/tutorial`, `web/` | Declarative Git-based prompt/skill workshops (`config.yml`, starter, cases/graders, hints, verified answer, `F-45`), exporting verified A/B experiments as workshop steps & guided UI walkthroughs (`F-46`, pending `D-15`) | E2E test: 3-step workshop loads starter, grades wrong/right edits automatically, shows answer diff; exporting an experiment produces a valid importable step |
+| 7.4 | `internal/publish` | Live agent client read-only status check by default + opt-in live install showing exact command/target path, requiring explicit confirmation (never from event/batch), recording prior state & undo command, and running a non-destructive smoke test strictly separated from `slot-k` (`F-44`) | Integration test: read-only check alters nothing; opt-in install records prior state, undo command, and `deployment_smoke_test`, leaving `slot-k` isolation allow-list unaffected |
+| 7.5 | `internal/tutorial`, `web/` | Declarative Git-based prompt/skill workshops (`config.yml`, starter, cases/graders, hints, verified answer, `F-45`), exporting verified A/B experiments as workshop steps & guided UI walkthroughs (`F-46`, `D-15`) | E2E test: 3-step workshop loads starter, grades wrong/right edits automatically, shows answer diff; exporting an experiment produces a valid importable step; a workshop that declares `mcp_servers` or an uninstalled `plugin` grader is refused; `allowedTools` wait for learner approval |
 | 7.6 | `desktop/` (Electron) | Thin Electron shell spawning `zoorompt` Go binary, reading `session.json`, loading `http://127.0.0.1:<port>` with zero shell-specific UI bindings (`D-03`) | Same React bundle runs unmodified in browser and Electron |
 
 ---

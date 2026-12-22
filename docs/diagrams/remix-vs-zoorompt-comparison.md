@@ -12,11 +12,11 @@
 | 비교 축 | Remix 완성형 워크플로우 | 기존 `zoorompt`의 한계 (Before) | 개선된 `zoorompt` 설계 (After — `docs/specs/` 반영) |
 |---|---|---|---|
 | **a. 작성 에디터 & 컴파일** | Monaco 작성 → 즉시 `remix-solidity` 컴파일 + `remix-analyzer` 정적 검사 → `CompilerArtefacts` 발행 | Phase 1은 CLI 임포트만 있고 **임포트 구조 검증·토큰 린터 부재** | **Phase 1 임포트 구조 검증(`internal/diff`, `F-37`: frontmatter·누락 참조·`private/`) + Phase 3 토큰/크로스하네스 `linter` (`F-29`/`F-30`)**로 역할 중복 없이 분리 |
-| **b. 시뮬레이터 실행** | 컴파일 후 **Remix VM**에서 수 초 내 빠른 배포·실행 반복 | 사소한 수정에도 Criteria 작성 + 반복 A/B 정식 실험(`F-09`)을 강제하여 **빠른 탐색 루프 부재** | **`Playground / Quick-Run` (`F-38`, pending `D-13`)** 제안: 동일 `slot-k` 격리를 유지하되 `exploratory`로 분리(Verdict 미오염) |
+| **b. 시뮬레이터 실행** | 컴파일 후 **Remix VM**에서 수 초 내 빠른 배포·실행 반복 | 사소한 수정에도 Criteria 작성 + 반복 A/B 정식 실험(`F-09`)을 강제하여 **빠른 탐색 루프 부재** | **`Playground / Quick-Run` (`F-38`, `D-13`)**: 동일 `slot-k` 격리를 유지하되 `exploratory`로 분리(Verdict 미오염) |
 | **c. 시나리오 테스트 & 디버깅** | `TransactionsPlugin` **시나리오 JSON 녹화·재생** + `remix-debug` **스텝별 SourceMap 역매핑** | 단일 메시지 `case`와 정적 트레이스 뷰어만 존재 (**멀티턴 시나리오 재생**과 **A vs B 최초 분기점 디버거** 부재) | **`scenario` 녹화·재생 (`F-39`: Mock 도구는 API/controlled 전용 + Fingerprint `mock` 플래그, CLI 멀티턴은 Phase 0 Spike E)** + **Arm A/B 트레이스 최초 분기점 & Change Unit 디버거 (`F-40`)** |
 | **d. 플러그인 생태계** | `remix-plugins-directory` 카탈로그 + `HostPanel` UI 확장 + 권한 팝업 | 백엔드 stdio 격리는 뛰어나나 **카탈로그 탐색** 및 **안전한 플러그인 UI 표현 수단** 부재 | **커밋 고정 카탈로그 + 호스트 렌더링 선언적 `uiCards[]` (`F-41`: 스크립트·원격 이미지 전면 차단 + UI CSP `default-src 'self'`)** |
-| **e. 실환경 배포 & 연동** | MetaMask → 테스트넷/메인넷 배포 → Sourcify 검증 → 실 컨트랙트 상호작용 | **전면 누락** — A/B 실험에서 Version B가 승리해도 실제 Agent Client에 **배포·설치·검증하는 경로 단절** | **`internal/publish` (`F-42`~`F-44`, pending `D-14`)**: 크로스벤더 패키징 → **`shareable` 전용** GitHub 릴리스(D-12 축소 명시, `shareable` 근거만 인용) → **기본 읽기전용 확인 + 옵트인 미리보기/확인/Undo 실클라이언트 설치** |
-| **f. 교육용 튜토리얼** | `LearnEth` + `remix-workshops` (`config.yml` + 자동 채점 + 정답 Diff) + `WalkthroughService` | **전면 누락** — 검증된 실험 결과와 Claim을 학습·온보딩 콘텐츠로 전환하는 구조 부재 | **`internal/tutorial` (`F-45`, `F-46`, pending `D-15`)** + 예약 `tutorialPack`: 선언적 Git 워크샵 자동 채점 + **자신의 검증된 `shareable` A/B 실험을 워크샵 스텝으로 내보내기** |
+| **e. 실환경 배포 & 연동** | MetaMask → 테스트넷/메인넷 배포 → Sourcify 검증 → 실 컨트랙트 상호작용 | **전면 누락** — A/B 실험에서 Version B가 승리해도 실제 Agent Client에 **배포·설치·검증하는 경로 단절** | **`internal/publish` (`F-42`~`F-44`, `D-14`)**: 크로스벤더 패키징 → **`shareable` 전용** GitHub 릴리스(D-12 축소 명시, `shareable` 근거만 인용) → **기본 읽기전용 확인 + 옵트인 미리보기/확인/Undo 실클라이언트 설치** |
+| **f. 교육용 튜토리얼** | `LearnEth` + `remix-workshops` (`config.yml` + 자동 채점 + 정답 Diff) + `WalkthroughService` | **전면 누락** — 검증된 실험 결과와 Claim을 학습·온보딩 콘텐츠로 전환하는 구조 부재 | **`internal/tutorial` (`F-45`, `F-46`, `D-15`)** (`tutorialPack`은 이름만 예약): 선언적 Git 워크샵 자동 채점 + **자신의 검증된 `shareable` A/B 실험을 워크샵 스텝으로 내보내기** |
 
 ---
 

@@ -1,7 +1,7 @@
 # zoorompt 아키텍처 및 상세 설계 다이어그램 문서 (v2 — 6단계 IDE 라이프사이클 `a`~`f` 반영)
 
 > **기준 스펙**: `zoorompt/docs/specs/` ([00-decisions.md](../specs/00-decisions.md), [01-requirements.md](../specs/01-requirements.md), [02-design.md](../specs/02-design.md), [03-plan.md](../specs/03-plan.md), [04-plugin-api.md](../specs/04-plugin-api.md))
-> **적용 범위**: 확정 결정 `D-01`~`D-12` + 신규 미결 결정 `D-11`, `D-13`~`D-15` · 기능 `F-01`~`F-46` · Go 18개 내부 패키지(`publish`/`tutorial`은 `D-14`/`D-15` 대기) · 합의 27개 테이블 + 후보 4개 테이블(`Q-06`~`Q-08`)
+> **적용 범위**: 확정 결정 `D-01`~`D-15` · 기능 `F-01`~`F-46` · Go 18개 내부 패키지 · 32개 테이블
 > **비교 문서**: 동일 체계의 [remix-diagrams.md](remix-diagrams.md) 및 6축(`a`~`f`) 상세 대조표 [remix-vs-zoorompt-comparison.md](remix-vs-zoorompt-comparison.md)를 함께 참고하세요.
 > **Use Case 작성 규칙**: 모든 유스케이스는 **케이스별 개별 다이어그램(`UC-01`~`UC-09`)**으로 분리하여 액터·포함(`include`)·확장(`extend`) 관계를 명확히 표현합니다.
 
@@ -85,7 +85,7 @@ flowchart TB
         CoreAPI["API & UI 번들 서빙 (internal/api)"]
         DiffMod["임포트 검증 & Diff 코어 (internal/diff: F-01, F-02, F-37 Phase 1)"]
         Orchestrator["실험·플레이그라운드·디버깅·분석 코어 (engine, trace, grade, review, analyse)"]
-        PubTut["배포 & 교육 코어 (publish [pending D-14], tutorial [pending D-15])"]
+        PubTut["배포 & 교육 코어 (publish [D-14], tutorial [D-15])"]
         CoreRunners["신뢰 코어 러너 (internal/runners - F-32)"]
         CaptureProxy["로컬 캡처 프록시 (127.0.0.1, system+tools 해시 기록)"]
         PluginMgr["플러그인 호스트 (internal/plugins - stdio JSON-RPC, Data Class 재시작)"]
@@ -106,7 +106,7 @@ flowchart TB
     end
 
     subgraph Persistence["로컬 저장소 (~/Library/Application Support/zoorompt, 0700)"]
-        SQLite["zoorompt.db (Append-only 합의 27테이블 + 후보 4테이블, modernc.org/sqlite)"]
+        SQLite["zoorompt.db (Append-only 32테이블, modernc.org/sqlite)"]
         Blobs["blobs/xx/sha256 (원자적 저장)"]
     end
 
@@ -140,7 +140,7 @@ flowchart TB
 
 ### Level 3: Component / Internal Package Architecture (Go 18개 내부 패키지 맵)
 
-> **표기 참고 (inferred)**: `03-plan.md` §1은 내부 패키지 목록만 정의하며, 아래 다이어그램의 **패키지 간 의존성 화살표는 아키텍처 추론(inferred, 스펙 미정의)**입니다. `internal/publish`와 `internal/tutorial`은 각각 `D-14`, `D-15` 승인 대기 패키지이며, 토큰 예산·크로스하네스 호환성 검사는 Phase 3 `linter` 플러그인으로 제공합니다.
+> **표기 참고 (inferred)**: `03-plan.md` §1은 내부 패키지 목록만 정의하며, 아래 다이어그램의 **패키지 간 의존성 화살표는 아키텍처 추론(inferred, 스펙 미정의)**입니다. `internal/publish`와 `internal/tutorial`은 각각 `D-14`, `D-15`로 확정된 패키지이며, 토큰 예산·크로스하네스 호환성 검사는 Phase 3 `linter` 플러그인으로 제공합니다.
 
 ```mermaid
 flowchart TB
@@ -155,8 +155,8 @@ flowchart TB
         engine["internal/engine (정식 A/B 실험 & Playground[D-13], 슬롯 풀, 시나리오 재생 F-09, F-38, F-39)"]
         review["internal/review (계층 가이드 조합, 격리 리뷰 세션, 인용 검증 F-16..F-19)"]
         analyse["internal/analyse (버전별 렌즈, 분석 실행, Claim 검증, 후보 제안 F-20..F-24)"]
-        publish["internal/publish (pending D-14: 패키징, shareable 전용 GitHub 릴리스, 읽기전용/옵트인 실클라이언트 검사 F-42..F-44)"]
-        tutorial["internal/tutorial (pending D-15: 선언적 Git 워크샵, 격리 학습 채점, 플레이북 내보내기 F-45, F-46)"]
+        publish["internal/publish (D-14: 패키징, shareable 전용 GitHub 릴리스, 읽기전용/옵트인 실클라이언트 검사 F-42..F-44)"]
+        tutorial["internal/tutorial (D-15: 선언적 Git 워크샵, 격리 학습 채점, 플레이북 내보내기 F-45, F-46)"]
     end
 
     subgraph L3["3. Execution, Debugging & Extension Layer"]
@@ -334,7 +334,7 @@ flowchart LR
         E2["reviewer (180s) & guidePack (5s) & snippet (5s)"]
         E3["grader (60s) & lens (180s, cleanedTraceBlob 전용)"]
         E4["redactor (Phase 4, 5s, Fail-Closed) & storage (120s, age 전용)"]
-        E5["tutorialPack (예약 D-15, 워크샵 제공)"]
+        E5["tutorialPack (이름만 예약, Phase 7 미구현, D-15)"]
     end
 
     Dispatch --> ExtPoints
@@ -343,7 +343,7 @@ flowchart LR
 
 ---
 
-### Module Level E: 크로스벤더 패키징 · GitHub 릴리스 · 실 Agent Client 검증/옵트인 설치 (`internal/publish`, 축 `e`, pending `D-14`)
+### Module Level E: 크로스벤더 패키징 · GitHub 릴리스 · 실 Agent Client 검증/옵트인 설치 (`internal/publish`, 축 `e`, `D-14`)
 
 ```mermaid
 flowchart LR
@@ -352,7 +352,7 @@ flowchart LR
     subgraph Targets["타깃별 표준 번들 생성"]
         T1["Claude Code (.claude-plugin/plugin.json, marketplace.json, skills/, agents/, commands/, hooks/)"]
         T2["Codex (.agents/skills/name/SKILL.md + resources/)"]
-        T3["Antigravity (.antigravity-plugin/plugin.json, SKILL.md)"]
+        T3["Antigravity (.antigravity-plugin/plugin.json, SKILL.md) [unverified]"]
     end
 
     Packager --> Targets
@@ -384,11 +384,11 @@ flowchart LR
 
 ---
 
-### Module Level G: 합의 27개 테이블 + 후보 4개 테이블 ERD (`02-design.md` §11 & §17 Candidate Schema)
+### Module Level G: 32개 테이블 ERD (`02-design.md` §11)
 
-> **스키마 구분**: `02-design.md` §11의 합의된 코어 스키마는 **27개 테이블**입니다. 아래 ERD에서 `scenario`, `run.run_kind` (`Q-06`/`D-13`), `release`, `deployment_smoke_test` (`Q-07`/`D-14`), `tutorial_progress` (`Q-08`/`D-15`)는 **`02-design.md` §17의 후보 스키마(Candidate schema, 승인 전 미확정)**입니다.
+> **스키마 구분**: `02-design.md` §11의 확정 스키마는 **32개 테이블**입니다. `project_scenario`, `scenario`, `run.run_kind`(`D-13`), `release`, `deployment_smoke_test`(`D-14`), `tutorial_progress`(`D-15`)는 2026-12-22 승인으로 추가되었습니다.
 
-#### G-1. 프로젝트 · 버전 · 시나리오 · Data-Class Floor 영역 (10개 테이블)
+#### G-1. 프로젝트 · 버전 · 시나리오 · Data-Class Floor 영역 (11개 테이블)
 
 ```mermaid
 erDiagram
@@ -450,9 +450,13 @@ erDiagram
         text inputs_manifest
         text graders_blob
     }
+    project_scenario {
+        text project_id FK
+        text scenario_id FK
+        timestamp added_at
+    }
     scenario {
         text id PK "content hash (F-39)"
-        text project_id FK
         text name
         text turns_blob
         text inputs_manifest
@@ -464,7 +468,8 @@ erDiagram
     prompt_version ||--o{ project_prompt : "멤버십"
     project ||--o{ project_case : "소속"
     case ||--o{ project_case : "멤버십"
-    project ||--o{ scenario : "멀티턴 시나리오"
+    project ||--o{ project_scenario : "소속"
+    scenario ||--o{ project_scenario : "멤버십"
     prompt_version ||--o{ version_floor : "하한선"
     prompt_version ||--o{ change : "arm A / B"
     change ||--o{ change_unit : "분해"
@@ -506,7 +511,11 @@ erDiagram
         text id PK
         text run_kind "experiment | exploratory | tutorial"
         text experiment_id FK "exploratory/tutorial은 null"
+        text project_id FK "exploratory/tutorial 필수"
+        text version_id FK "exploratory/tutorial 필수"
+        text environment_id FK "exploratory/tutorial 필수"
         text case_id FK
+        text scenario_id FK
         text arm "A | B | null"
         int repeat
         int slot
@@ -650,6 +659,8 @@ erDiagram
         text release_id FK
         text client_name
         text client_version
+        text prior_state
+        text undo_command
         text status "passed | failed"
         text log_blob
         timestamp tested_at
@@ -945,7 +956,7 @@ flowchart LR
     INC_IsoProc --> PlugProc
 ```
 
-### UC-07: GitHub 릴리스 배포(`shareable` 전용) 및 실 Agent Client 검증/옵트인 설치 (축 `e` — `F-42`~`F-44`, pending `D-14`)
+### UC-07: GitHub 릴리스 배포(`shareable` 전용) 및 실 Agent Client 검증/옵트인 설치 (축 `e` — `F-42`~`F-44`, `D-14`)
 
 ```mermaid
 flowchart LR
@@ -1200,7 +1211,7 @@ sequenceDiagram
     Sync->>PG: 누락 Row ID Push / Pull
 ```
 
-### Sequence 7: `shareable` 전용 GitHub 릴리스 배포 & 실 로컬 Agent Client 검증/옵트인 설치 (축 `e` — `F-42`~`F-44`, pending `D-14`)
+### Sequence 7: `shareable` 전용 GitHub 릴리스 배포 & 실 로컬 Agent Client 검증/옵트인 설치 (축 `e` — `F-42`~`F-44`, `D-14`)
 
 ```mermaid
 sequenceDiagram
@@ -1223,7 +1234,7 @@ sequenceDiagram
         Pub->>Author: 릴리스 diff, 근거 요약, 대상 repo/tag 최종 승인 요청
         Author-->>Pub: 승인
         Pub->>KC: GitHub 토큰 조회 (로그 미노출)
-        Pub->>GH: Commit / PR / Tag / Release 푸시 (F-43)
+        Pub->>GH: 새 브랜치 + PR, 또는 병합 커밋에 Tag / Release (force push 금지, F-43)
         GH-->>Pub: commit_sha 반환
         Pub->>Store: release + audit 레코드 저장
     end
@@ -1239,7 +1250,7 @@ sequenceDiagram
     end
 ```
 
-### Sequence 8: 인터랙티브 프롬프트 튜토리얼 자동 채점 루프 (축 `f` — `F-45`, `F-46`, pending `D-15`)
+### Sequence 8: 인터랙티브 프롬프트 튜토리얼 자동 채점 루프 (축 `f` — `F-45`, `F-46`, `D-15`)
 
 ```mermaid
 sequenceDiagram

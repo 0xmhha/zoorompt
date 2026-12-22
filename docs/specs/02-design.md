@@ -17,15 +17,15 @@ documentation and were not run. Everything else is design.
 | zoorompt (one Go binary)                                           |
 |  api        REST + WS, serves the bundled React UI                 |
 |  diff       manifest SHA-256, import checks (F-37), change units   |
-|  engine     experiments (and playground pending D-13)              |
+|  engine     experiments and playground runs (D-13)                 |
 |  runners    claudecode, claudeapi (core); codex, antigravity later |
 |  capture    local recording proxy for the system prompt (5.3)      |
 |  trace      normalise traces, behaviour events & divergence diff   |
 |  grade      graders, verdicts, statistics                          |
 |  review     guide composition, reviewer sessions                   |
 |  analyse    lenses, analyses, claims, suggestions                  |
-|  publish    release packager, GitHub & live check (pending D-14)   |
-|  tutorial   Git-based workshops & learner grading (pending D-15)   |
+|  publish    release packager, GitHub & live check (D-14)           |
+|  tutorial   Git-based workshops & learner grading (D-15)           |
 |  store      SQLite (records) + blob folder (content-addressed)     |
 |  egress     the only path to the network; checks data class        |
 |  plugins    host: spawn, JSON-RPC over stdio, permissions, events  |
@@ -117,7 +117,7 @@ project folder; the import refuses any path with a `private` segment.
 
 ### Multi-turn scenarios and replay (F-39)
 
-Pending D-13. Interactive sessions from the playground (F-38) can be saved as a replayable scenario
+Interactive sessions from the playground (F-38) can be saved as a replayable scenario
 (ordered user turns, initial input files manifest, and optional mocked tool responses). Two limits
 apply:
 
@@ -283,13 +283,15 @@ of these gaps; the verdict screen shows which ones a run lacked.
    next pair would exceed it, the experiment pauses and asks.
 5. **Cancel.** Kills the run's process group, marks the run `cancelled`, keeps what was collected.
 
-### Playground / exploratory runs vs formal experiments (F-38, pending D-13)
+### Playground / exploratory runs vs formal experiments (F-38, D-13)
 
-Pending D-13. Rapid editing needs fast feedback without forcing formal criteria and repeated A/B
-runs on every edit. Candidate design: playground runs reuse the isolated `slot-k` runner and
-capture proxy, carry `run_kind = exploratory` (`experiment_id = null`), never enter any `verdict`,
-and can be promoted in one action to a `case` or `scenario` (F-39). Schema placement is in section
-17 ("Candidate schema") until D-13 is decided.
+Rapid editing needs fast feedback without forcing formal criteria and repeated A/B
+runs on every edit. Playground runs reuse the isolated `slot-k` runner and capture proxy, and obey
+the same cost caps (N-05), egress rules (section 13), and class rules (D-10f). They carry
+`run_kind = exploratory` with `experiment_id = null`. Verdicts read `run_kind = experiment` rows
+only; a test asserts that exploratory and tutorial runs never enter one. Promoting a playground run
+creates a new `case` or `scenario` (F-39) and runs a fresh formal experiment; the exploratory run
+itself is never moved into an experiment.
 
 ## 7. Traces, behaviour events and divergence debugging (F-12, F-40)
 
@@ -390,6 +392,7 @@ at least the class of its source claim or review.
 | `project` | `id`, `name`, `data_class`, `created_at` |
 | `project_prompt` | `project_id`, `version_id`, `added_at` |
 | `project_case` | `project_id`, `case_id`, `added_at` |
+| `project_scenario` | `project_id`, `scenario_id`, `added_at` |
 | `prompt_version` | `id` (manifest hash), `parent_id`, `label`, `kind` (file, skill, plugin), `manifest_blob`, `created_at` |
 | `version_floor` | `version_id`, `data_class`, `source_kind` (claim, review), `source_id`, `added_at` |
 | `change` | `id`, `a_version`, `b_version`, `created_at` |
@@ -397,9 +400,10 @@ at least the class of its source claim or review.
 | `sentence` | `text_hash`, `text_blob`, `lang` (for history search) |
 | `environment` | `id` (fingerprint hash), `runner`, `runner_version`, `mode`, `auth_mode`, `model`, `effort`, `tools`, `settings_hash`, `allow_list_hash`, `os` |
 | `case` | `id` (hash of message, inputs, graders), `suite`, `message_blob`, `inputs_manifest`, `graders_blob` |
+| `scenario` | `id` (hash of turns, inputs, mocked tools), `name`, `turns_blob`, `inputs_manifest`, `mock_tools_blob`, `created_at` (F-39) |
 | `experiment` | `id`, `project_id`, `change_id`, `environment_id`, `criteria_blob`, `runs_per_case`, `cost_cap`, `status`, `created_at` |
 | `experiment_case` | `experiment_id`, `case_id`, `is_target` |
-| `run` | `id`, `experiment_id`, `case_id`, `arm`, `repeat`, `slot`, `order`, `status` (passed, failed, env_failed, cancelled), `env_failure_reason`, `system_prompt_hash`, `answered_models`, `cost_usd`, `cost_source`, `tokens_in`, `tokens_out`, `duration_ms`, `started_at` |
+| `run` | `id`, `run_kind` (experiment, exploratory, tutorial), `experiment_id`, `project_id`, `version_id`, `environment_id`, `case_id`, `scenario_id`, `arm`, `repeat`, `slot`, `order`, `status` (passed, failed, env_failed, cancelled), `env_failure_reason`, `system_prompt_hash`, `answered_models`, `cost_usd`, `cost_source`, `tokens_in`, `tokens_out`, `duration_ms`, `started_at` |
 | `run_artifact` | `run_id`, `kind` (trace, reply, stderr, file, system_prompt, loaded_list), `path`, `blob` |
 | `grader_result` | `run_id`, `grader_id`, `result`, `reason`, `judge_model`, `judge_effort` |
 | `behaviour_event` | `run_id`, `seq`, `kind`, `subject`, `detail_hash`, `is_error` |
@@ -413,7 +417,17 @@ at least the class of its source claim or review.
 | `analysis` | `id`, `experiment_id`, `lens`, `lens_version`, `model`, `effort`, `inputs_hash`, `output_blob`, `cost_usd` |
 | `claim` | `id`, `analysis_id`, `text`, `cited_runs`, `status`, `followup_experiment_id` |
 | `plugin` | `id`, `source`, `commit`, `manifest_blob`, `granted_permissions`, `installed_at` |
+| `release` | `id`, `project_id`, `version_id`, `target_format`, `repo_url`, `git_ref`, `commit_sha`, `provenance_blob`, `published_at` |
+| `deployment_smoke_test` | `id`, `release_id`, `client_name`, `client_version`, `prior_state`, `undo_command`, `status`, `log_blob`, `tested_at` |
+| `tutorial_progress` | `id`, `workshop_id`, `step_id`, `version_id`, `run_id`, `status`, `updated_at` |
 | `audit` | `seq`, `at`, `actor`, `action`, `target`, `destination` (every egress and install) |
+
+A `CHECK` constraint ties `run` columns to `run_kind` (D-13): an `experiment` run has
+`experiment_id` and takes its project, version, and environment from the experiment; an
+`exploratory` or `tutorial` run has `experiment_id = null` and must set `project_id`, `version_id`,
+and `environment_id` itself, so its class (D-10f) and fingerprint (F-08) can be computed. Its class
+is the strictest of its project, prompt version, and case or scenario. A scenario gets its class
+through `project_scenario`, as a case does through `project_case`.
 
 Blobs live in `blobs/<first 2 hex>/<sha256>`, written to a temp file and renamed. The same schema
 runs on SQLite and Postgres (D-07); migrations are plain SQL kept per dialect and tested on both.
@@ -461,7 +475,7 @@ the `local-only` rules wherever `local-only` may go, unredacted. Where `local-on
 `shareable` may (cloud, external `analyse`, cross-provider `judge`, `plugin:<id>` with network or
 synced-folder writes, exports for sharing), only the output of a redactor that ran and succeeded
 is sent; with no redactor, or on its failure, the send is refused (D-12). For `github:<owner/repo>`
-(pending D-14), only `shareable` versions and `shareable` cited provenance objects may be published
+(D-14), only `shareable` versions and `shareable` cited provenance objects may be published
 (narrowing D-12 explicitly under D-14, because redacting alters the content hash and invalidates
 verified provenance); `egress` checks `max(version, every cited object)`. A model counts as local only
 if the address actually dialled is loopback (`127.0.0.0/8`, `::1`), checked in the transport's
@@ -498,20 +512,26 @@ keys from the keychain. Row Level Security is required on every table; the sync 
 hashes, so how `redacted` data syncs (for example, publish-only snapshots) is defined before
 phase 6 (D-12).
 
-### 15.1 Publishing, release & live agent client integration (`internal/publish`, F-42 to F-44, pending D-14)
+### 15.1 Publishing, release & live agent client integration (`internal/publish`, F-42 to F-44, D-14)
 
-Pending D-14. Once an author adopts a verified prompt/skill version (section 8), `internal/publish`
+Once an author adopts a verified prompt/skill version (section 8), `internal/publish`
 bridges the lab to production agent clients without ever mixing live client state with `slot-k`:
 
 1. **Cross-vendor packaging (F-42)**: Builds deterministic target layouts from the immutable
    `prompt_version` manifest (Claude Code `.claude-plugin` + `marketplace.json`, Codex
-   `.agents/skills/<name>/SKILL.md`, Antigravity `.antigravity-plugin/plugin.json`).
+   `.agents/skills/<name>/SKILL.md`, Antigravity `.antigravity-plugin/plugin.json`). Export to a
+   local folder is the default; a synced folder follows D-10b and D-12. The Codex validator and the
+   Antigravity layout are **unverified** until the spike before phase 5; a target without a CLI
+   validator falls back to built-in schema checks.
 2. **Provenance & GitHub publish (F-43)**: Requires effective class **`shareable` only** (narrowing
    D-12 explicitly under D-14 so published bytes always match the verified content hash).
    `provenance_blob` cites only `shareable` experiments, claims, and cases (others may be counted
    anonymously, e.g., "2 further experiments not shown", never named or quoted). `egress` verifies
    `max(version, every cited object) == shareable`, authenticates with the Keychain GitHub token
-   (N-08), pushes on explicit author approval, and writes an `audit` row.
+   (N-08; never in a URL or argv; a single-repository fine-grained token is recommended), and
+   writes an `audit` row. Publishing is a separate, explicitly approved author action. It opens a
+   PR from a new branch, or creates a tag or Release on a merged commit; it never pushes to the
+   default branch directly and never force-pushes.
 3. **Live agent client verification & opt-in install (F-44)**: Defaults to a **read-only check**
    (whether the plugin is listed and its version). Live installation is strictly opt-in: before
    running, the UI shows the exact command and target path, requires explicit author confirmation
@@ -519,20 +539,26 @@ bridges the lab to production agent clients without ever mixing live client stat
    and exact undo command, and runs a non-destructive smoke check. Isolated `slot-k` experiments
    remain unaffected because `slot-k` uses a clean temporary `HOME` and `--setting-sources ""`.
 
-### 15.2 Interactive tutorials & workshops (`internal/tutorial`, F-45, F-46, pending D-15)
+### 15.2 Interactive tutorials & workshops (`internal/tutorial`, F-45, F-46, D-15)
 
-Pending D-15. Runs structured Git-backed prompt-engineering workshops inside an isolated tutorial
+Runs structured Git-backed prompt-engineering workshops inside an isolated tutorial
 workspace without mixing learner runs into formal experiment verdicts:
 
-- **Workshop package format**: A Git repository (pinned to commit SHA or local folder) containing
+- **Workshop package format**: A Git repository (pinned to a 40-hex commit SHA) or a local folder containing
   `config.yml` (id, name, level, tags, ordered `steps[]`) and per-step folders with `README.md`,
   `starter` prompt/skill, `cases/` + `graders`, optional `hints`, and `answer` (with optional
   verified A/B evidence explaining why the answer outperforms the starter).
+- **Untrusted content**: A workshop is data. Import refuses `private` paths and never installs a
+  plugin. Graders are limited to the non-code kinds of section 4 (`file`, `regex`, `behaviour`,
+  `llm`) and `plugin` graders that are already installed and approved. A workshop cannot declare
+  `mcp_servers`; its `allowedTools` need the learner's explicit approval before a run; cost
+  estimates and caps apply (N-05).
 - **Automated grading loop**: Loads starter files into a tutorial project, runs import validation
   + `internal/grade` (and optional `internal/review`) on learner edits, shows side-by-side diff
   against the reference answer on request, and records progress.
-- **Self-authored playbooks (F-46)**: Exports an author's own `shareable` verified A/B `experiment`
-  + `claim` into a workshop step folder so empirical lessons become reusable team tutorials.
+- **Self-authored playbooks (F-46)**: Exports an author's own verified A/B `experiment` + `claim`
+  into a workshop step folder, only if every cited object (experiment, claim, versions, cases) is
+  `shareable`, so empirical lessons become reusable team tutorials.
 
 ## 16. Risks
 
@@ -553,19 +579,6 @@ workspace without mixing learner runs into formal experiment verdicts:
 | Q-03 | Does `controlled` mode (`--bare` with an API key) honour `ANTHROPIC_BASE_URL`? If it does, controlled runs also go through the capture proxy | Checked in phase 0; decides whether the system prompt sent in controlled mode is recorded or only known |
 | Q-04 | Where F-34 evidence links between a lint rule and experiments are stored, and how "reproduced across models" is counted. Candidate (agreed for review): an append-only `rule_evidence` table with `plugin_version_ref` (git commit, or manifest or folder hash for folder installs), `rule_id`, `experiment_id`, `supported_arm`, and direction `supports`, `contradicts`, or `withdrawn`; only the author links; a link counts when the supported arm meets the section 8 adoption line with at least one strict win (all ties do not count); `reproduced` needs two or more verified `run.answered_models`; contradicting links warn but do not lower the level; old plugin versions show as stale; a row's class is the strictest of its experiment and claim. The host computes the level; a level sent by a plugin is never trusted above `guide-only` | Re-checked against phase 1 traces, decided before phase 4; without it a rule's evidence level cannot rise above its manifest default |
 | Q-05 | Does redaction apply to `run` and `judge` calls, or only to destinations `local-only` may not reach? | Closed by D-12 |
-| Q-06 | Exploratory playground runs vs formal A/B experiments (`run_kind = exploratory` in append-only store vs ephemeral) and multi-turn scenarios (F-38, F-39) | Linked to D-13; needed before phase 2 |
-| Q-07 | Scope of cross-vendor release packaging, `shareable`-only GitHub publish (narrowing D-12) and opt-in live agent client install/smoke test (F-42 to F-44) | Linked to D-14; needed before phase 5 |
-| Q-08 | Tutorial engine placement (`internal/tutorial` core + `tutorialPack` plugin vs plugin-only) and workshop schema (F-45, F-46) | Linked to D-15; needed before phase 7 |
-
-### Candidate schema (pending D-13 to D-15)
-
-These tables and column additions are **not** part of the agreed section 11 schema until their
-linked decision is approved by the author:
-
-| Linked Q / D | Candidate Table / Column | Key columns |
-|---|---|---|
-| Q-06 / D-13 | `run.run_kind` | `experiment`, `exploratory`, or `tutorial` (`experiment_id` nullable for non-experiment runs) |
-| Q-06 / D-13 | `scenario` | `id` (content hash), `project_id`, `name`, `turns_blob`, `inputs_manifest`, `mock_tools_blob`, `created_at` |
-| Q-07 / D-14 | `release` | `id`, `project_id`, `version_id`, `target_format`, `repo_url`, `git_ref`, `commit_sha`, `provenance_blob`, `published_at` |
-| Q-07 / D-14 | `deployment_smoke_test` | `id`, `release_id`, `client_name`, `client_version`, `prior_state`, `undo_command`, `status`, `log_blob`, `tested_at` |
-| Q-08 / D-15 | `tutorial_progress` | `id`, `workshop_id`, `step_id`, `version_id`, `run_id`, `status`, `updated_at` |
+| Q-06 | Exploratory playground runs vs formal A/B experiments (`run_kind = exploratory` in append-only store vs ephemeral) and multi-turn scenarios (F-38, F-39) | Closed by D-13 |
+| Q-07 | Scope of cross-vendor release packaging, `shareable`-only GitHub publish (narrowing D-12) and opt-in live agent client install/smoke test (F-42 to F-44) | Closed by D-14 |
+| Q-08 | Tutorial engine placement (`internal/tutorial` core + `tutorialPack` plugin vs plugin-only) and workshop schema (F-45, F-46) | Closed by D-15 |
