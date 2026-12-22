@@ -446,7 +446,8 @@ erDiagram
     case {
         text id PK
         text suite
-        text message_blob
+        text message_blob "scenario_id와 둘 중 하나만"
+        text scenario_id FK "nullable (F-39)"
         text inputs_manifest
         text graders_blob
     }
@@ -470,6 +471,7 @@ erDiagram
     case ||--o{ project_case : "멤버십"
     project ||--o{ project_scenario : "소속"
     scenario ||--o{ project_scenario : "멤버십"
+    scenario ||--o{ case : "정식 실험용 case로 감쌈"
     prompt_version ||--o{ version_floor : "하한선"
     prompt_version ||--o{ change : "arm A / B"
     change ||--o{ change_unit : "분해"

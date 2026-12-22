@@ -128,6 +128,9 @@ apply:
    without session persistence (via `stream-json` input) is verified in phase 0 (Spike E) before
    phase 2 commits to it.
 
+A formal experiment runs a scenario through a case: the case sets `scenario_id` instead of
+`message_blob` and adds the graders. Experiments and verdicts therefore refer only to cases.
+
 ## 5. Runs
 
 ### 5.1 Runner interface
@@ -290,8 +293,8 @@ runs on every edit. Playground runs reuse the isolated `slot-k` runner and captu
 the same cost caps (N-05), egress rules (section 13), and class rules (D-10f). They carry
 `run_kind = exploratory` with `experiment_id = null`. Verdicts read `run_kind = experiment` rows
 only; a test asserts that exploratory and tutorial runs never enter one. Promoting a playground run
-creates a new `case` or `scenario` (F-39) and runs a fresh formal experiment; the exploratory run
-itself is never moved into an experiment.
+creates a new `case`, or a `scenario` and a `case` that wraps it (F-39), and runs a fresh formal
+experiment; the exploratory run itself is never moved into an experiment.
 
 ## 7. Traces, behaviour events and divergence debugging (F-12, F-40)
 
@@ -399,7 +402,7 @@ at least the class of its source claim or review.
 | `change_unit` | `change_id`, `seq`, `kind`, `scope`, `file`, `a_range`, `b_range`, `a_text_hash`, `b_text_hash` |
 | `sentence` | `text_hash`, `text_blob`, `lang` (for history search) |
 | `environment` | `id` (fingerprint hash), `runner`, `runner_version`, `mode`, `auth_mode`, `model`, `effort`, `tools`, `settings_hash`, `allow_list_hash`, `os` |
-| `case` | `id` (hash of message, inputs, graders), `suite`, `message_blob`, `inputs_manifest`, `graders_blob` |
+| `case` | `id` (hash of message or `scenario_id`, inputs, graders), `suite`, `message_blob`, `scenario_id` (nullable), `inputs_manifest`, `graders_blob` |
 | `scenario` | `id` (hash of turns, inputs, mocked tools), `name`, `turns_blob`, `inputs_manifest`, `mock_tools_blob`, `created_at` (F-39) |
 | `experiment` | `id`, `project_id`, `change_id`, `environment_id`, `criteria_blob`, `runs_per_case`, `cost_cap`, `status`, `created_at` |
 | `experiment_case` | `experiment_id`, `case_id`, `is_target` |
@@ -428,6 +431,10 @@ A `CHECK` constraint ties `run` columns to `run_kind` (D-13): an `experiment` ru
 and `environment_id` itself, so its class (D-10f) and fingerprint (F-08) can be computed. Its class
 is the strictest of its project, prompt version, and case or scenario. A scenario gets its class
 through `project_scenario`, as a case does through `project_case`.
+
+A `case` has exactly one of `message_blob` and `scenario_id`, enforced by a `CHECK` constraint. A
+case that wraps a scenario takes its input files from the scenario, and its class is the strictest
+of its own projects and the scenario's class, so wrapping never lowers a class.
 
 Blobs live in `blobs/<first 2 hex>/<sha256>`, written to a temp file and renamed. The same schema
 runs on SQLite and Postgres (D-07); migrations are plain SQL kept per dialect and tested on both.
