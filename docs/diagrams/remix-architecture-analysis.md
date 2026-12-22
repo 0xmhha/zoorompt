@@ -427,7 +427,7 @@ flowchart TB
 
 ## 4. zoorompt 프로젝트 적용 블루프린트 (정식 스펙 정합안)
 
-> **정합성 기준**: 이 섹션은 [`docs/specs/`](../specs/README.md)(확정 `D-01`–`D-15`, 미결 `D-16`–`D-18`, `F-01`–`F-49`, `N-01`–`N-12`) 및 [`zoorompt-diagrams.md`](zoorompt-diagrams.md)를 단일 진실 공급원(SSOT)으로 삼아, Remix의 검증된 IDE 패턴을 **`zoorompt`의 Go 18개 패키지 코어 + React(Vite + CodeMirror 6 + typed reducers + Zod + pnpm, `D-11`) + OS 프로세스 격리 + 35테이블 Append-only + CISO 방어 아키텍처**에 맞춰 선별 매핑합니다.
+> **정합성 기준**: 이 섹션은 [`docs/specs/`](../specs/README.md)(확정 `D-01`–`D-18`, `F-01`–`F-49`, `N-01`–`N-12`), [`zoorompt-architecture.md`](zoorompt-architecture.md), 및 [`zoorompt-diagrams.md`](zoorompt-diagrams.md)를 단일 진실 공급원(SSOT)으로 삼아, Remix의 검증된 IDE 패턴을 **`zoorompt`의 Go 18개 패키지 코어 + React(Vite + CodeMirror 6 + typed reducers + Zod + pnpm, `D-11`) + OS 프로세스 격리 + 39테이블 순수 Append-only(`D-18`) + CISO 방어 아키텍처**에 맞춰 선별 매핑합니다.
 
 ### 4.1 Remix ↔ zoorompt 모듈 1:1 매핑
 
@@ -444,7 +444,7 @@ flowchart TB
 | **플러그인 & 보안** | Iframe/Native 플러그인 + `remix-plugins-directory` | **`internal/plugins` (stdio JSON-RPC 2.0)** + 커밋 고정 카탈로그 & 무원격 선언적 `uiCards[]`(`F-41`) + **3계층 보안 가드 & 리뷰(`F-49`, `D-17`)** | Install Guard 정적 스캔, Trust Tiers, 스폰 전 `tree_sha256` 검증(`-32008`), Data-Class 재시작(`D-10e`), Zero-Secret `host/requestLlmCall`, `cleanedTraceBlob` 전용 이벤트 |
 | **배포 & 실클라이언트** | MetaMask 배포 + Sourcify 검증 | **`internal/publish` (`F-42`–`F-44`, `D-14`)**: 크로스벤더 패키징 → `shareable` 전용 GitHub PR/Tag/Release → 기본 읽기전용 확인 + 옵트인 설치/Undo/스모크 테스트 | `slot-k` 실험 환경과 실사용 Agent Client의 물리적 분리 유지 |
 | **인터랙티브 교육** | `apps/learneth` + `remix-workshops` + `WalkthroughService` | **`internal/tutorial` (`F-45`, `F-46`, `D-15`)**: 모델별 선언적 Git 워크샵(`run_kind = tutorial`, 비신뢰 데이터 격리) + `shareable` 실험의 워크샵 내보내기 | 플러그인 자동 설치·`mcp_servers` 금지, `allowedTools` 승인 및 비용 상한(`N-05`) 강제 |
-| **저장소·백업·동기화** | IndexedDB + Gist/Cloud Proxy | **35개 Append-only SQLite/Postgres + Content Blobs (`internal/store`)** + **단일 `internal/egress` 관문** + `age` 백업(`internal/backup`, Tar-Slip 방어) + RLS 동기화(`internal/sync`) | `shareable < redacted < local-only` 래티스(`D-10f`), Fail-Closed `redactor`(`D-12`), 전수 `audit` |
+| **저장소·백업·동기화** | IndexedDB + Gist/Cloud Proxy | **39개 순수 Append-only SQLite/Postgres + Content Blobs (`internal/store`, `D-18`)** + **단일 `internal/egress` 관문** + `age` 백업(`internal/backup`, Tar-Slip 방어) + RLS 동기화(`internal/sync`) | `shareable < redacted < local-only` 래티스(`D-10f`), Fail-Closed `redactor`(`D-12`), 전수 `audit` |
 
 ---
 
@@ -467,7 +467,7 @@ flowchart TB
     subgraph GoCore["3. 단일 CGO-free Go 바이너리 (18개 internal 패키지)"]
         Workflow["diff · engine · trace · grade · review · analyse · publish · tutorial"]
         Runtime["runners (신뢰 코어) · capture (컨텍스트 원장 + 키 주입) · plugins (Install Guard + tree_sha256 + stdio)"]
-        Infra["store (35 Append-only SQLite/PG + Blobs) · egress (단일 관문) · backup (age) · sync (RLS) · secrets · osx"]
+        Infra["store (39 순수 Append-only SQLite/PG + Blobs) · egress (단일 관문) · backup (age) · sync (RLS) · secrets · osx"]
     end
 
     subgraph Isolated["4. 격리 실행 프로세스 & 실클라이언트 경계"]
@@ -492,7 +492,7 @@ flowchart TB
 세부 패키지, 테스트 기준("Done when"), Spike A–F 검증 계획은 [`docs/specs/03-plan.md`](../specs/03-plan.md)에 정의되어 있습니다:
 
 - **Phase 0**: Empirical Spikes A–E (`--bare` 번들 스킬, Capture Proxy OAuth/API키 및 더미 키 주입, 비동기화 Keychain argv 누출, CLI 멀티턴 `stream-json` 입력) + Go 모듈·`N-07` pre-commit 가드.
-- **Phase 1**: Go 코어 엔진, 임포트 구조 검증(`F-37`), 고정 슬롯 격리, 하드닝 Capture Proxy 컨텍스트 원장(`F-47`), Claude Code/API 러너, 35테이블 저장소, 1회용 인증·엄격 CSP API/CLI.
+- **Phase 1**: Go 코어 엔진, 임포트 구조 검증(`F-37`), 고정 슬롯 격리, 하드닝 Capture Proxy 컨텍스트 원장(`F-47`), Claude Code/API 러너, 39테이블 순수 Append-only 저장소(`D-18`), 1회용 인증·엄격 CSP API/CLI.
 - **Phase 2**: `D-11` React UI(Vite + CodeMirror 6 + typed reducers + Zod + pnpm), 동기화 v1↔v2 Diff(`F-14`), Playground(`F-38`), 시나리오 재생(`F-39`), 시각 의사결정 타임라인 & 분기점 디버거(`F-40`), 컨텍스트 인스펙터(`F-47`), 블라인드 투표, Export.
 - **Phase 3**: 계층 가이드·격리 리뷰, stdio 플러그인 호스트 + 3계층 보안 가드(`F-49`), 커밋 고정 카탈로그 & 무원격 선언적 `uiCards[]`(`F-41`), Python 린터·토큰/호환성 린터 등 참조 플러그인.
 - **Phase 4**: 로컬 Loopback Ollama 프로바이더(`F-48`), 다관점 Lens 분석·Claim·보안 스캔 제안, 문장 히스토리 검색, `redactor`(`D-12`), `F-34` 근거 규칙.

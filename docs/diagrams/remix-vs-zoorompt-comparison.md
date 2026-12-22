@@ -1,7 +1,7 @@
 # Remix vs zoorompt 6단계 라이프사이클(`a`~`f`) 심층 비교 및 개선 분석서
 
 > **목적**: Remix의 완성된 개발자 생애주기(`a` 작성 → `b` 컴파일/시뮬레이터 → `c` 테스트/디버깅 → `d` 플러그인 → `e` 실환경 배포/연동 → `f` 교육 튜토리얼)와 `zoorompt`의 기존 스펙을 정면 비교하여, **기존 `zoorompt`의 구조적 한계를 진단**하고 `docs/specs/`(`F-37`~`F-49`, `N-10`~`N-12`, `D-11`~`D-18`, `internal/diff`, `internal/capture`, `internal/publish`, `internal/tutorial`)에 반영한 개선 사항을 시각적으로 대조합니다.
-> **연관 문서**: [zoorompt-diagrams.md](zoorompt-diagrams.md) · [remix-diagrams.md](remix-diagrams.md)
+> **연관 문서**: [zoorompt-architecture.md](zoorompt-architecture.md) · [zoorompt-diagrams.md](zoorompt-diagrams.md) · [remix-architecture-analysis.md](remix-architecture-analysis.md) · [remix-diagrams.md](remix-diagrams.md)
 
 ---
 

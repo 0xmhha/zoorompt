@@ -4,7 +4,7 @@ Status: draft for review (updated 2026-12-22). Source: [`inputs/2026-12-13-user-
 (R1 to R11 are its numbered considerations, P is its plugin follow-up) and the Remix-aligned workbench,
 visual decision-flow debugging, session context ledger, plugin security review, and CISO threat
 requirements (PM-1 to PM-7). Decisions are cited as `D-nn` from [`00-decisions.md`](00-decisions.md)
-(`D-01`–`D-15` approved; `D-16`–`D-18` open for author approval).
+(`D-01`–`D-18` approved).
 
 ## 1. Problem
 

@@ -1,8 +1,8 @@
 # zoorompt 아키텍처 및 상세 설계 다이어그램 문서 (v2 — 6단계 IDE 라이프사이클 `a`~`f` 반영)
 
 > **기준 스펙**: `zoorompt/docs/specs/` ([00-decisions.md](../specs/00-decisions.md), [01-requirements.md](../specs/01-requirements.md), [02-design.md](../specs/02-design.md), [03-plan.md](../specs/03-plan.md), [04-plugin-api.md](../specs/04-plugin-api.md))
-> **적용 범위**: 확정 결정 `D-01`–`D-15` (미결 `D-16`–`D-18`) · 기능 `F-01`–`F-49` · 비기능/보안 `N-01`–`N-12` · Go 18개 내부 패키지 · 35개 테이블
-> **비교 문서**: 동일 체계의 [remix-diagrams.md](remix-diagrams.md) 및 6축(`a`~`f`) 상세 대조표 [remix-vs-zoorompt-comparison.md](remix-vs-zoorompt-comparison.md)를 함께 참고하세요.
+> **적용 범위**: 확정 결정 `D-01`–`D-18` (Spikes A–E 실측 완료) · 기능 `F-01`–`F-49` · 비기능/보안 `N-01`–`N-12` · Go 18개 내부 패키지 · 39개 순수 Append-only 테이블
+> **비교 및 상세 문서**: 아키텍처 심층 해설은 [zoorompt-architecture.md](zoorompt-architecture.md), 동일 체계의 Remix 다이어그램은 [remix-diagrams.md](remix-diagrams.md), 6축(`a`~`f`) 상세 대조표는 [remix-vs-zoorompt-comparison.md](remix-vs-zoorompt-comparison.md)를 참고하세요.
 > **Use Case 작성 규칙**: 모든 유스케이스는 **케이스별 개별 다이어그램(`UC-01`~`UC-09`)**으로 분리하여 액터·포함(`include`)·확장(`extend`) 관계를 명확히 표현합니다.
 
 ---
@@ -10,7 +10,7 @@
 ## 목차
 
 1. [아키텍처 다이어그램 (Level 1 → Level 2 → Level 3)](#1-아키텍처-다이어그램-level-1--level-2--level-3)
-2. [모듈 상세 다이어그램 (Module A~G & 35개 테이블 ERD)](#2-모듈-상세-다이어그램-module-ag--35개-테이블-erd)
+2. [모듈 상세 다이어그램 (Module A~G & 39개 Append-only 테이블 ERD)](#2-모듈-상세-다이어그램-module-ag--39개-append-only-테이블-erd)
 3. [상태 다이어그램 (State Diagrams)](#3-상태-다이어그램-state-diagrams)
 4. [유스케이스 다이어그램 (케이스별 개별 다이어그램 UC-01 ~ UC-09)](#4-유스케이스-다이어그램-케이스별-개별-다이어그램-uc-01--uc-09)
 5. [시퀀스 다이어그램 (Sequence Diagrams)](#5-시퀀스-다이어그램-sequence-diagrams)
@@ -37,7 +37,7 @@ flowchart TB
         LiveClient["실사용 로컬 Agent Client (설치·스모크 테스트용, slot-k와 완전 분리 - F-44)"]
         LocalLLM["로컬 Loopback 모델 (Ollama / OpenAI 호환, 127.0.0.0/8 · ::1 - D-10d, F-48)"]
         Keychain["macOS 비동기화 로컬 로그인 Keychain (N-08, D-10b)"]
-        LocalFS["로컬 데이터 폴더 (SQLite 35테이블 + Blobs, 0700)"]
+        LocalFS["로컬 데이터 폴더 (SQLite 39 Append-only 테이블 + Blobs, 0700)"]
     end
 
     subgraph ExternalNet["외부 네트워크 서비스 (internal/egress 단일 관문 통제)"]
@@ -107,7 +107,7 @@ flowchart TB
     end
 
     subgraph Persistence["로컬 저장소 (~/Library/Application Support/zoorompt, 0700)"]
-        SQLite["zoorompt.db (Append-only 35테이블, modernc.org/sqlite)"]
+        SQLite["zoorompt.db (순수 Append-only 39테이블, D-18, modernc.org/sqlite)"]
         Blobs["blobs/xx/sha256 (원자적 저장)"]
     end
 
@@ -172,7 +172,7 @@ flowchart TB
     end
 
     subgraph L4["4. Persistence, Security & OS Layer"]
-        store["internal/store (Append-only SQLite/Postgres 35테이블 + Content-Addressed Blob 저장소)"]
+        store["internal/store (순수 Append-only SQLite/Postgres 39테이블 D-18 + Content-Addressed Blobs)"]
         egress["internal/egress (단일 네트워크 관문: Send/Authorize + Loopback 훅 + Redactor + Audit)"]
         backup["internal/backup (VACUUM INTO + tar/zstd + age 암호화 + Tar-Slip 방어 복원 검증)"]
         sync["internal/sync (egress 경유 Postgres RLS 검사 + S3 Content-Hash 동기화)"]
@@ -250,7 +250,7 @@ flowchart TB
 
 ---
 
-## 2. 모듈 상세 다이어그램 (Module A~G & 35개 테이블 ERD)
+## 2. 모듈 상세 다이어그램 (Module A~G & 39개 Append-only 테이블 ERD)
 
 ### Module Level A: 임포트 구조 검증 · Phase 3 린터 · 3-Pass Change Unit 모듈 (`diff` + `linter`, 축 `a`)
 
@@ -396,11 +396,11 @@ flowchart LR
 
 ---
 
-### Module Level G: 35개 테이블 ERD (`02-design.md` §11)
+### Module Level G: 39개 순수 Append-only 테이블 ERD (`02-design.md` §11, `D-18`)
 
-> **스키마 구분**: `02-design.md` §11의 스키마는 **35개 테이블**입니다(2026-12-22 승인 32개 테이블 + `run_context_turn`[`F-47`], `trace_step`[`F-40`], `plugin_review`[`F-49`]). SQL 마이그레이션에서는 예약어(`"case"`, `"order"`)를 이중 인용하고 Postgres 복합 PK 호환을 위해 케이스 판정의 `verdict.grader_id`는 빈 문자열(`""`)을 사용합니다.
+> **스키마 구분**: `02-design.md` §11의 확정 스키마는 **39개 순수 Append-only 테이블**입니다(`D-01`–`D-15` 32테이블 + `run_context_turn`[`F-47`], `trace_step`[`F-40`], `plugin_review`[`F-49`] + `D-18` 순수 Append-only 계보·상태 이벤트 4테이블 `version_lineage`, `experiment_event`, `claim_event`, `plugin_event`). 코어 행 `UPDATE`는 0건이며 SQL 예약어(`"case"`, `"order"`) 이중 인용 및 Postgres 복합 PK 호환(`verdict.grader_id = ""`)을 적용합니다.
 
-#### G-1. 프로젝트 · 버전 · 시나리오 · Data-Class Floor 영역 (11개 테이블)
+#### G-1. 프로젝트 · 버전 · 계보 · 시나리오 · Data-Class Floor 영역 (12개 테이블)
 
 ```mermaid
 erDiagram
@@ -421,11 +421,19 @@ erDiagram
         timestamp added_at
     }
     prompt_version {
-        text id PK "manifest sha256 (data_class 미저장)"
-        text parent_id FK
-        text label
+        text id PK "manifest sha256 (순수 콘텐츠, D-18)"
         text kind "file | skill | plugin"
         text manifest_blob
+        timestamp created_at
+    }
+    version_lineage {
+        text id PK "ULID (D-18 Append-only 계보·라벨)"
+        text project_id FK
+        text version_id FK
+        text parent_version_id FK
+        text label
+        text origin_kind "import | edit | suggestion | fix | tutorial"
+        text origin_id
         timestamp created_at
     }
     version_floor {
@@ -486,13 +494,15 @@ erDiagram
     project ||--o{ project_scenario : "소속"
     scenario ||--o{ project_scenario : "멤버십"
     scenario ||--o{ case : "정식 실험용 case로 감쌈"
+    prompt_version ||--o{ version_lineage : "계보·부모·라벨 연결"
+    project ||--o{ version_lineage : "프로젝트 계보"
     prompt_version ||--o{ version_floor : "하한선"
     prompt_version ||--o{ change : "arm A / B"
     change ||--o{ change_unit : "분해"
     sentence ||--o{ change_unit : "문장 해시 참조"
 ```
 
-#### G-2. 실험 · 실행(정식/탐색/튜토리얼) · 컨텍스트 원장 · 시각 타임라인 · 판정 영역 (11개 테이블)
+#### G-2. 실험 · 실행(정식/탐색/튜토리얼) · 컨텍스트 원장 · 시각 타임라인 · 판정 영역 (12개 테이블)
 
 ```mermaid
 erDiagram
@@ -517,8 +527,15 @@ erDiagram
         text criteria_blob
         int runs_per_case
         real cost_cap
-        text status
         timestamp created_at
+    }
+    experiment_event {
+        text id PK "ULID (D-18 Append-only 상태 전이)"
+        text experiment_id FK
+        text status "draft | ready | running | paused_cost_cap | completed | cancelled"
+        real cost_cap "nullable (비용 상한 상향 재개 시 기록)"
+        text reason
+        timestamp at
     }
     experiment_case {
         text experiment_id FK
@@ -622,6 +639,7 @@ erDiagram
     }
 
     environment ||--o{ experiment : "고정 환경"
+    experiment ||--o{ experiment_event : "상태 전이 로그"
     experiment ||--o{ experiment_case : "대상 케이스"
     experiment ||--o{ run : "정식 실험 실행"
     run ||--o{ run_artifact : "산출물"
@@ -633,7 +651,7 @@ erDiagram
     experiment ||--o{ vote : "블라인드 투표"
 ```
 
-#### G-3. 가이드 · 리뷰 · 분석 · Claim · 플러그인 보안 · 배포 · 튜토리얼 · 감사 영역 (13개 테이블)
+#### G-3. 가이드 · 리뷰 · 분석 · Claim · 플러그인 보안 · 배포 · 튜토리얼 · 감사 영역 (15개 테이블)
 
 ```mermaid
 erDiagram
@@ -688,18 +706,34 @@ erDiagram
         text analysis_id FK
         text text
         text cited_runs
+        timestamp created_at
+    }
+    claim_event {
+        text id PK "ULID (D-18 Append-only 검증 전이)"
+        text claim_id FK
         text status "hypothesis | verified | refuted"
         text followup_experiment_id FK
+        text rule_blob
+        timestamp at
     }
     plugin {
-        text id PK
+        text install_id PK "ULID (D-18 업그레이드 Append-only)"
+        text plugin_id
         text source
         text commit "40-hex SHA"
         text tree_sha256 "스폰 전 무결성 검증 해시"
-        text trust_tier "core | verified | reviewed-local | unverified"
         text manifest_blob
-        text granted_permissions
         timestamp installed_at
+    }
+    plugin_event {
+        text id PK "ULID (D-18 권한·수명주기 로그)"
+        text install_id FK
+        text plugin_id
+        text action "approved | upgraded | disabled | quarantined | reenabled | revoked"
+        text granted_permissions
+        text trust_tier "core | verified | reviewed-local | unverified"
+        text reason
+        timestamp at
     }
     plugin_review {
         text id PK "ULID (F-49, D-17)"
@@ -737,16 +771,17 @@ erDiagram
         timestamp tested_at
     }
     tutorial_progress {
-        text id PK
+        text id PK "ULID (Append-only 시도 기록)"
         text workshop_id
         text step_id
         text version_id FK
         text run_id FK
         text status "in_progress | passed | failed"
-        timestamp updated_at
+        timestamp recorded_at
     }
     audit {
-        int seq PK "로컬 전용, 클라우드 미동기화"
+        text id PK "ULID (로컬 전용, 클라우드 미동기화)"
+        int seq
         timestamp at
         text actor
         text action
@@ -761,6 +796,8 @@ erDiagram
     review ||--o{ review_finding : "지적 사항"
     lens ||--o{ analysis : "관점 적용"
     analysis ||--o{ claim : "가설 도출"
+    claim ||--o{ claim_event : "검증 상태 로그"
+    plugin ||--o{ plugin_event : "수명주기·권한 로그"
     plugin ||--o{ plugin_review : "보안 스캔·리뷰 기록"
     release ||--o{ deployment_smoke_test : "실 클라이언트 스모크 테스트"
 ```
@@ -999,7 +1036,7 @@ flowchart LR
     UC_Main(("UC-05: 가이드 리뷰 및 다관점 Lens·Claim 분석"))
     INC_Guide(("타깃 모델별 3계층 가이드 조합 (common/vendor/model, F-16)"))
     INC_Cite(("인용 검증 및 실패 시 uncited 강등 (F-17)"))
-    INC_Lens(("버전별 Lens 분석 실행 및 Claim 가설 생성 (F-20..F-22)"))
+    INC_Lens(("버전별 Lens 분석 실행 및 Claim 가설 생성 (F-20, F-21, F-22)"))
     EXT_Cache(("동일 키 프로젝트별 리뷰 캐시 즉시 반환 - 모델 호출 0회 (F-19)"))
     EXT_ClaimLink(("후속 실험 연결 -> Claim verified / refuted 전이"))
     EXT_Suggest(("보안 스캔된 후보 버전 제안 생성 + version_floor 부여 (F-23, N-11)"))
@@ -1302,7 +1339,7 @@ sequenceDiagram
 
     Sync->>KC: Postgres URL 및 S3 자격증명 조회 (N-08)
     Sync->>Egress: egress.Send(dest="cloud", preflight RLS check) + audit
-    Egress->>PG: pg_class.relrowsecurity 전수 검사 (동기화 34테이블, audit 제외)
+    Egress->>PG: pg_class.relrowsecurity 전수 검사 (동기화 38테이블, audit 제외)
     PG-->>Egress: RLS 검사 결과
     alt 1개 테이블이라도 RLS 비활성
         Note over Sync,Egress: 즉시 중단 (행·Blob 0건 전송, audit에 차단 기록)

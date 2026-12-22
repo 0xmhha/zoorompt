@@ -1,0 +1,18 @@
+{
+  "fixture": "context/run_context_turn_segments",
+  "purpose": "Golden contract for internal/capture run_context_turn.segments_json classification (F-47, modeled on Spike B/C observed schema)",
+  "expectedSegments": [
+    { "kind": "harness_system", "sourcePath": "system[0..1]", "cached": true, "blockCount": 2 },
+    { "kind": "author_prompt", "sourcePath": "system[2]", "cached": false, "blockCount": 1 },
+    { "kind": "tool_definitions", "sourcePath": "tools", "toolCount": 3 },
+    { "kind": "harness_reminder", "sourcePath": "messages[0]", "role": "system" },
+    { "kind": "user_input", "sourcePath": "messages[1]", "role": "user" },
+    { "kind": "assistant_history", "sourcePath": "messages[2]", "role": "assistant" },
+    { "kind": "skill_body", "sourcePath": "messages[3].content[0]", "skillName": "sample-chart-skill" }
+  ],
+  "securityInvariants": {
+    "headersPersisted": [],
+    "mustStripHeaders": ["authorization", "x-api-key", "cookie"],
+    "excludedPrivatePathsRecorded": true
+  }
+}
