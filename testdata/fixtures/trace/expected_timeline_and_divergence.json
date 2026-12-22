@@ -1,0 +1,51 @@
+{
+  "fixture": "trace/timeline_behaviour_divergence_and_env_failure",
+  "purpose": "Golden contract for 6 trace_step kinds (F-40), 9 behaviour_event kinds (F-12), cleaned_trace scrubbing (D-10a), and env_failed separation",
+  "armA": {
+    "status": "passed",
+    "behaviourEvents": [
+      { "seq": 1, "kind": "skill_load", "subject": "sample-chart-skill", "isError": false },
+      { "seq": 2, "kind": "tool_call", "subject": "Skill", "isError": false },
+      { "seq": 3, "kind": "tool_call", "subject": "Read", "isError": false },
+      { "seq": 4, "kind": "file_read", "subject": "data.csv", "isError": false },
+      { "seq": 5, "kind": "tool_result", "subject": "tu_1", "isError": false },
+      { "seq": 6, "kind": "tool_result", "subject": "tu_2", "isError": false },
+      { "seq": 7, "kind": "tool_call", "subject": "Write", "isError": false },
+      { "seq": 8, "kind": "file_write", "subject": "report.html", "isError": false },
+      { "seq": 9, "kind": "tool_result", "subject": "tu_3", "isError": false }
+    ],
+    "visualTimelineSteps": [
+      { "stepSeq": 1, "turnSeq": 1, "kind": "context_loaded", "title": "1. 뇌에 입력됨: 지침·스킬·파일 로드" },
+      { "stepSeq": 2, "turnSeq": 1, "kind": "skill_invoked", "title": "스킬 활성화: sample-chart-skill" },
+      { "stepSeq": 3, "turnSeq": 1, "kind": "tool_action", "title": "도구 실행: Read (data.csv)" },
+      { "stepSeq": 4, "turnSeq": 1, "kind": "observation", "title": "결과 확인: data.csv 읽기 성공", "isError": false },
+      { "stepSeq": 5, "turnSeq": 2, "kind": "llm_decision", "title": "모델 판단: HTML 보고서 파일 작성 결정" },
+      { "stepSeq": 6, "turnSeq": 2, "kind": "tool_action", "title": "도구 실행: Write (report.html)" },
+      { "stepSeq": 7, "turnSeq": 2, "kind": "observation", "title": "결과 확인: report.html 저장 성공", "isError": false },
+      { "stepSeq": 8, "turnSeq": 3, "kind": "final_answer", "title": "최종 답변 완료", "isError": false }
+    ]
+  },
+  "armB": {
+    "status": "failed",
+    "behaviourEventKindsPresent": ["skill_load", "tool_call", "file_read", "tool_result", "command", "install_attempt", "permission_denied"],
+    "installAttemptCount": 1
+  },
+  "divergenceComparison": {
+    "firstDivergenceTurn": 2,
+    "firstDivergenceStepSeq": 6,
+    "armAAction": "Write(report.html)",
+    "armBAction": "Bash(pip install matplotlib) [install_attempt]",
+    "linkedChangeUnitSeqs": [3]
+  },
+  "envFailCase": {
+    "allowedCommandsInCase": ["find"],
+    "expectedStatus": "env_failed",
+    "expectedEnvFailureReason": "denied_allowed_command:find",
+    "excludedFromVerdictDenominator": true
+  },
+  "cleanedTraceInvariants": {
+    "mustNotContainSystemInit": true,
+    "mustNotContainAbsolutePaths": ["/slot/work", "/Users/"],
+    "mustNotContainStderr": true
+  }
+}

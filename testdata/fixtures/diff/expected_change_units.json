@@ -1,0 +1,79 @@
+{
+  "fixture": "diff/v1_vs_v2_en_kr_edge_cases",
+  "purpose": "Golden contract for 3-pass Change Unit parser (F-02, 02-design.md §3.2)",
+  "edgeCasesTested": [
+    "YAML frontmatter key update (version: 1.0.0 -> 1.1.0)",
+    "Markdown section reorder (Output Format moved above Safety Rules)",
+    "Korean word-scope modify (<= 3 words changed: 가능하면 -> 반드시)",
+    "URL with dots preserved as a single sentence (https://pypi.org/simple/v1.0/)",
+    "Code block with dots preserved untouched (os.path.join, report.v1.html)",
+    "Korean sentence ending 요. removed",
+    "English sentence > 3 words added",
+    "Whitespace/indentation-only change classified as format"
+  ],
+  "expectedUnits": [
+    {
+      "seq": 1,
+      "file": "SKILL.md",
+      "kind": "modify",
+      "scope": "word",
+      "blockKind": "frontmatter",
+      "aText": "version: 1.0.0",
+      "bText": "version: 1.1.0"
+    },
+    {
+      "seq": 2,
+      "file": "SKILL.md",
+      "kind": "reorder",
+      "scope": "structure",
+      "blockKind": "section",
+      "aText": "## Output Format",
+      "bText": "## Output Format"
+    },
+    {
+      "seq": 3,
+      "file": "SKILL.md",
+      "kind": "modify",
+      "scope": "word",
+      "blockKind": "list_item",
+      "lang": "ko",
+      "changedWords": 1,
+      "aText": "가능하면 표준 라이브러리만 사용합니다.",
+      "bText": "반드시 표준 라이브러리만 사용합니다."
+    },
+    {
+      "seq": 4,
+      "file": "SKILL.md",
+      "kind": "remove",
+      "scope": "sentence",
+      "blockKind": "list_item",
+      "lang": "ko",
+      "aText": "임시 파일은 작업 폴더에 저장해요.",
+      "bText": null
+    },
+    {
+      "seq": 5,
+      "file": "SKILL.md",
+      "kind": "add",
+      "scope": "sentence",
+      "blockKind": "list_item",
+      "lang": "en",
+      "aText": null,
+      "bText": "Fail immediately with a clear error message if required CSV columns are missing instead of guessing values."
+    },
+    {
+      "seq": 6,
+      "file": "SKILL.md",
+      "kind": "format",
+      "scope": "structure",
+      "blockKind": "paragraph",
+      "aText": "Keep response concise.",
+      "bText": "  Keep response concise."
+    }
+  ],
+  "invariants": {
+    "urlMustNotSplitOnDots": "https://pypi.org/simple/v1.0/",
+    "codeBlockMustNotSplitOnDots": "os.path.join(\"out\", \"report.v1.html\")",
+    "unchangedLinesExcludedFromUnits": true
+  }
+}

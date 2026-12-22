@@ -1,6 +1,6 @@
 # zoorompt plugin API
 
-Status: draft for review (updated 2026-12-22); cites D-01 to D-15 (approved) and D-16 to D-18 (open).
+Status: draft for review (updated 2026-12-22); cites D-01 to D-18 (approved).
 Implements [`01-requirements.md`](01-requirements.md) (`F-28` to `F-34`, `F-41`, `F-49`, `N-02`, `N-11`, `N-12`) and
 [`02-design.md`](02-design.md) (sections 11, 12, 13). Decisions are cited as `D-nn` from
 [`00-decisions.md`](00-decisions.md).
@@ -158,7 +158,7 @@ Every plugin root directory must contain `zoorompt-plugin.json`.
    - Local directory path — copied or linked with manifest content hash recorded in `plugin.manifest_blob`.
    - Git repository URL **strictly pinned to a full 40-character hexadecimal commit SHA** (`https://...#<40-hex-sha>` or `--commit <40-hex-sha>`). Unpinned URLs, branch names (`main`), or mutable tags (`v1.0.0`) are **refused**.
 2. **Reserved provenance fields (`D-06`)**: `publisher` (`string | null`) and `signature` (`{ algorithm, publicKeyId, value } | null`) are schema-validated if present and reserved for a future signed registry without bumping `apiVersion`.
-3. **Approval gate**: Installation displays the Install Guard Risk Report (§3.3) plus every requested permission (`network.allowed`, `files.read`, `files.write`, `llmCalls`, `dataClasses`, `events`) and requires explicit author approval before recording `plugin_review` and saving `plugin.granted_permissions`.
+3. **Approval gate**: Installation displays the Install Guard Risk Report (§3.3) plus every requested permission (`network.allowed`, `files.read`, `files.write`, `llmCalls`, `dataClasses`, `events`) and requires explicit author approval before recording `plugin_review` and appending an `approved` row (with `granted_permissions`) to `plugin_event` (`D-18`).
 4. **Upgrade re-approval**: Any upgrade that expands permissions (enabling network, widening `files`, raising `maxUsdPerCall`, adding a `dataClass` or `event`) or changes `tree_sha256` blocks activation until re-scanned and re-approved.
 
 ### 3.3 Install Guard static security scanner (`F-49`, `N-12`, `D-17`)
@@ -168,7 +168,7 @@ Before the permission approval screen opens, `internal/plugins/install` runs det
 1. **Manifest invariants**: Enforces all §4.1 hard invariants (hard block on violation).
 2. **Entrypoint & path containment**: Rejects `..`, symlink escapes outside plugin root, shell wrapper invocations (`sh -c`, `bash -c`, `cmd /c`, `eval`), and unexpected executables.
 3. **Suspicious indicator scan**: Scans plugin scripts/sources for direct network imports/calls when `network.allowed == false`, sensitive path access (`~/.ssh`, `~/.aws`, `~/.claude`, Keychain `security` CLI), obfuscated execution (`base64 -d | sh`, dynamic `exec`), and undeclared binaries, classifying findings as `block` (hard refusal) or `warn` (Risk Report).
-4. **Integrity digest lock**: Computes canonical `tree_sha256` across all plugin files and locks it in `plugin.tree_sha256` for pre-spawn verification (§1).
+4. **Integrity digest lock**: Computes canonical `tree_sha256` across all plugin files and locks it on the immutable `plugin` install record (`plugin.install_id` PK, `D-18`) for pre-spawn verification (§1). Upgrades append a new `plugin` install row (`install_id`) and a new `plugin_event(upgraded)` row instead of mutating prior records.
 
 ### 3.4 Trust tiers & Security Review workflow (`F-49`, `D-17`)
 

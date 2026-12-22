@@ -1,13 +1,14 @@
 # zoorompt design
 
 Status: draft for review (updated 2026-12-22). Implements [`01-requirements.md`](01-requirements.md);
-decisions are cited as `D-nn` from [`00-decisions.md`](00-decisions.md) (`D-01`–`D-15` approved;
-`D-16`–`D-18` open). Plugin details are in
-[`04-plugin-api.md`](04-plugin-api.md); this document fixes only what the core needs from plugins.
+decisions are cited as `D-nn` from [`00-decisions.md`](00-decisions.md) (`D-01`–`D-18` approved).
+Plugin protocol details are in [`04-plugin-api.md`](04-plugin-api.md); HTTP/WS contract is in
+[`05-api-contract.md`](05-api-contract.md); Egress truth table and red-team tests are in
+[`06-security-matrix-and-redteam.md`](06-security-matrix-and-redteam.md).
 
-Facts marked *(checked)* were verified on this machine on 2026-12-15 (Claude Code 2.1.347,
-Antigravity CLI `agy` 1.5.26) or read from an existing trace. Facts marked *(docs)* come from vendor
-documentation and were not run. Everything else is design.
+Facts marked *(checked)* were verified on this machine on 2026-12-15 / 2026-12-22 (Claude Code
+2.1.347–2.1.354, Antigravity CLI `agy` 1.5.26, macOS `login.keychain-db`, Phase 0 Spikes A–E).
+Facts marked *(docs)* come from vendor documentation and were not run. Everything else is design.
 
 ## 1. Components
 
@@ -28,7 +29,7 @@ documentation and were not run. Everything else is design.
 |  analyse    lenses, analyses, claims, scanned suggestions          |
 |  publish    release packager, GitHub & live check (D-14)           |
 |  tutorial   Git-based workshops & learner grading (D-15)           |
-|  store      SQLite + Postgres (35 tables) + content-addressed blobs|
+|  store      SQLite + Postgres (39 append-only tables, D-18) + blobs  |
 |  egress     SINGLE network gate (proxy, RLS, GitHub, loopback)     |
 |  plugins    stdio JSON-RPC host, Install Guard, integrity, events  |
 |  backup     VACUUM INTO, zstd, age, Tar-Slip-safe restore test     |
@@ -42,7 +43,10 @@ documentation and were not run. Everything else is design.
 Go packages follow the boxes (`internal/api`, `internal/engine`, ...). OS-specific code (keychain,
 iCloud path, file permissions, plugin sandbox) sits behind interfaces in `internal/osx` with a
 `darwin` implementation only (D-08). Dependencies stay CGO-free (N-06): `modernc.org/sqlite`,
-`jackc/pgx`, `zalando/go-keyring` (calls `/usr/bin/security` on macOS), `filippo.io/age`.
+`jackc/pgx`, `filippo.io/age`, and a thin `internal/osx` darwin wrapper calling
+`/usr/bin/security -i` over `stdin` (`-X <hex>`, explicitly targeting `login.keychain-db`,
+verified in Spike D 2026-12-22 so secrets never appear in `ps`/argv and never sync to iCloud
+Keychain — replacing `zalando/go-keyring`'s `-w` argv path).
 
 Data folder: `~/Library/Application Support/zoorompt/` (`zoorompt.db`, `blobs/`, `runs/`,
 `plugins/`, `logs/`), mode 0700. It is never inside a git repository; the binary refuses a data
@@ -53,7 +57,7 @@ folder that `git rev-parse` resolves (N-07).
 1. Listen on `127.0.0.1:<random free port>`. Never `0.0.0.0`, never `localhost` (it can resolve to
    `::1` or be remapped).
 2. A 256-bit token is generated per launch and written to `<data>/session.json` (mode 0600) with the
-   port. To avoid exposing long-lived tokens in URL history or `argv` (`N-10`, open in `D-18`), the
+   port. To avoid exposing long-lived tokens in URL history or `argv` (`N-10`, `D-18`), the
    browser bootstrap uses a single-use, 30-second `#code=<oneTimeCode>` exchanged via
    `POST /api/auth/exchange` for an `HttpOnly; SameSite=Strict` session cookie (or short-lived
    in-memory bearer token) plus a single-use WebSocket ticket; the UI clears the fragment
@@ -138,9 +142,11 @@ apply:
 1. **Mocked tool replay is `ClaudeAPIRunner` / `controlled` only**: mocked tool results cannot be
    injected into `claude -p`. Mocked runs include a `mock` flag in their environment fingerprint
    (F-08) and never feed a verdict alongside unmocked runs.
-2. **CLI unmocked multi-turn**: running unmocked multi-turn inside a single `claude -p` process
-   without session persistence (via `stream-json` input) is verified in phase 0 (Spike E) before
-   phase 2 commits to it.
+2. **CLI unmocked multi-turn *(checked, Spike E 2026-12-22, Claude Code 2.1.354)***: running
+   unmocked multi-turn inside a single `claude -p --input-format stream-json --output-format
+   stream-json --no-session-persistence` process retains conversation state across turns without
+   writing persistent sessions (2-turn recall test returned `ACK1` then `ZOO42` with `returncode=0`).
+   Phase 2 CLI unmocked multi-turn replay is confirmed feasible.
 
 A formal experiment runs a scenario through a case: the case sets `scenario_id` instead of
 `message_blob` and adds the graders. Experiments and verdicts therefore refer only to cases.
@@ -179,7 +185,7 @@ write-only from the runner to the engine, and nothing else can write to a runnin
 
 ### 5.2 Claude Code runner
 
-Command, per run *(flags checked in `claude --help` 2.1.347)*:
+Command, per run *(flags checked in `claude --help` 2.1.347 and 2.1.354)*:
 
 ```
 claude -p <message> --output-format stream-json --verbose
@@ -187,18 +193,19 @@ claude -p <message> --output-format stream-json --verbose
   --plugin-dir <prompt version folder>
   --setting-sources ""                         # no user, project, or local settings
   --strict-mcp-config --mcp-config <declared or empty>
-  --no-session-persistence
-  --permission-mode dontAsk --allowedTools <declared>
+  --no-session-persistence --no-chrome
+  --permission-mode dontAsk --permission-prompts none --allowedTools <declared>
+  --max-budget-usd <run cap>                   # defense-in-depth cost cap (N-05)
   [controlled] --bare --system-prompt-file <file>
 cwd = <slot workdir>
 env = only PATH, HOME=<temp home>, CLAUDE_CONFIG_DIR=<temp home>/.claude, TMPDIR=<temp>,
-      the auth variable, ANTHROPIC_BASE_URL=<capture proxy> (harness mode)
+      ANTHROPIC_BASE_URL=<capture proxy>, auth variable (ephemeral dummy key per D-18 for API key runs)
 ```
 
 The environment is built from an empty map, never inherited, so no variable from the author's
 shell reaches the run.
 
-What the trace gives *(checked in a stream-json trace from Claude Code 2.1.345)*:
+What the trace gives *(checked in stream-json traces from Claude Code 2.1.345 and 2.1.354)*:
 
 | Need | Field |
 |---|---|
@@ -207,18 +214,22 @@ What the trace gives *(checked in a stream-json trace from Claude Code 2.1.345)*
 | Cost, tokens, time (F-10) | `result.total_cost_usd`, `usage`, `duration_ms`, `num_turns` |
 | Denied commands (F-12) | `result.permission_denials`, tool results with `is_error` |
 
-The same trace shows a gap: a run made with `--plugin-dir` alone listed 19 skills, 3 built-in
-plugins, and the plugin under test. Bundled skills such as `dataviz` and `deep-research` were
-loaded. The hr-skill-lite experiments therefore ran with harness skills present, so R1 is not met
-by `--plugin-dir` alone.
+**Spike A empirical finding *(checked 2026-12-22, Claude Code 2.1.354)***: Even under `--bare` +
+`--system-prompt-file` + empty `HOME`/`CLAUDE_CONFIG_DIR` + `--setting-sources ""` +
+`--strict-mcp-config`, `system/init` still lists 18 built-in bundled skills (`deep-research`,
+`dataviz`, `code-review`, etc.) and 7 built-in `cc-plugin-*` entries. However, `--bare` eliminates
+`memory_paths` (`null` vs auto-memory dir in `harness`), reduces active tools from 25 to 3, and
+cuts outbound request size from 55.6 KB to 4.3 KB (a 13× reduction). For pure system-prompt tests
+without skills, `--disable-slash-commands` may also be added.
 
 **Isolation check (replaces the self-report check of F-05).** Before grading, the engine compares
-`system/init` with the experiment's allow-list: the plugin under test plus the harness's own
-built-ins, recorded once per experiment as part of the environment. Anything else loaded (a user
-plugin, a CLAUDE.md in `memory_paths`, an MCP server, a different `cwd`) fails the run as an
-environment failure. In `harness` mode the built-ins are part of the harness being measured and
-are allowed; in `controlled` mode `--bare` is used, and whether bundled skills still load under it
-is checked in phase 1 and recorded.
+`system/init` with the experiment's allow-list: the plugin under test plus the CLI version's
+recorded built-in baseline (captured once per experiment as part of the fingerprint). Anything
+outside the allow-list (a user plugin, a `CLAUDE.md` or unexpected `memory_paths` entry, an
+undeclared MCP server, a different `cwd`) fails the run as `env_failed`. Note that under OAuth
+`harness` mode, Claude Code reads subscription credentials from the user's Keychain/config;
+setting `CLAUDE_CONFIG_DIR=<slot home>/.claude` while keeping `memory_paths` allow-list verified
+prevents auto-memory bleed between runs.
 
 **Constraint found.** `--bare` accepts only `ANTHROPIC_API_KEY` or an `apiKeyHelper` for
 authentication; OAuth and the keychain are not read *(checked, `--help`)*. Controlled mode therefore
@@ -245,15 +256,29 @@ Design instead: in `harness` mode (and `controlled` if Spike C confirms) the run
    prompt-injected Bash call (`env`) cannot steal `ANTHROPIC_API_KEY`.
 2. **Per-turn session context ledger (`F-47`)**: For each outbound turn request (`turn_seq = 1..T`),
    the proxy (or a direct API runner) stores `system_prompt` and `tools_schema` blobs + hashes
-   (`run.system_prompt_hash`, `run.tools_hash`) and writes a `run_context_turn` record holding the
-   sanitized outbound `messages_blob`, a structured `segments_json` breakdown (system prompt,
-   injected skills, user message, attached files, prior assistant turns, tool outputs, token counts
-   per segment, cache read/creation tokens, excluded `private/` list), and token counts. Streaming
-   responses pass through without buffering.
+   (`run.system_prompt_hash`, `run.tools_hash`) and stages a `run_context_turn` record (blobs
+   written immediately for crash safety; committed atomically with the terminal `run` row per §11)
+   holding the sanitized outbound `messages_blob`, a canonical 9-kind `segments_json` breakdown
+   (`harness_system`, `author_prompt`, `skill_body`, `tool_definitions`, `harness_reminder`,
+   `user_input`, `assistant_history`, `tool_results`, `excluded_private`), token counts per
+   segment, and cache read/creation tokens. Streaming responses pass through without buffering.
 
-If a CLI ignores `ANTHROPIC_BASE_URL` for the auth in use, the run records
+**Spikes B & C empirical findings *(checked 2026-12-22, Claude Code 2.1.354)***:
+- **OAuth `harness` mode (Spike B)** honours `ANTHROPIC_BASE_URL=http://127.0.0.1:{port}/{secret}`,
+  sending `POST /{secret}/v1/messages` with `Authorization` (forwarded untouched, never stored)
+  and streaming SSE cleanly (`returncode=0`).
+- **API-key `controlled` mode (`--bare`, Spike C)** also honours `ANTHROPIC_BASE_URL` and sends
+  `x-api-key: <dummy>` (`has_authorization=false`), closing `Q-03` and validating outbound Keychain
+  key injection (`D-18`) so the child CLI never holds the real `ANTHROPIC_API_KEY`.
+- **Observed `/v1/messages` context structure**: top-level keys include `system` (a 3-block list
+  carrying `cache_control` markers), `tools` (12 schemas in `harness` / 3 in `--bare`), `messages`
+  (containing both `user` and injected `system` reminder roles), `thinking`, `context_management`,
+  `output_config`. `internal/capture` uses this exact structure to classify `segments_json` (golden
+  fixture in `testdata/fixtures/context/`).
+
+If another CLI runner ignores `ANTHROPIC_BASE_URL` for a given auth mode, the run records
 `system_prompt_hash = unknown`, `context_capture_status = partial | unknown`, and surfaces it in
-the Context Inspector and fingerprint. This is verified in Phase 0 Spikes B & C.
+the Context Inspector and fingerprint.
 
 ### 5.4 Slots and the working folder
 
@@ -428,65 +453,73 @@ the rule; the author decides.
   permission escalation, `N-11`) before author preview. It is never adopted automatically; "start
   experiment" fills A and B.
 
-## 11. Data model (R9)
+## 11. Data model (R9, D-18)
 
-**35 tables** (32 agreed under `D-01`–`D-15`, plus `run_context_turn`, `trace_step`, and
-`plugin_review` for `F-47`, `F-40`, and `F-49`). All records are append-only (`N-04`; whether
-mutable `parent_id`/`status` columns move to append-only `version_lineage`/`*_event` tables before
-Phase 1 migrations freeze is tracked in `D-18`). IDs are content hashes for content, ULIDs for
-events. SQL migrations double-quote reserved identifiers (`"case"`, `"order"`) for SQLite/Postgres
-compatibility, and `verdict.grader_id` stores `""` (empty string, never `NULL`) for case-level
-verdicts so composite primary keys work identically on Postgres (`D-07`). `audit` is machine-local
-and excluded from cloud sync.
+**39 strictly append-only tables** (`D-01`–`D-18`: 32 tables from `D-01`–`D-15` + `run_context_turn`,
+`trace_step`, `plugin_review` + 4 pure append-only lineage & state-event tables `version_lineage`,
+`experiment_event`, `claim_event`, `plugin_event` approved under `D-18`). **Zero core rows are ever
+`UPDATE`d (`N-04`)** — current lifecycle states and per-project version labels/lineage derive from
+the latest append-only event row, eliminating revert PK collisions and Phase 6 Postgres sync
+conflicts (`D-07`).
 
-Data classes (D-10f): a project has a class. Prompt versions and cases keep global content-hash
-IDs (F-01) and belong to projects through membership tables; their class is the strictest class
-of all projects they belong to (`shareable < redacted < local-only`), so the same bytes never have
-two classes. Importing content that raises the class of objects in other projects asks first.
-No class is stored on a prompt version or case: it is derived, so raising it never edits a row
-(N-04). A prompt version produced by a suggestion (F-23) also gets a `version_floor` row with the
-class of its source claim or review; its class is the strictest of its projects and its floor rows.
-Experiments, runs, analyses, and claims take the strictest class of their project, prompt versions
-A and B, and cases; a review takes the strictest of project and prompt version; a suggestion takes
-at least the class of its source claim or review.
+IDs are SHA-256 content hashes for content and ULIDs for events. SQL migrations double-quote
+reserved identifiers (`"case"`, `"order"`) for SQLite/Postgres compatibility, and
+`verdict.grader_id` stores `""` (empty string, never `NULL`) for case-level verdicts so composite
+primary keys work identically on Postgres (`D-07`). `audit` is machine-local and excluded from
+cloud sync (38 synced tables).
+
+Data classes (`D-10f`): a project has a class. Prompt versions, cases, and scenarios keep global
+content-hash IDs (`F-01`) and belong to projects through membership tables; their class is the
+strictest class of all projects they belong to (`shareable < redacted < local-only`), so the same
+bytes never have two classes. Importing content that raises the class of objects in other projects
+asks first. No class is stored on a prompt version, case, or scenario: it is derived, so raising it
+never edits a row (`N-04`). A prompt version produced by a suggestion (`F-23`) also gets a
+`version_floor` row with the class of its source claim or review; its class is the strictest of its
+projects and its floor rows. Experiments, runs, analyses, and claims take the strictest class of
+their project, prompt versions A and B, and cases/scenarios; a review takes the strictest of
+project and prompt version; a suggestion takes at least the class of its source claim or review.
 
 | Table | Key columns |
 |---|---|
-| `project` | `id`, `name`, `data_class`, `created_at` |
-| `project_prompt` | `project_id`, `version_id`, `added_at` |
-| `project_case` | `project_id`, `case_id`, `added_at` |
-| `project_scenario` | `project_id`, `scenario_id`, `added_at` |
-| `prompt_version` | `id` (manifest hash), `parent_id`, `label`, `kind` (file, skill, plugin), `manifest_blob`, `created_at` |
-| `version_floor` | `version_id`, `data_class`, `source_kind` (claim, review), `source_id`, `added_at` |
+| `project` | `id` (ULID PK), `name`, `data_class`, `created_at` |
+| `project_prompt` | `(project_id, version_id)` PK, `added_at` |
+| `project_case` | `(project_id, case_id)` PK, `added_at` |
+| `project_scenario` | `(project_id, scenario_id)` PK, `added_at` |
+| `prompt_version` | `id` (manifest sha256 PK — pure content), `kind` (file, skill, plugin), `manifest_blob`, `created_at` |
+| `version_lineage` | `id` (ULID PK, `D-18`), `project_id`, `version_id`, `parent_version_id`, `label`, `origin_kind` (import, edit, suggestion, fix, tutorial), `origin_id`, `created_at` |
+| `version_floor` | `(version_id, source_kind, source_id)` PK, `data_class`, `added_at` |
 | `change` | `id`, `a_version`, `b_version`, `created_at` |
-| `change_unit` | `change_id`, `seq`, `kind`, `scope`, `file`, `a_range`, `b_range`, `a_text_hash`, `b_text_hash` |
-| `sentence` | `text_hash`, `text_blob`, `lang` (for history search) |
-| `environment` | `id` (fingerprint hash), `runner`, `runner_version`, `mode`, `auth_mode`, `model`, `effort`, `tools`, `settings_hash`, `allow_list_hash`, `os` |
+| `change_unit` | `(change_id, seq)` PK, `kind`, `scope`, `file`, `a_range`, `b_range`, `a_text_hash`, `b_text_hash` |
+| `sentence` | `text_hash` PK, `text_blob`, `lang` (for history search) |
 | `case` | `id` (hash of message or `scenario_id`, inputs, graders), `suite`, `message_blob`, `scenario_id` (nullable), `inputs_manifest`, `graders_blob` |
 | `scenario` | `id` (hash of turns, inputs, mocked tools), `name`, `turns_blob`, `inputs_manifest`, `mock_tools_blob`, `created_at` (F-39) |
-| `experiment` | `id`, `project_id`, `change_id`, `environment_id`, `criteria_blob`, `runs_per_case`, `cost_cap`, `status`, `created_at` |
-| `experiment_case` | `experiment_id`, `case_id`, `is_target` |
-| `run` | `id`, `run_kind` (experiment, exploratory, tutorial), `experiment_id`, `project_id`, `version_id`, `environment_id`, `case_id`, `scenario_id`, `arm`, `repeat`, `slot`, `order`, `status` (passed, failed, env_failed, cancelled), `env_failure_reason`, `context_capture_status` (full, partial, unknown), `system_prompt_hash`, `tools_hash`, `answered_models`, `cost_usd`, `cost_source`, `tokens_in`, `tokens_out`, `duration_ms`, `started_at` |
-| `run_artifact` | `run_id`, `kind` (trace, cleaned_trace, reply, stderr, file, system_prompt, tools_schema, context_payload, loaded_list), `path`, `blob` |
-| `run_context_turn` | `run_id`, `turn_seq`, `system_prompt_hash`, `tools_hash`, `messages_blob`, `segments_json`, `tokens_in`, `tokens_cached`, `tokens_out`, `recorded_at` (F-47) |
-| `trace_step` | `run_id`, `step_seq`, `turn_seq`, `kind` (6 kinds, §7), `title`, `summary`, `detail_blob`, `prompt_ref`, `duration_ms`, `tokens`, `is_error` (F-40) |
-| `grader_result` | `run_id`, `grader_id`, `result`, `reason`, `judge_model`, `judge_effort` |
-| `behaviour_event` | `run_id`, `seq`, `kind` (9 kinds, §7), `subject`, `detail_hash`, `is_error` |
-| `verdict` | `experiment_id`, `case_id`, `grader_id` (`""` for the case), `k_a`, `n_a`, `k_b`, `n_b`, `env_failures`, `result`, `fisher_p` |
-| `vote` | `id` (ULID), `experiment_id`, `case_id`, `pair`, `shown_first`, `choice`, `voter`, `at` |
-| `guide_entry` | `hash`, `layer`, `source_url`, `fetched_at`, `quote`, `text_blob` |
-| `guide_set` | `id`, `target_model`, `entry_hashes` |
-| `review` | `id`, `project_id`, `version_id`, `guide_set_id`, `model`, `effort`, `lens_version`, `output_blob`, `cost_usd` |
-| `review_finding` | `review_id`, `seq`, `range`, `severity`, `entry_hash` or `uncited`, `message`, `fix_version_id` |
-| `lens` | `name`, `version`, `definition_blob` |
-| `analysis` | `id`, `experiment_id`, `lens`, `lens_version`, `model`, `effort`, `inputs_hash`, `output_blob`, `cost_usd` |
-| `claim` | `id`, `analysis_id`, `text`, `cited_runs`, `status`, `followup_experiment_id` |
-| `plugin` | `id`, `source`, `commit`, `tree_sha256`, `trust_tier`, `manifest_blob`, `granted_permissions`, `installed_at` |
-| `plugin_review` | `id`, `plugin_id`, `commit`, `tree_sha256`, `scan_report_blob`, `checklist_blob`, `reviewer`, `verdict` (pass, warn, block), `trust_tier`, `signature`, `reviewed_at` (F-49, D-17) |
-| `release` | `id`, `project_id`, `version_id`, `target_format`, `repo_url`, `git_ref`, `commit_sha`, `provenance_blob`, `published_at` |
-| `deployment_smoke_test` | `id`, `release_id`, `client_name`, `client_version`, `prior_state`, `undo_command`, `status`, `log_blob`, `tested_at` |
-| `tutorial_progress` | `id`, `workshop_id`, `step_id`, `version_id`, `run_id`, `status`, `updated_at` |
-| `audit` | `seq`, `at`, `actor`, `action`, `target`, `destination`, `data_class`, `outcome` (machine-local; every egress, redaction, install & block) |
+| `environment` | `id` (fingerprint hash), `runner`, `runner_version`, `mode`, `auth_mode`, `model`, `effort`, `tools`, `settings_hash`, `allow_list_hash`, `os` |
+| `experiment` | `id` (ULID PK), `project_id`, `change_id`, `environment_id`, `criteria_blob`, `runs_per_case`, `cost_cap`, `created_at` |
+| `experiment_event` | `id` (ULID PK, `D-18`), `experiment_id`, `status` (draft, ready, running, paused_cost_cap, completed, cancelled), `cost_cap` (nullable — raised cap on resume, effective cap = `COALESCE(latest non-null event.cost_cap, experiment.cost_cap)`), `reason`, `at` |
+| `experiment_case` | `(experiment_id, case_id)` PK, `is_target` |
+| `run` | `id` (ULID PK), `run_kind` (experiment, exploratory, tutorial), `experiment_id`, `project_id`, `version_id`, `environment_id`, `case_id`, `scenario_id`, `arm`, `repeat`, `slot`, `order`, `status` (passed, failed, env_failed, cancelled), `env_failure_reason`, `context_capture_status` (full, partial, unknown), `system_prompt_hash`, `tools_hash`, `answered_models`, `cost_usd`, `cost_source`, `tokens_in`, `tokens_out`, `duration_ms`, `started_at` |
+| `run_artifact` | `(run_id, kind, path)` PK, `blob` (`kind`: trace, cleaned_trace, reply, stderr, file, system_prompt, tools_schema, context_payload, loaded_list) |
+| `run_context_turn` | `(run_id, turn_seq)` PK, `system_prompt_hash`, `tools_hash`, `messages_blob`, `segments_json`, `tokens_in`, `tokens_cached`, `tokens_out`, `recorded_at` (F-47) |
+| `trace_step` | `(run_id, step_seq)` PK, `turn_seq`, `kind` (6 kinds, §7), `title`, `summary`, `detail_blob`, `prompt_ref`, `duration_ms`, `tokens`, `is_error` (F-40) |
+| `grader_result` | `(run_id, grader_id)` PK, `result`, `reason`, `judge_model`, `judge_effort` |
+| `behaviour_event` | `(run_id, seq)` PK, `kind` (9 kinds, §7), `subject`, `detail_hash`, `is_error` |
+| `verdict` | `(experiment_id, case_id, grader_id)` PK (`grader_id = ""` for the case), `k_a`, `n_a`, `k_b`, `n_b`, `env_failures`, `result`, `fisher_p` (appended once on terminal `completed`/`cancelled` event; in-flight and `paused_cost_cap` counts compute dynamically from immutable `run` + `grader_result` rows so zero `UPDATE`s ever occur) |
+| `vote` | `id` (ULID PK), `experiment_id`, `case_id`, `pair`, `shown_first`, `choice`, `voter`, `at` |
+| `guide_entry` | `hash` PK, `layer`, `source_url`, `fetched_at`, `quote`, `text_blob` |
+| `guide_set` | `id` PK, `target_model`, `entry_hashes` |
+| `review` | `id` (ULID PK), `project_id`, `version_id`, `guide_set_id`, `model`, `effort`, `lens_version`, `output_blob`, `cost_usd`, `created_at` |
+| `review_finding` | `(review_id, seq)` PK, `range`, `severity`, `entry_hash` or `uncited`, `message`, `fix_version_id` |
+| `lens` | `(name, version)` PK, `definition_blob` |
+| `analysis` | `id` (ULID PK), `experiment_id`, `lens`, `lens_version`, `model`, `effort`, `inputs_hash`, `output_blob`, `cost_usd`, `created_at` |
+| `claim` | `id` (ULID PK), `analysis_id`, `text`, `cited_runs`, `created_at` |
+| `claim_event` | `id` (ULID PK, `D-18`), `claim_id`, `status` (hypothesis, verified, refuted), `followup_experiment_id`, `rule_blob`, `at` |
+| `plugin` | `install_id` (ULID PK, `D-18`), `plugin_id`, `source`, `commit`, `tree_sha256`, `manifest_blob`, `installed_at` |
+| `plugin_event` | `id` (ULID PK, `D-18`), `install_id`, `plugin_id`, `action` (approved, upgraded, disabled, quarantined, reenabled, revoked), `granted_permissions`, `trust_tier`, `reason`, `at` |
+| `plugin_review` | `id` (ULID PK, `F-49`, `D-17`), `plugin_id`, `commit`, `tree_sha256`, `scan_report_blob`, `checklist_blob`, `reviewer`, `verdict` (pass, warn, block), `trust_tier`, `signature`, `reviewed_at` |
+| `release` | `id` (ULID PK), `project_id`, `version_id`, `target_format`, `repo_url`, `git_ref`, `commit_sha`, `provenance_blob`, `published_at` |
+| `deployment_smoke_test` | `id` (ULID PK), `release_id`, `client_name`, `client_version`, `prior_state`, `undo_command`, `status`, `log_blob`, `tested_at` |
+| `tutorial_progress` | `id` (ULID PK, append-only per attempt), `workshop_id`, `step_id`, `version_id`, `run_id`, `status` (in_progress, passed, failed), `recorded_at` |
+| `audit` | `id` (ULID PK, machine-local), `seq`, `at`, `actor`, `action`, `target`, `destination`, `data_class`, `outcome` |
 
 A `CHECK` constraint ties `run` columns to `run_kind` (D-13): an `experiment` run has
 `experiment_id` and takes its project, version, and environment from the experiment; an
@@ -499,8 +532,14 @@ A `case` has exactly one of `message_blob` and `scenario_id`, enforced by a `CHE
 case that wraps a scenario takes its input files from the scenario, and its class is the strictest
 of its own projects and the scenario's class, so wrapping never lowers a class.
 
-Blobs live in `blobs/<first 2 hex>/<sha256>`, written to a temp file and renamed. The same schema
-runs on SQLite and Postgres (D-07); migrations are plain SQL kept per dialect and tested on both.
+Blobs live in `blobs/<first 2 hex>/<sha256>` (`F-25`), written to a temp file and renamed.
+Because `run.status` holds terminal states only (`passed`, `failed`, `env_failed`, `cancelled`) and
+`D-18` forbids `UPDATE`s, per-turn blobs (`run_context_turn`, `trace_step`, `run_artifact`) are
+persisted to `blobs/` immediately as turns stream, while the terminal `run` row and all its child
+rows (`run_artifact`, `run_context_turn`, `trace_step`, `behaviour_event`, `grader_result`) commit
+in one atomic SQL transaction at run end (preserving strict SQL `FOREIGN KEY (run_id)` integrity
+with zero `UPDATE`s). The same schema runs on SQLite and Postgres (D-07); migrations are plain SQL
+kept per dialect and tested on both.
 
 ## 12. Plugins, security guard, and events (F-28 to F-34, F-41, F-49, D-17)
 
@@ -601,11 +640,12 @@ Because backups are encrypted on the machine, the targets see only ciphertext. D
 
 ## 15. Cloud sync (F-27, phase 6)
 
-Records sync by ID: push sends rows the cloud lacks, pull fetches rows the machine lacks; rows are
-never updated, so there are no conflicts except `status` columns, which take the latest event.
+Records sync by ID: push sends rows the cloud lacks, pull fetches rows the machine lacks. Because
+all 38 synced tables (`audit` is machine-local) are strictly append-only (`D-18`, zero `UPDATE`s),
+sync is conflict-free.
 Blobs go to object storage under their hash. Supabase is configured with a Postgres URL and S3
 keys from the keychain (`internal/secrets`, `N-08`). Row Level Security is required on every synced
-table (34 tables; machine-local `audit` is excluded); the pre-sync check connects strictly through
+table (38 tables; machine-local `audit` is excluded); the pre-sync check connects strictly through
 `internal/egress` and refuses to run if `pg_class.relrowsecurity` is false for any table. Redacted
 copies have their own content hashes, so how `redacted` data syncs (for example, publish-only
 snapshots) is defined before phase 6 (D-12).
@@ -663,13 +703,13 @@ workspace without mixing learner runs into formal experiment verdicts:
 | ID | Risk | Handling |
 |---|---|---|
 | R-01 | A harness update changes the system prompt between A and B | Version pinned per experiment; fingerprint check per run (section 6, item 3) |
-| R-02 | The capture proxy may not work with subscription auth | Record `unknown`; check in phase 1 (5.3) |
-| R-03 | `sandbox-exec` is deprecated | Host-side enforcement is the primary control; OS layer tested per macOS update |
+| R-02 | The capture proxy may not work with subscription auth | **Verified working in Spike B (2026-12-22, Claude Code 2.1.354)**; fallback `context_capture_status = unknown` remains for future CLIs (§5.3) |
+| R-03 | `sandbox-exec` is deprecated | Host-side enforcement + Install Guard + integrity locks are primary controls; OS layer tested per macOS update |
 | R-04 | The 9-4 rule and Fisher's test on 3 to 5 runs per case have little power | Show counts and p-values together; never a single "significant" badge |
-| R-05 | Bundled harness skills affect results in `harness` mode | Recorded in the allow-list and fingerprint; `controlled` mode measures without them |
+| R-05 | Bundled harness skills affect results in `harness` mode | **Verified in Spike A (2026-12-22, 2.1.354)**: `--bare` cuts tools 25→3, payload 55.6KB→4.3KB, `memory_paths=null`, while 18 built-in skills remain in `system/init`; allow-list records CLI built-in baseline |
 | R-06 | Indirect prompt injection targets LLM judges, reviewers, or candidate fixes | Nonce-delimited data blocks, zero-tool sessions, candidate-only flow, static security scan (`N-11`) |
 | R-07 | Untrusted LLM HTML/SVG artifacts cause XSS in local UI | Strict CSP + opaque `<iframe sandbox>` without `allow-same-origin` (`N-10`) |
-| R-08 | Capture proxy dummy-key injection may not work under OAuth or specific CLI modes | Verified in Phase 0 Spikes B & C; falls back cleanly with explicit warning if CLI requires direct OAuth |
+| R-08 | Capture proxy dummy-key injection may not work under OAuth or specific CLI modes | **Verified in Spike C (2026-12-22, 2.1.354)**: `--bare` API-key runs send `x-api-key: <dummy>` through proxy (outbound Keychain swap works); OAuth `harness` mode sends `Authorization` forwarded untouched without storing headers |
 
 ## 17. Open questions
 
@@ -677,10 +717,99 @@ workspace without mixing learner runs into formal experiment verdicts:
 |---|---|---|
 | Q-01 | Authentication for `controlled` mode: `--bare` needs an API key | Closed by D-09 |
 | Q-02 | Which destinations `local-only` data may reach | Closed by D-10a to D-10f |
-| Q-03 | Does `controlled` mode (`--bare` with an API key) honour `ANTHROPIC_BASE_URL`? If it does, controlled runs also go through the capture proxy | Checked in phase 0; decides whether the system prompt sent in controlled mode is recorded or only known |
+| Q-03 | Does `controlled` mode (`--bare` with an API key) honour `ANTHROPIC_BASE_URL`? If it does, controlled runs also go through the capture proxy | **Closed by Spike C (2026-12-22, 2.1.354)**: yes; controlled runs route through `internal/capture` with dummy-key outbound injection (`D-18`) |
 | Q-04 | Where F-34 evidence links between a lint rule and experiments are stored, and how "reproduced across models" is counted. Candidate (agreed for review): an append-only `rule_evidence` table with `plugin_version_ref` (git commit, or manifest or folder hash for folder installs), `rule_id`, `experiment_id`, `supported_arm`, and direction `supports`, `contradicts`, or `withdrawn`; only the author links; a link counts when the supported arm meets the section 8 adoption line with at least one strict win (all ties do not count); `reproduced` needs two or more verified `run.answered_models`; contradicting links warn but do not lower the level; old plugin versions show as stale; a row's class is the strictest of its experiment and claim. The host computes the level; a level sent by a plugin is never trusted above `guide-only` | Re-checked against phase 1 traces, decided before phase 4; without it a rule's evidence level cannot rise above its manifest default |
 | Q-05 | Does redaction apply to `run` and `judge` calls, or only to destinations `local-only` may not reach? | Closed by D-12 |
 | Q-06 | Exploratory playground runs vs formal A/B experiments (`run_kind = exploratory` in append-only store vs ephemeral) and multi-turn scenarios (F-38, F-39) | Closed by D-13 |
 | Q-07 | Scope of cross-vendor release packaging, `shareable`-only GitHub publish (narrowing D-12) and opt-in live agent client install/smoke test (F-42 to F-44) | Closed by D-14 |
 | Q-08 | Tutorial engine placement (`internal/tutorial` core + `tutorialPack` plugin vs plugin-only) and workshop schema (F-45, F-46) | Closed by D-15 |
-| D-16–D-18 | Ollama/OpenAI runner phasing (`D-16`), Plugin Security Guard & trust tiers (`D-17`), single-use auth bootstrap + proxy key injection + append-only event tables (`D-18`) | Open in [`00-decisions.md`](00-decisions.md#open) for author approval |
+
+---
+
+## 18. UI/UX Architecture, Information Architecture & Visual Debugger (`D-03`, `D-11`, `F-03`, `F-13`, `F-14`, `F-15`, `F-40`, `F-41`, `F-47`, `N-10`)
+
+The React local web UI (`web/`) communicates strictly over `127.0.0.1` HTTP + WebSocket
+([`05-api-contract.md`](05-api-contract.md)) with zero desktop-shell bindings (`D-03`). Stack
+fixed by `D-11`: **Vite + React + CodeMirror 6 (`@codemirror/merge`) + discriminated-union typed
+reducers + Zod (single OpenAPI/JSON-Schema source) + pnpm**.
+
+### 18.1 4-Zone Workbench Wireframe & Information Architecture
+
+```text
++---------------------------------------------------------------------------------------------------+
+| Top Bar: [Project: hr-skill-lite] [Badge: local-only] [Mode: harness|controlled] [Cost: $0.14/$2] |
++----+---------------------+--------------------------------------------+---------------------------+
+| A  | Left Panel (240px)  | Main Studio (Flexible Tabbed Workspace)    | Right Inspector (340px)   |
+| c  |                     |                                            |                           |
+| t  | - Prompt/Skill Tree | [Tab 1] Editor (CodeMirror 6 + LSP Hover)  | - Context Ledger (F-47)   |
+| i  |   SKILL.md          | [Tab 2] Synced v1 <-> v2 Diff Studio (F-14)|   Turn 1..T token stack   |
+| v  |   resources/        |         Top: Prompt MergeView + ChangeUnits|   segments_json breakdown |
+| i  | - Version Lineage   |         Bottom: Reply/JSON/File Diff +     |   private/ excluded badge |
+| t  |   v1 -> v2 -> v3    |                 Verdict & Metric Delta     | - Step Detail Drawer      |
+| y  | - Cases & Scenarios | [Tab 3] Visual Decision Timeline (F-40)    |   Clicked node inputs,    |
+|    | - Experiments       |         Beginner-friendly node flowchart   |   outputs, prompt link    |
+| B  | - Tutorials (F-45)  |         + Arm A vs Arm B first divergence  | - Layered Guide Review    |
+| a  | - Plugins (F-49)    | [Tab 4] Playground Quick-Run (F-38)        | - Declarative uiCards[]   |
+| r  | - Publish (F-42..44)| [Tab 5] Blind Pairwise Vote (F-13, modal)  |   (no scripts/remote URLs)|
++----+---------------------+--------------------------------------------+---------------------------+
+| Bottom Status & Live Stream Bar: [WS: Connected] [Active Run: Slot-1 Arm B Turn 2] [Cancel] [Audit]
++---------------------------------------------------------------------------------------------------+
+```
+
+### 18.2 Deterministic UI Boot & Typed Reducer State (`D-11`, `D-18`)
+
+- **Boot State Machine** (discriminated union reducer):
+  `boot_extract_code` → `exchanging_cookie` (`POST /api/auth/exchange`, clears `#code` before mount)
+  → `ws_authenticating` (2 s ticket handshake) → `ready` (or `auth_error` / `reconnecting` with
+  sequence replay `{ type: "resume", lastSeq }`).
+- Zero API requests execute before `ready`; every REST/WS response passes Zod parsing before
+  entering reducer state.
+
+### 18.3 Visual Time-Series Decision Flow Debugger ("5-Year-Old-Friendly" UI, `F-40`)
+
+Each completed or streaming run renders its `trace_step[]` rows as a clean chronological flowchart
+understandable without reading raw JSON:
+
+| `trace_step.kind` | Visual Node Shape & Semantic Color | Deterministic Plain-Language Label Template (0 extra LLM cost) | Click Drawer Contents |
+|---|---|---|---|
+| `context_loaded` | Rounded card (Slate) | `"1. 뇌에 입력됨: 지침 {sysTokens}t + 스킬 {skillCount}개 + 파일 {fileCount}개"` | Linked `run_context_turn` segment bar, `private/` exclusion confirmation |
+| `llm_decision` | Diamond / Pill (Indigo) | `"2. 모델 판단: {nextActionIntent}"` (e.g. `"파일을 읽고 차트를 만들기로 결정"`) | Assistant text/plan snippet, answering model badge, latency & tokens |
+| `skill_invoked` | Hexagon (Violet) | `"3. 스킬 활성화: {skillName}"` | Skill manifest hash, linked `SKILL.md` line span |
+| `tool_action` | Gear Box (Amber) | `"4. 도구 실행: {toolName} ({shortTarget})"` | Sanitized tool args / argv digest, duration |
+| `observation` | Result Box (Emerald / Rose if error) | `"5. 결과 확인: 성공 ({summary})"` / `"5. 오류/차단: {errorReason}"` | Tool output excerpt, written file preview button (sandboxed iframe), `behaviour_event` badge |
+| `final_answer` | Flag Card (Green Pass / Red Fail / Gray EnvFail) | `"6. 최종 답변 완료 (통과 {pass}/{total})"` | Final reply, grader checklist, total cost & duration |
+
+- **Side-by-Side Arm A vs Arm B Divergence Mode**: Displays Arm A (top lane) and Arm B (bottom
+  lane) aligned by `turn_seq`. Matching prefix steps appear muted; the **First Divergence Node**
+  (earliest step where tool choice, command digest, skill load, or error status splits) glows with a
+  `"여기서 달라짐"` badge and a 1-click button jumping directly to the corresponding `change_unit` in
+  CodeMirror 6 `MergeView`.
+
+### 18.4 Synchronized v1↔v2 Diff Studio & Session Context Inspector (`F-14`, `F-47`)
+
+- **Top Pane (Prompt/Skill Diff)**: CodeMirror 6 `MergeView` / `unifiedMergeView` with `change_unit`
+  gutter badges (`add`, `remove`, `modify:word`, `modify:sentence`, `reorder`, `format`) and inline
+  LSP/Review hover citations (`F-17`, `F-34`). Clicking any sentence opens cross-experiment history
+  (`F-24`).
+- **Bottom Pane (Synchronized Result & Context Diff)**: Tabs stay locked to the selected case/repeat:
+  1. **Output Diff**: line/JSON structural diff of Arm A vs Arm B replies and written files.
+  2. **Context Diff (`F-47`)**: compares `run_context_turn` canonical 9-segment stacks between v1
+     and v2 (`harness_system`, `author_prompt`, `skill_body`, `tool_definitions`,
+     `harness_reminder`, `user_input`, `assistant_history`, `tool_results`, `excluded_private`),
+     showing exact token delta and cache hit rate change per turn.
+  3. **Decision Timeline Diff (`F-40`)**: dual-lane visual flowchart highlighting divergence.
+  4. **Metrics & Verdicts**: 9-4 verdict, Fisher `p`, separated `env_failed` count, `D-09`
+     cross-`auth_mode` confound warning banner.
+
+### 18.5 Security-Critical UI Views (`F-13`, `F-33`, `F-41`, `N-10`, `N-11`)
+
+- **Blind Pairwise Vote (`F-13`)**: Renders strictly `Option Left` vs `Option Right` using
+  server-masked payload; DOM and network inspector contain zero `A`/`B` or version identifiers.
+- **Candidate-Only Fix Preview (`F-33`, `N-11`)**: Displays security scan status banner (warning
+  in red if static scanner flagged shell/URL/credential patterns) + read-only `MergeView`;
+  `"Accept as New Version"` creates a new `prompt_version` + `version_lineage` edge and offers
+  1-click `"Start A/B Experiment"`.
+- **Sandboxed Artifact Preview (`N-10`)**: Written HTML/SVG files open exclusively inside
+  `<iframe sandbox srcDoc={...}>` (zero `allow-same-origin`, zero `allow-scripts`).
+- **Declarative Plugin `uiCards[]` (`F-41`)**: Renders only allow-listed React primitives
+  (`callout`, `metric-table`, `key-value`, `markdown-sanitized`) under `CSP: default-src 'self'`.

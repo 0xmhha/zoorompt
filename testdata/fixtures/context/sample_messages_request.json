@@ -1,0 +1,52 @@
+{
+  "model": "claude-sonnet-4-6",
+  "max_tokens": 4096,
+  "stream": true,
+  "system": [
+    {
+      "type": "text",
+      "text": "Synthetic harness base instruction block.",
+      "cache_control": { "type": "ephemeral" }
+    },
+    {
+      "type": "text",
+      "text": "Synthetic harness tool usage instruction block.",
+      "cache_control": { "type": "ephemeral" }
+    },
+    {
+      "type": "text",
+      "text": "Author controlled prompt: Always use standard library only."
+    }
+  ],
+  "tools": [
+    { "name": "Read", "description": "Read a file", "input_schema": { "type": "object" } },
+    { "name": "Write", "description": "Write a file", "input_schema": { "type": "object" } },
+    { "name": "Skill", "description": "Load a skill", "input_schema": { "type": "object" } }
+  ],
+  "messages": [
+    {
+      "role": "system",
+      "content": "<system-reminder>Synthetic workspace reminder (cwd=/slot/work).</system-reminder>"
+    },
+    {
+      "role": "user",
+      "content": "Create an HTML chart from data.csv."
+    },
+    {
+      "role": "assistant",
+      "content": [
+        { "type": "tool_use", "id": "tu_1", "name": "Skill", "input": { "skill": "sample-chart-skill" } }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "tu_1",
+          "content": "---\nname: sample-chart-skill\n---\nAlways include a summary table before the chart."
+        }
+      ]
+    }
+  ]
+}

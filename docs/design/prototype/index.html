@@ -1,0 +1,2103 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>zoorompt — Workbench Design Prototype</title>
+  <style>
+    :root {
+      --font-sans: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", sans-serif;
+      --font-mono: "Geist Mono", "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
+
+      --radius-modal: 12px;
+      --radius-panel: 8px;
+      --radius-control: 6px;
+      --radius-micro: 4px;
+
+      /* Light Mode — Warm Archival Paper-Stone (OKLCH C <= 0.004) */
+      --bg-rail: #EFEDE8;
+      --bg-canvas: #F6F5F2;
+      --bg-surface: #FFFFFF;
+      --bg-inspector: #FAF9F6;
+      --bg-subtle: #F0EEE9;
+      --bg-hover: #E9E6E0;
+      --bg-active: #E5E2DB;
+
+      --border-hairline: rgba(18, 18, 20, 0.09);
+      --border-strong: rgba(18, 18, 20, 0.18);
+
+      --text-primary: #141416;
+      --text-secondary: #57575F;
+      --text-muted: #767680;
+
+      --action-primary-bg: #141416;
+      --action-primary-fg: #FAFAFA;
+      --action-primary-hover: #26262A;
+
+      --accent-focus: #2558B8;
+      --state-pass: #16794B;
+      --state-pass-bg: rgba(22, 121, 75, 0.085);
+      --state-pass-line: rgba(22, 121, 75, 0.22);
+
+      --state-warn: #B85D14;
+      --state-warn-bg: rgba(184, 93, 20, 0.10);
+      --state-warn-line: rgba(184, 93, 20, 0.26);
+
+      --state-fail: #B82E28;
+      --state-fail-bg: rgba(184, 46, 40, 0.08);
+      --state-fail-line: rgba(184, 46, 40, 0.24);
+
+      --state-env: #63636B;
+
+      --seg-sys: #64748B;
+      --seg-author: #2558B8;
+      --seg-skill: #5B52A3;
+      --seg-tools: #1F7A7A;
+      --seg-rem: #B85D14;
+      --seg-user: #16794B;
+      --seg-hist: #2B6B8F;
+
+      --diff-add-bg: rgba(22, 121, 75, 0.08);
+      --diff-add-word: rgba(22, 121, 75, 0.20);
+      --diff-del-bg: rgba(184, 46, 40, 0.08);
+      --diff-del-word: rgba(184, 46, 40, 0.20);
+      --diff-mod-bg: rgba(184, 93, 20, 0.08);
+      --diff-mod-word: rgba(184, 93, 20, 0.22);
+      --diff-filler: rgba(18, 18, 20, 0.03);
+
+      --track-shared: #9A9AA3;
+    }
+
+    html[data-theme="dark"] {
+      /* Dark Mode — True Achromatic Carbon Obsidian (Linear / Vercel Geist, ZERO navy tint) */
+      --bg-rail: #08080A;
+      --bg-canvas: #0B0B0D;
+      --bg-surface: #111114;
+      --bg-inspector: #0E0E11;
+      --bg-subtle: #16161A;
+      --bg-hover: #1C1C21;
+      --bg-active: #202026;
+
+      --border-hairline: rgba(255, 255, 255, 0.075);
+      --border-strong: rgba(255, 255, 255, 0.16);
+
+      --text-primary: #EDEDEF;
+      --text-secondary: #9898A2;
+      --text-muted: #6C6C76;
+
+      --action-primary-bg: #F2F2F4;
+      --action-primary-fg: #0B0B0D;
+      --action-primary-hover: #FFFFFF;
+
+      --accent-focus: #6EA3F2;
+      --state-pass: #4CC38A;
+      --state-pass-bg: rgba(76, 195, 138, 0.11);
+      --state-pass-line: rgba(76, 195, 138, 0.28);
+
+      --state-warn: #E0A44B;
+      --state-warn-bg: rgba(224, 164, 75, 0.13);
+      --state-warn-line: rgba(224, 164, 75, 0.30);
+
+      --state-fail: #EC6A63;
+      --state-fail-bg: rgba(236, 106, 99, 0.11);
+      --state-fail-line: rgba(236, 106, 99, 0.28);
+
+      --state-env: #8B8B94;
+
+      --seg-sys: #7C8EA6;
+      --seg-author: #6EA3F2;
+      --seg-skill: #9B94E3;
+      --seg-tools: #56B4B4;
+      --seg-rem: #E0A44B;
+      --seg-user: #4CC38A;
+      --seg-hist: #6BB0D6;
+
+      --diff-add-bg: rgba(76, 195, 138, 0.09);
+      --diff-add-word: rgba(76, 195, 138, 0.24);
+      --diff-del-bg: rgba(236, 106, 99, 0.10);
+      --diff-del-word: rgba(236, 106, 99, 0.26);
+      --diff-mod-bg: rgba(224, 164, 75, 0.09);
+      --diff-mod-word: rgba(224, 164, 75, 0.25);
+      --diff-filler: rgba(255, 255, 255, 0.025);
+
+      --track-shared: #5A5A64;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text-primary);
+      background: var(--bg-canvas);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    html[data-theme="dark"] body {
+      letter-spacing: 0.004em;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .tnum {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* App Shell */
+    .app-shell {
+      display: grid;
+      grid-template-rows: 40px 1fr 26px;
+      width: 100vw;
+      height: 100vh;
+      background: var(--bg-canvas);
+    }
+
+    .app-shell.is-modal {
+      grid-template-rows: 48px 1fr 64px;
+    }
+
+    /* Top Bar (Unified across all screens) */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      background: var(--bg-canvas);
+      border-bottom: 1px solid var(--border-hairline);
+      gap: 12px;
+      user-select: none;
+    }
+
+    .topbar-left, .topbar-center, .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text-primary);
+      font-weight: 600;
+      font-size: 13.5px;
+      letter-spacing: -0.02em;
+      text-decoration: none;
+    }
+
+    .brand-logo {
+      width: 22px;
+      height: 22px;
+      flex-shrink: 0;
+      display: block;
+    }
+
+    .sep {
+      color: var(--text-muted);
+      font-weight: 400;
+      opacity: 0.6;
+    }
+
+    .crumb-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 6px;
+      border-radius: var(--radius-control);
+      color: var(--text-primary);
+      font-size: 13px;
+      font-weight: 500;
+      background: transparent;
+      border: 1px solid transparent;
+      cursor: pointer;
+    }
+    .crumb-btn:hover { background: var(--bg-hover); }
+
+    .lock-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 7px;
+      border-radius: var(--radius-micro);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-subtle);
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.4;
+    }
+
+    .inline-dot-stat {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: inline-block;
+    }
+    .dot-pass { background: var(--state-pass); }
+    .dot-warn { background: var(--state-warn); }
+    .dot-fail { background: var(--state-fail); }
+    .dot-focus { background: var(--accent-focus); }
+    .dot-ink { background: var(--text-primary); }
+    .dot-muted { background: var(--text-muted); }
+
+    .mode-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+    }
+    .mode-pill strong {
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    .cost-meter {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+      padding: 2px 6px;
+    }
+    .cost-meter strong { color: var(--text-primary); font-weight: 500; }
+
+    .kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 20px;
+      height: 20px;
+      padding: 0 5px;
+      border-radius: var(--radius-micro);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 500;
+      line-height: 1;
+    }
+
+    .kbd-inv {
+      border-color: rgba(255, 255, 255, 0.22);
+      background: rgba(255, 255, 255, 0.10);
+      color: rgba(255, 255, 255, 0.85);
+    }
+    html[data-theme="dark"] .kbd-inv {
+      border-color: rgba(11, 11, 13, 0.22);
+      background: rgba(11, 11, 13, 0.08);
+      color: #0B0B0D;
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      border-radius: var(--radius-control);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+    .icon-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+
+    /* Workbench Main Grid */
+    .workbench {
+      display: flex;
+      min-height: 0;
+      width: 100%;
+      overflow: hidden;
+    }
+
+    /* Unified Collapsible / Expandable Left Navigation */
+    .nav-rail {
+      width: 58px;
+      flex-shrink: 0;
+      background: var(--bg-rail);
+      border-right: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 8px 0 6px 0;
+      user-select: none;
+    }
+
+    .nav-rail.expanded {
+      width: 208px;
+      padding: 10px 8px 8px 8px;
+    }
+
+    .nav-group {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .nav-section-label {
+      display: none;
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      padding: 6px 8px 4px 8px;
+    }
+    .nav-rail.expanded .nav-section-label {
+      display: block;
+    }
+
+    .nav-item {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      height: 48px;
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      cursor: pointer;
+      padding: 0 4px;
+      font-family: var(--font-sans);
+      text-align: center;
+    }
+    .nav-item:hover {
+      background: var(--bg-hover);
+      color: var(--text-primary);
+    }
+    .nav-item.active {
+      color: var(--text-primary);
+      background: var(--bg-active);
+      font-weight: 600;
+    }
+    .nav-item.active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 8px;
+      bottom: 8px;
+      width: 2px;
+      background: var(--text-primary);
+      border-radius: 0 2px 2px 0;
+    }
+
+    .nav-label {
+      font-size: 10px;
+      line-height: 1.1;
+      letter-spacing: -0.01em;
+    }
+
+    .nav-shortcut {
+      display: none;
+      margin-left: auto;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--text-muted);
+    }
+
+    /* Expanded Nav Mode */
+    .nav-rail.expanded .nav-item {
+      flex-direction: row;
+      justify-content: flex-start;
+      gap: 10px;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: var(--radius-control);
+      text-align: left;
+    }
+    .nav-rail.expanded .nav-item.active::before {
+      left: -8px;
+      top: 6px;
+      bottom: 6px;
+    }
+    .nav-rail.expanded .nav-label {
+      font-size: 12.5px;
+      font-weight: 500;
+    }
+    .nav-rail.expanded .nav-item.active .nav-label {
+      font-weight: 600;
+    }
+    .nav-rail.expanded .nav-shortcut {
+      display: inline-block;
+    }
+
+    .nav-bottom {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border-hairline);
+    }
+
+    .nav-toggle {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 30px;
+      width: 100%;
+      border: 0;
+      border-radius: var(--radius-control);
+      background: transparent;
+      color: var(--text-muted);
+      cursor: pointer;
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      padding: 0 10px;
+    }
+    .nav-toggle:hover { background: var(--bg-hover); color: var(--text-primary); }
+    .nav-rail:not(.expanded) .nav-toggle-text { display: none; }
+    .nav-rail.expanded .nav-toggle { justify-content: flex-start; }
+
+    /* Shared Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      height: 30px;
+      padding: 0 12px;
+      border-radius: var(--radius-control);
+      font-family: var(--font-sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+    .btn:hover { background: var(--bg-hover); }
+    .btn-primary {
+      background: var(--action-primary-bg);
+      color: var(--action-primary-fg);
+      border-color: transparent;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    }
+    .btn-primary:hover { background: var(--action-primary-hover); }
+    .btn-disabled {
+      opacity: 0.42;
+      cursor: default;
+    }
+    .btn-full { width: 100%; justify-content: space-between; }
+
+    /* Tabs */
+    .tab-strip {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      height: 38px;
+      padding: 0 20px;
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      flex-shrink: 0;
+    }
+    .tab {
+      position: relative;
+      height: 38px;
+      display: inline-flex;
+      align-items: center;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      border: 0;
+      background: transparent;
+      padding: 0;
+      cursor: pointer;
+    }
+    .tab.active {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+    .tab.active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -1px;
+      height: 1.5px;
+      background: var(--text-primary);
+    }
+
+    /* Inspector Panel */
+    .inspector {
+      width: 328px;
+      flex-shrink: 0;
+      background: var(--bg-inspector);
+      border-left: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .inspector-body {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    .inspector-footer {
+      padding: 14px 20px;
+      border-top: 1px solid var(--border-hairline);
+    }
+
+    .panel-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--text-primary);
+      margin: 0;
+    }
+
+    .section-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+      margin: 0 0 8px 0;
+    }
+
+    .divider {
+      height: 1px;
+      background: var(--border-hairline);
+      width: 100%;
+    }
+
+    .prose {
+      font-size: 13px;
+      line-height: 1.58;
+      color: var(--text-secondary);
+      margin: 0;
+      max-width: 65ch;
+    }
+
+    /* Bottom Telemetry Bar */
+    .statusbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 12px;
+      background: var(--bg-canvas);
+      border-top: 1px solid var(--border-hairline);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+      user-select: none;
+    }
+    .status-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* ================= SCREEN 1: TIMELINE ================= */
+    .main-col {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-surface);
+    }
+
+    .canvas-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 24px 12px 24px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+
+    .canvas-title-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .canvas-title {
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      margin: 0;
+    }
+    .canvas-sub {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .timeline-stage {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 28px;
+      position: relative;
+    }
+
+    .diff-snippet {
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-control);
+      overflow: hidden;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.65;
+    }
+    .diff-line {
+      padding: 4px 10px;
+      white-space: pre;
+    }
+    .diff-line.del { background: var(--diff-del-bg); color: var(--state-fail); }
+    .diff-line.add { background: var(--diff-add-bg); color: var(--state-pass); }
+
+    /* ================= SCREEN 2: SYNCED DIFF & CONTEXT ================= */
+    .filter-bar {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 8px 20px;
+      border-bottom: 1px solid var(--border-hairline);
+      font-size: 12px;
+      color: var(--text-secondary);
+      background: var(--bg-surface);
+    }
+    .filter-chip {
+      padding: 2px 7px;
+      border-radius: var(--radius-micro);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+    }
+    .filter-chip.active {
+      background: var(--bg-active);
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    .diff-grid {
+      display: grid;
+      grid-template-columns: 1fr 28px 1fr;
+      flex: 1;
+      min-height: 0;
+      border-bottom: 1px solid var(--border-hairline);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.72;
+    }
+    .diff-pane-head {
+      padding: 6px 14px;
+      font-size: 11.5px;
+      color: var(--text-muted);
+      border-bottom: 1px solid var(--border-hairline);
+      background: var(--bg-inspector);
+    }
+    .diff-col {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+    .diff-rail {
+      border-left: 1px solid var(--border-hairline);
+      border-right: 1px solid var(--border-hairline);
+      background: var(--bg-inspector);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .diff-rail-head {
+      height: 31px;
+      width: 100%;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+    .code-row {
+      display: flex;
+      align-items: center;
+      height: 24px;
+      padding: 0 12px 0 8px;
+      white-space: pre;
+      overflow: hidden;
+    }
+    .code-row.del { background: var(--diff-del-bg); }
+    .code-row.add { background: var(--diff-add-bg); }
+    .code-row.mod { background: var(--diff-mod-bg); }
+    .code-row.filler { background: var(--diff-filler); }
+
+    .ln {
+      width: 24px;
+      text-align: right;
+      margin-right: 12px;
+      color: var(--text-muted);
+      opacity: 0.65;
+      font-size: 11px;
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+    }
+    .hl-del { background: var(--diff-del-word); color: var(--text-primary); border-radius: 2px; padding: 0 2px; }
+    .hl-add { background: var(--diff-add-word); color: var(--text-primary); border-radius: 2px; padding: 0 2px; }
+    .hl-mod { background: var(--diff-mod-word); color: var(--text-primary); border-radius: 2px; padding: 0 2px; }
+
+    .rail-slot {
+      height: 24px;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .detent {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 16px;
+      border-radius: 3px;
+      font-size: 10px;
+      font-weight: 600;
+      border: 1px solid var(--border-hairline);
+      color: var(--text-secondary);
+      background: var(--bg-surface);
+    }
+    .detent.warn { border-color: var(--state-warn-line); color: var(--state-warn); background: var(--state-warn-bg); }
+    .detent.del { border-color: var(--state-fail-line); color: var(--state-fail); background: var(--state-fail-bg); }
+    .detent.add { border-color: var(--state-pass-line); color: var(--state-pass); background: var(--state-pass-bg); }
+
+    .bottom-diff {
+      height: 170px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-surface);
+    }
+    .verdict-strip {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 20px;
+      border-bottom: 1px solid var(--border-hairline);
+      font-size: 12px;
+      color: var(--text-secondary);
+    }
+    .output-split {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      flex: 1;
+      font-family: var(--font-mono);
+      font-size: 12px;
+    }
+    .output-pane {
+      padding: 10px 20px;
+    }
+    .output-pane:first-child { border-right: 1px solid var(--border-hairline); }
+    .output-label { font-size: 11px; color: var(--text-muted); margin-bottom: 6px; }
+
+    /* Context Ledger */
+    .seg-switch {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-canvas);
+      gap: 2px;
+    }
+    .seg-btn {
+      padding: 2px 8px;
+      border-radius: var(--radius-micro);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      border: 0;
+      background: transparent;
+    }
+    .seg-btn.active {
+      background: var(--bg-active);
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .stacked-bar {
+      display: flex;
+      height: 8px;
+      border-radius: 4px;
+      overflow: hidden;
+      gap: 1.5px;
+      background: var(--bg-subtle);
+    }
+
+    .kv-list {
+      display: flex;
+      flex-direction: column;
+    }
+    .kv-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--border-hairline);
+      font-size: 12px;
+    }
+    .kv-row:last-child { border-bottom: 0; }
+    .kv-key {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text-primary);
+    }
+    .kv-val {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* ================= SCREEN 3: PLUGINS & SECURITY GUARD ================= */
+    .secondary-col {
+      width: 244px;
+      flex-shrink: 0;
+      background: var(--bg-canvas);
+      border-right: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+    }
+    .sec-head {
+      padding: 14px 14px 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      border-bottom: 1px solid var(--border-hairline);
+    }
+    .search-input {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: var(--radius-control);
+      border: 1px solid var(--border-hairline);
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-size: 12px;
+      font-family: var(--font-sans);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--text-muted);
+    }
+    .flat-list {
+      display: flex;
+      flex-direction: column;
+    }
+    .flat-row {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      cursor: pointer;
+    }
+    .flat-row.selected {
+      background: var(--bg-active);
+    }
+    .flat-row-title {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .flat-row-meta {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    .report-body {
+      padding: 24px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    .alert-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: var(--radius-micro);
+      border: 1px solid var(--state-fail-line);
+      background: var(--state-fail-bg);
+      color: var(--state-fail);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .flat-table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    .flat-table tr {
+      border-bottom: 1px solid var(--border-hairline);
+    }
+    .flat-table td {
+      padding: 10px 0;
+      font-size: 12.5px;
+      vertical-align: middle;
+    }
+
+    /* ================= SCREEN 4: TUTORIALS ================= */
+    .model-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-control);
+      overflow: hidden;
+      background: var(--bg-subtle);
+    }
+    .model-cell {
+      padding: 6px 8px;
+      text-align: center;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      border-right: 1px solid var(--border-hairline);
+      border-bottom: 1px solid var(--border-hairline);
+    }
+    .model-cell:nth-child(2n) { border-right: 0; }
+    .model-cell:nth-child(n+3) { border-bottom: 0; }
+    .model-cell.active {
+      background: var(--bg-surface);
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .editor-box {
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-control);
+      background: var(--bg-inspector);
+      padding: 8px 0;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.7;
+    }
+
+    /* ================= SCREEN 5: BLIND VOTE MODAL ================= */
+    .blind-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      height: 100%;
+      background: var(--bg-surface);
+    }
+    .blind-col {
+      padding: 26px 36px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      min-width: 0;
+    }
+    .blind-col:first-child {
+      border-right: 1px solid var(--border-hairline);
+    }
+    .blind-col-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border-hairline);
+      padding-bottom: 10px;
+    }
+    .blind-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 28px;
+      background: var(--bg-canvas);
+      border-top: 1px solid var(--border-hairline);
+      gap: 20px;
+    }
+    .micro-chain {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: var(--radius-control);
+      background: var(--bg-subtle);
+      border: 1px solid var(--border-hairline);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      flex-wrap: wrap;
+    }
+    .sandbox-frame {
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--radius-panel);
+      background: var(--bg-inspector);
+      overflow: hidden;
+    }
+    .sandbox-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 7px 12px;
+      border-bottom: 1px solid var(--border-hairline);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    /* ================= SCREEN 6: SETTINGS ================= */
+    .settings-wrap {
+      padding: 26px 40px;
+      max-width: 820px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+    .settings-group {
+      display: flex;
+      flex-direction: column;
+    }
+    .setting-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 13px 0;
+      border-bottom: 1px solid var(--border-hairline);
+      gap: 24px;
+    }
+    .setting-label {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-primary);
+    }
+    .setting-desc {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+
+  <script>
+    // Canonical C-2 SVG Logo Mark (4-Toe Architectural Prompt Footprint) — 100% identical across all 6 screens & both Light/Dark themes
+    function logoSvg() {
+      const dark = document.documentElement.getAttribute("data-theme") === "dark";
+      const bg = dark ? "#F2F2F4" : "#141416";
+      const fg = dark ? "#0B0B0D" : "#FFFFFF";
+      return `
+        <svg class="brand-logo" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <rect x="1" y="1" width="30" height="30" rx="7.5" fill="${bg}"/>
+          <ellipse cx="7.8" cy="14.6" rx="2.15" ry="2.75" transform="rotate(-18 7.8 14.6)" fill="${fg}"/>
+          <ellipse cx="13.1" cy="9.6" rx="2.2" ry="2.9" transform="rotate(-6 13.1 9.6)" fill="${fg}"/>
+          <ellipse cx="18.9" cy="9.6" rx="2.2" ry="2.9" transform="rotate(6 18.9 9.6)" fill="${fg}"/>
+          <ellipse cx="24.2" cy="14.6" rx="2.15" ry="2.75" transform="rotate(18 24.2 14.6)" fill="${fg}"/>
+          <path d="M10.2 21.8 C10.2 18.2 12.8 15.8 16 15.8 C19.2 15.8 21.8 18.2 21.8 21.8 C21.8 23.8 20.4 25 18.8 25 C17.5 25 16.8 24.2 16 24.2 C15.2 24.2 14.5 25 13.2 25 C11.6 25 10.2 23.8 10.2 21.8 Z" fill="${fg}"/>
+          <path d="M14.2 18.3 L17.9 20.5 L14.2 22.7" stroke="${bg}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      `;
+    }
+
+    // Crisp 1.5px stroke monochrome SVG icon set (consistent across all screens)
+    const ICONS = {
+      editor: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>`,
+      playground: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="10 8.5 16 12 10 15.5 10 8.5"/></svg>`,
+      timeline: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2.2"/><circle cx="12" cy="12" r="2.2"/><circle cx="19" cy="6.5" r="2.2"/><circle cx="19" cy="17.5" r="2.2"/><path d="M7.2 12H9.8M13.8 10.6L17.2 7.9M13.8 13.4L17.2 16.1"/></svg>`,
+      plugins: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.2"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.2"/></svg>`,
+      publish: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>`,
+      tutorials: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5.5A2.5 2.5 0 0 1 4.5 3H12v17H4.5A2.5 2.5 0 0 0 2 22V5.5z"/><path d="M22 5.5A2.5 2.5 0 0 0 19.5 3H12v17h7.5A2.5 2.5 0 0 1 22 22V5.5z"/></svg>`,
+      settings: `<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`,
+      panelExpand: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/><polyline points="13 9 16 12 13 15"/></svg>`,
+      panelCollapse: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/><polyline points="15 9 12 12 15 15"/></svg>`,
+      lock: `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`,
+      sun: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>`,
+      moon: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
+      chevron: `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`,
+      shield: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>`,
+      check: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`,
+      search: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`
+    };
+
+    const params = new URLSearchParams(window.location.search);
+    const state = {
+      screen: params.get("screen") || "timeline",
+      theme: params.get("theme") || "light",
+      nav: params.get("nav") || "collapsed"
+    };
+
+    function applyTheme() {
+      document.documentElement.setAttribute("data-theme", state.theme);
+    }
+
+    function navActiveKey(screen) {
+      if (screen === "timeline" || screen === "diff") return "timeline";
+      if (screen === "plugins") return "plugins";
+      if (screen === "tutorials") return "tutorials";
+      if (screen === "settings") return "settings";
+      return "timeline";
+    }
+
+    function renderLeftNav() {
+      const expanded = state.nav === "expanded";
+      const active = navActiveKey(state.screen);
+      const primary = [
+        { id: "editor", label: "Editor", sc: "⌘1", target: "diff" },
+        { id: "playground", label: "Playground", sc: "⌘2", target: "timeline" },
+        { id: "timeline", label: "Timeline", sc: "⌘3", target: "timeline" },
+        { id: "plugins", label: "Plugins", sc: "⌘4", target: "plugins" },
+        { id: "publish", label: "Publish", sc: "⌘5", target: "plugins" },
+        { id: "tutorials", label: "Tutorials", sc: "⌘6", target: "tutorials" }
+      ];
+
+      return `
+        <aside class="nav-rail ${expanded ? "expanded" : ""}" aria-label="Primary Navigation">
+          <div class="nav-group">
+            <div class="nav-section-label">Workbench</div>
+            ${primary.map(item => `
+              <button class="nav-item ${active === item.id ? "active" : ""}" data-go="${item.target}" title="${item.label} (${item.sc})">
+                ${ICONS[item.id]}
+                <span class="nav-label">${item.label}</span>
+                <span class="nav-shortcut">${item.sc}</span>
+              </button>
+            `).join("")}
+          </div>
+          <div class="nav-bottom">
+            <div class="nav-section-label">System</div>
+            <button class="nav-item ${active === "settings" ? "active" : ""}" data-go="settings" title="Settings (⌘,)">
+              ${ICONS.settings}
+              <span class="nav-label">Settings</span>
+              <span class="nav-shortcut">⌘,</span>
+            </button>
+            <button class="nav-toggle" id="toggle-nav" title="${expanded ? "Collapse Sidebar (⌘\\)" : "Expand Sidebar (⌘\\)"}">
+              ${expanded ? ICONS.panelCollapse : ICONS.panelExpand}
+              <span class="nav-toggle-text">Collapse</span>
+              <span class="nav-shortcut">⌘\\</span>
+            </button>
+          </div>
+        </aside>
+      `;
+    }
+
+    function renderTopBar() {
+      const isDark = state.theme === "dark";
+      let leftTrail = `
+        <button class="crumb-btn">sample-chart-skill ${ICONS.chevron}</button>
+        <span class="lock-chip">${ICONS.lock} local-only</span>
+      `;
+      let center = `<div class="mode-pill">harness · <strong>claude-4.5-sonnet</strong> ${ICONS.chevron}</div>`;
+      let right = `
+        <span class="cost-meter"><strong>$0.14</strong> / $2.00</span>
+        <span class="kbd">⌘K</span>
+        <button class="icon-btn" id="toggle-theme" title="Toggle Light/Dark">${isDark ? ICONS.moon : ICONS.sun}</button>
+      `;
+
+      if (state.screen === "diff") {
+        center = `<div class="mode-pill"><strong>v1</strong> (a3f9c2) ↔ <strong>v2</strong> (e7b1d4) · claude-4.5-sonnet</div>`;
+      } else if (state.screen === "plugins") {
+        leftTrail += `<span class="sep">/</span><span style="font-size:13px;font-weight:500;">Plugins</span>`;
+        center = "";
+      } else if (state.screen === "tutorials") {
+        leftTrail = `
+          <span style="font-size:13px;color:var(--text-secondary);">Workshops</span>
+          <span class="sep">/</span>
+          <span style="font-size:13px;font-weight:600;">Model-Specific Directives</span>
+          <span class="inline-dot-stat" style="margin-left:4px;"><span class="dot dot-pass"></span>shareable</span>
+        `;
+        center = "";
+        right = `
+          <span class="cost-meter">run_kind: tutorial · est <strong>$0.02</strong></span>
+          <span class="kbd">⌘K</span>
+          <button class="icon-btn" id="toggle-theme" title="Toggle Light/Dark">${isDark ? ICONS.moon : ICONS.sun}</button>
+        `;
+      } else if (state.screen === "settings") {
+        leftTrail = `
+          <span style="font-size:13px;font-weight:600;">Settings & Security</span>
+          <span class="lock-chip">${ICONS.lock} login.keychain-db</span>
+        `;
+        center = "";
+        right = `
+          <span class="cost-meter">Local Daemon · <strong>127.0.0.1</strong></span>
+          <span class="kbd">⌘K</span>
+          <button class="icon-btn" id="toggle-theme" title="Toggle Light/Dark">${isDark ? ICONS.moon : ICONS.sun}</button>
+        `;
+      }
+
+      return `
+        <header class="topbar">
+          <div class="topbar-left">
+            <a class="brand" href="#" data-go="timeline">${logoSvg()}<span>zoorompt</span></a>
+            <span class="sep">/</span>
+            ${leftTrail}
+          </div>
+          <div class="topbar-center">${center}</div>
+          <div class="topbar-right">${right}</div>
+        </header>
+      `;
+    }
+
+    function renderStatusBar() {
+      let left = `<span class="dot dot-pass"></span><span>127.0.0.1 Connected</span><span>·</span><span>Slot-1 Clean</span><span>·</span><span>Audit #412</span>`;
+      let right = `<span>UTF-8</span><span>·</span><span>v0.1.0</span>`;
+      if (state.screen === "diff") {
+        left = `<span class="dot dot-pass"></span><span>127.0.0.1 Capture Proxy Active</span><span>·</span><span>Zero Secrets in Child Env</span>`;
+        right = `<span>UTF-8</span><span>·</span><span>Line 14, Col 2</span>`;
+      } else if (state.screen === "plugins") {
+        left = `<span class="dot dot-pass"></span><span>127.0.0.1 Connected</span><span>·</span><span>3 Plugins Active (isolated per data_class)</span><span>·</span><span>Audit: Blocked suspicious-helper</span>`;
+      } else if (state.screen === "tutorials") {
+        left = `<span class="dot dot-pass"></span><span>127.0.0.1 Connected</span><span>·</span><span>Tutorial Slot-2 Clean</span><span>·</span><span>Recorded in tutorial_progress</span>`;
+      } else if (state.screen === "settings") {
+        left = `<span class="dot dot-pass"></span><span>127.0.0.1 Connected</span><span>·</span><span>Keychain Non-Synced Verified</span><span>·</span><span>Egress Gate Enforced</span>`;
+      }
+      return `
+        <footer class="statusbar">
+          <div class="status-group">${left}</div>
+          <div class="status-group">${right}</div>
+        </footer>
+      `;
+    }
+
+    /* ============ SCREEN 01: VISUAL DECISION TIMELINE ============ */
+    function renderTimelineScreen() {
+      return `
+        <main class="main-col">
+          <div class="tab-strip">
+            <button class="tab" data-go="diff">Editor</button>
+            <button class="tab" data-go="diff">Synced Diff</button>
+            <button class="tab active" data-go="timeline">Decision Timeline</button>
+            <button class="tab" data-go="timeline">Playground</button>
+            <button class="tab" data-go="blind" style="margin-left:auto;font-size:12px;">Blind Vote ↗</button>
+          </div>
+          <div class="canvas-header">
+            <div class="canvas-title-wrap">
+              <h1 class="canvas-title">Decision Timeline</h1>
+              <span class="canvas-sub">v1 vs v2 · make_dashboard</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:14px;">
+              <span class="inline-dot-stat"><span class="dot dot-pass"></span><span class="tnum">Arm B 5/5</span></span>
+              <span class="sep">·</span>
+              <span class="inline-dot-stat"><span class="dot dot-fail"></span><span class="tnum">Arm A 2/5</span></span>
+              <span class="sep">·</span>
+              <span class="inline-dot-stat"><span class="tnum">Env 0</span></span>
+            </div>
+          </div>
+          <div class="timeline-stage">
+            <svg viewBox="0 0 940 440" width="100%" height="100%" style="max-width:960px;max-height:460px;">
+              <!-- Shared Turn 1 Track -->
+              <line x1="88" y1="220" x2="430" y2="220" stroke="var(--track-shared)" stroke-width="2" />
+
+              <!-- Arm B Upper Branch (Forest Green) -->
+              <path d="M 430 220 L 495 140 L 820 140" fill="none" stroke="var(--state-pass)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+
+              <!-- Arm A Lower Branch (Ochre -> Crimson) -->
+              <path d="M 430 220 L 495 300 L 675 300" fill="none" stroke="var(--state-warn)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+              <line x1="675" y1="300" x2="820" y2="300" stroke="var(--state-fail)" stroke-width="2.2" stroke-linecap="round" />
+
+              <!-- Turn 1 Shared Labels -->
+              <text x="88" y="182" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-family="var(--font-mono)">TURN 1</text>
+
+              <!-- Station 1 -->
+              <circle cx="88" cy="220" r="7" fill="var(--bg-surface)" stroke="var(--text-primary)" stroke-width="2" />
+              <text x="88" y="250" text-anchor="middle" fill="var(--text-primary)" font-size="12.5" font-weight="600">Context Loaded</text>
+              <text x="88" y="268" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-family="var(--font-mono)">3.1k tok · 1 skill</text>
+
+              <!-- Station 2 -->
+              <circle cx="212" cy="220" r="7" fill="var(--bg-surface)" stroke="var(--text-primary)" stroke-width="2" />
+              <text x="212" y="250" text-anchor="middle" fill="var(--text-primary)" font-size="12.5" font-weight="600">Skill Invoked</text>
+              <text x="212" y="268" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-family="var(--font-mono)">sample-chart-skill</text>
+
+              <!-- Station 3 -->
+              <circle cx="336" cy="220" r="7" fill="var(--bg-surface)" stroke="var(--text-primary)" stroke-width="2" />
+              <text x="336" y="250" text-anchor="middle" fill="var(--text-primary)" font-size="12.5" font-weight="600">Read(data.csv)</text>
+              <text x="336" y="268" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-family="var(--font-mono)">142 ms · OK</text>
+
+              <!-- Focal Point: Double-Ring Divergence Interchange -->
+              <circle cx="430" cy="220" r="19" fill="var(--state-warn-bg)" />
+              <circle cx="430" cy="220" r="11.5" fill="var(--bg-surface)" stroke="var(--state-warn)" stroke-width="2.2" />
+              <circle cx="430" cy="220" r="5" fill="var(--state-warn)" />
+              <text x="418" y="178" text-anchor="end" fill="var(--text-primary)" font-size="12" font-weight="600">First Divergence · Turn 2</text>
+
+              <!-- Arm B Track Header -->
+              <text x="675" y="102" text-anchor="middle" fill="var(--state-pass)" font-size="12" font-weight="600">Arm B · v2</text>
+
+              <!-- Station 4B -->
+              <circle cx="550" cy="140" r="7" fill="var(--bg-surface)" stroke="var(--state-pass)" stroke-width="2.2" />
+              <text x="550" y="170" text-anchor="middle" fill="var(--text-primary)" font-size="12.5" font-weight="600">LLM Decision</text>
+              <text x="550" y="188" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-family="var(--font-mono)">Build static HTML</text>
+
+              <!-- Station 5B -->
+              <circle cx="685" cy="140" r="7" fill="var(--bg-surface)" stroke="var(--state-pass)" stroke-width="2.2" />
+              <text x="685" y="170" text-anchor="middle" fill="var(--text-primary)" font-size="12.5" font-weight="600">Write(report.html)</text>
+              <text x="685" y="188" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-family="var(--font-mono)">14.2 KB saved</text>
+
+              <!-- Station 6B -->
+              <circle cx="820" cy="140" r="8.5" fill="var(--state-pass)" />
+              <text x="820" y="170" text-anchor="middle" fill="var(--text-primary)" font-size="12.5" font-weight="600">Final Answer · Pass 5/5</text>
+              <text x="820" y="188" text-anchor="middle" fill="var(--state-pass)" font-size="11" font-family="var(--font-mono)">3/3 graders passed</text>
+
+              <!-- Station 4A -->
+              <circle cx="550" cy="300" r="7" fill="var(--bg-surface)" stroke="var(--state-warn)" stroke-width="2.2" />
+              <text x="550" y="330" text-anchor="middle" fill="var(--text-primary)" font-size="12.5" font-weight="600">LLM Decision</text>
+              <text x="550" y="348" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-family="var(--font-mono)">Install matplotlib</text>
+
+              <!-- Station 5A -->
+              <circle cx="685" cy="300" r="7" fill="var(--bg-surface)" stroke="var(--state-warn)" stroke-width="2.2" />
+              <text x="685" y="330" text-anchor="middle" fill="var(--text-primary)" font-size="12.5" font-weight="600">Bash(pip install)</text>
+              <text x="685" y="348" text-anchor="middle" fill="var(--state-warn)" font-size="11" font-family="var(--font-mono)">install_attempt</text>
+
+              <!-- Station 6A -->
+              <circle cx="820" cy="300" r="8.5" fill="var(--state-fail)" />
+              <text x="820" y="330" text-anchor="middle" fill="var(--text-primary)" font-size="12.5" font-weight="600">Permission Denied · Fail</text>
+              <text x="820" y="348" text-anchor="middle" fill="var(--state-fail)" font-size="11" font-family="var(--font-mono)">1/3 graders passed</text>
+
+              <!-- Arm A Track Footer -->
+              <text x="675" y="388" text-anchor="middle" fill="var(--state-warn)" font-size="12" font-weight="600">Arm A · v1</text>
+            </svg>
+          </div>
+        </main>
+
+        <aside class="inspector">
+          <div class="tab-strip" style="background:var(--bg-inspector);padding:0 20px;">
+            <button class="tab active">Step Detail</button>
+            <button class="tab" data-go="diff">Context</button>
+            <button class="tab">Review</button>
+          </div>
+          <div class="inspector-body">
+            <div>
+              <h2 class="panel-title">Turn 2 Divergence</h2>
+              <p class="prose" style="margin-top:8px;">
+                Arm B generated <span class="mono" style="font-size:12px;">report.html</span> using Python standard library; Arm A attempted <span class="mono" style="font-size:12px;">pip install matplotlib</span> and was blocked by isolated slot policy.
+              </p>
+            </div>
+            <div class="divider"></div>
+            <div>
+              <h3 class="section-title">Causal Prompt Change · #3</h3>
+              <div class="mono" style="font-size:11.5px;color:var(--text-muted);margin-bottom:10px;">modify:word · SKILL.md Line 14</div>
+              <div class="diff-snippet">
+                <div class="diff-line del">- Use standard library if possible.</div>
+                <div class="diff-line add">+ Always use standard library only.</div>
+              </div>
+            </div>
+            <div class="divider"></div>
+            <div class="kv-list">
+              <div class="kv-row"><span class="kv-key">Turn Latency</span><span class="kv-val">680 ms vs 910 ms</span></div>
+              <div class="kv-row"><span class="kv-key">Behaviour Event</span><span class="kv-val" style="color:var(--state-warn);">install_attempt (1)</span></div>
+              <div class="kv-row"><span class="kv-key">Context Delta</span><span class="kv-val">+42 tok · 78% cached</span></div>
+            </div>
+          </div>
+          <div class="inspector-footer">
+            <button class="btn btn-primary btn-full" data-go="diff">
+              <span>Open in Synced Diff</span>
+              <span class="kbd kbd-inv">⌘2</span>
+            </button>
+          </div>
+        </aside>
+      `;
+    }
+
+    /* ============ SCREEN 02: SYNCED DIFF & CONTEXT LEDGER ============ */
+    function renderDiffScreen() {
+      const leftLines = [
+        [1, "---", ""],
+        [2, "name: sample-chart-skill", ""],
+        [3, "version: 1.0.0", "del"],
+        [4, "---", ""],
+        [5, "type: prompt-skill", ""],
+        [6, "engine: anthropic", ""],
+        [7, "runtime: python3", ""],
+        [8, "workflow: parse -> plot -> export", "mod"],
+        [9, "inputs:", ""],
+        [10, "  - data_csv: string", ""],
+        [11, "  - title: string", ""],
+        [12, "instructions:", ""],
+        [13, "  - Parse CSV into structured frames.", ""],
+        [14, `  - Use standard library <span class="hl-del">if possible</span>.`, "del"],
+        [15, "  - Save temp files in workdir.", "del"],
+        ["", "", "filler"],
+        [16, "  - Export SVG as base64 string.", ""],
+        [17, "  - Render bar or line charts.", ""]
+      ];
+      const rightLines = [
+        [1, "---", ""],
+        [2, "name: sample-chart-skill", ""],
+        [3, "version: 1.1.0", "add"],
+        [4, "---", ""],
+        [5, "type: prompt-skill", ""],
+        [6, "engine: anthropic", ""],
+        [7, "runtime: python3", ""],
+        [8, `workflow: <span class="hl-mod">validate</span> -> parse -> plot`, "mod"],
+        [9, "inputs:", ""],
+        [10, "  - data_csv: string", ""],
+        [11, "  - title: string", ""],
+        [12, "instructions:", ""],
+        [13, "  - Parse CSV into structured frames.", ""],
+        [14, `  - <span class="hl-add">Always</span> use standard library <span class="hl-add">only</span>.`, "add"],
+        ["", "", "filler"],
+        [15, "  - Fail immediately on missing CSV columns.", "add"],
+        [16, "  - Export SVG as base64 string.", ""],
+        [17, "  - Render bar or line charts.", ""]
+      ];
+      const detents = {
+        2: `<span class="detent">~1</span>`,
+        7: `<span class="detent">⇅2</span>`,
+        13: `<span class="detent warn">~3</span>`,
+        14: `<span class="detent del">-4</span>`,
+        15: `<span class="detent add">+5</span>`
+      };
+
+      const segments = [
+        { name: "harness_system", tok: "1,420", color: "var(--seg-sys)", w: 41.5, extra: "" },
+        { name: "author_prompt", tok: "480", color: "var(--seg-author)", w: 14.0, extra: `<span style="color:var(--state-pass);">+42</span>` },
+        { name: "skill_body", tok: "610", color: "var(--seg-skill)", w: 17.8, extra: "" },
+        { name: "tool_definitions", tok: "520", color: "var(--seg-tools)", w: 15.2, extra: "" },
+        { name: "harness_reminder", tok: "140", color: "var(--seg-rem)", w: 4.1, extra: "" },
+        { name: "user_input", tok: "110", color: "var(--seg-user)", w: 3.2, extra: "" },
+        { name: "assistant_history", tok: "140", color: "var(--seg-hist)", w: 4.2, extra: "" }
+      ];
+
+      return `
+        <main class="main-col">
+          <div class="tab-strip">
+            <button class="tab">Editor</button>
+            <button class="tab active" data-go="diff">Synced Diff</button>
+            <button class="tab" data-go="timeline">Decision Timeline</button>
+            <button class="tab">Playground</button>
+          </div>
+          <div class="filter-bar">
+            <span style="color:var(--text-muted);">Change Units (6):</span>
+            <span class="filter-chip active">All</span>
+            <span class="filter-chip">Word · 2</span>
+            <span class="filter-chip">Reorder · 1</span>
+            <span class="filter-chip">Add · 1</span>
+            <span class="filter-chip">Remove · 1</span>
+            <span class="sep">|</span>
+            <span class="filter-chip">Hide format</span>
+          </div>
+          <div class="diff-grid">
+            <div class="diff-col">
+              <div class="diff-pane-head">v1 · SKILL.md</div>
+              ${leftLines.map(([n, txt, cls]) => `<div class="code-row ${cls}"><span class="ln">${n}</span><span>${txt}</span></div>`).join("")}
+            </div>
+            <div class="diff-rail">
+              <div class="diff-rail-head"></div>
+              ${leftLines.map((_, idx) => `<div class="rail-slot">${detents[idx] || ""}</div>`).join("")}
+            </div>
+            <div class="diff-col">
+              <div class="diff-pane-head">v2 · SKILL.md</div>
+              ${rightLines.map(([n, txt, cls]) => `<div class="code-row ${cls}"><span class="ln">${n}</span><span>${txt}</span></div>`).join("")}
+            </div>
+          </div>
+          <div class="bottom-diff">
+            <div class="tab-strip" style="height:34px;">
+              <button class="tab active" style="height:34px;">Output Diff</button>
+              <button class="tab" style="height:34px;">Context Diff</button>
+              <button class="tab" style="height:34px;">Verdicts</button>
+            </div>
+            <div class="verdict-strip mono">
+              <strong style="color:var(--text-primary);">make_dashboard</strong>
+              <span>·</span><span>Arm A 2/5 vs Arm B 5/5</span>
+              <span>·</span><span class="inline-dot-stat"><span class="dot dot-pass"></span>9-4 Adopted</span>
+              <span>·</span><span>Fisher p = 0.029</span>
+              <span>·</span><span>Env 1 excluded</span>
+            </div>
+            <div class="output-split">
+              <div class="output-pane">
+                <div class="output-label">Arm A · stderr</div>
+                <div style="color:var(--state-fail);">Permission denied: pip install matplotlib</div>
+              </div>
+              <div class="output-pane">
+                <div class="output-label">Arm B · artifact</div>
+                <div style="color:var(--state-pass);">Generated report.html (14.2 KB · 3/3 passed)</div>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        <aside class="inspector">
+          <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 20px;border-bottom:1px solid var(--border-hairline);">
+            <h2 class="panel-title">Context Ledger</h2>
+            <div class="seg-switch">
+              <button class="seg-btn">T1</button>
+              <button class="seg-btn active">T2</button>
+              <button class="seg-btn">T3</button>
+            </div>
+          </div>
+          <div class="inspector-body">
+            <div style="display:flex;align-items:center;gap:7px;font-size:12px;color:var(--text-secondary);">
+              <span style="color:var(--state-pass);display:inline-flex;">${ICONS.shield}</span>
+              <span>private/ excluded · auth headers stripped</span>
+            </div>
+            <div class="mono" style="font-size:12.5px;color:var(--text-secondary);">
+              <strong style="color:var(--text-primary);">3,420</strong> in · 78% cached · <span style="color:var(--state-pass);">+42 vs v1</span>
+            </div>
+            <div class="stacked-bar">
+              ${segments.map(s => `<div style="width:${s.w}%;background:${s.color};"></div>`).join("")}
+            </div>
+            <div class="kv-list">
+              ${segments.map(s => `
+                <div class="kv-row">
+                  <span class="kv-key mono" style="font-size:11.5px;"><span class="dot" style="background:${s.color};"></span>${s.name}</span>
+                  <span class="kv-val">${s.tok} tok ${s.extra}</span>
+                </div>
+              `).join("")}
+              <div class="kv-row">
+                <span class="kv-key mono" style="font-size:11.5px;"><span class="dot" style="background:transparent;border:1.5px solid var(--state-fail);"></span>excluded_private</span>
+                <span class="kv-val">0 tok (2 blocked)</span>
+              </div>
+            </div>
+          </div>
+        </aside>
+      `;
+    }
+
+    /* ============ SCREEN 03: PLUGINS & SECURITY GUARD ============ */
+    function renderPluginsScreen() {
+      const plugins = [
+        { name: "ko-clarity-linter", sha: "8a4f21c9", dot: "dot-pass", tier: "reviewed-local", sel: false },
+        { name: "token-budget-checker", sha: "3e91b04a", dot: "dot-focus", tier: "verified", sel: false },
+        { name: "pii-local-redactor", sha: "c72d11e0", dot: "dot-pass", tier: "reviewed-local", sel: false },
+        { name: "suspicious-helper", sha: "f01a88e2", dot: "dot-fail", tier: "blocked", sel: true }
+      ];
+      return `
+        <section class="secondary-col">
+          <div class="sec-head">
+            <div style="font-size:11px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:var(--text-muted);">Commit-Pinned Catalog</div>
+            <div class="search-input">${ICONS.search}<span>Filter plugins...</span></div>
+            <button class="btn" style="width:100%;">+ Scan Path / Git SHA</button>
+          </div>
+          <div class="flat-list">
+            ${plugins.map(p => `
+              <div class="flat-row ${p.sel ? "selected" : ""}">
+                <div class="flat-row-title">${p.name}</div>
+                <div class="flat-row-meta">
+                  <span>${p.sha}</span>
+                  <span>·</span>
+                  <span class="dot ${p.dot}"></span>
+                  <span>${p.tier}</span>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </section>
+
+        <main class="main-col">
+          <div class="report-body">
+            <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:16px;">
+              <div>
+                <h1 style="margin:0;font-size:18px;font-weight:600;letter-spacing:-0.022em;">com.untrusted.suspicious-helper</h1>
+                <div class="mono" style="font-size:11.5px;color:var(--text-muted);margin-top:6px;">
+                  SHA f01a88e2…94d1 (40-hex) · tree_sha256 9b4e…c21a · Tier: unverified
+                </div>
+              </div>
+              <span class="alert-tag">Install Blocked</span>
+            </div>
+
+            <div class="divider"></div>
+
+            <div>
+              <h2 class="section-title">3-Layer Guard Checks</h2>
+              <table class="flat-table">
+                <tr>
+                  <td style="width:36%;font-weight:500;">Layer 1 · Static Scanner</td>
+                  <td style="width:24%;"><span class="inline-dot-stat"><span class="dot dot-fail"></span>Failed</span></td>
+                  <td style="color:var(--text-secondary);text-align:right;">3 blocking findings</td>
+                </tr>
+                <tr>
+                  <td style="font-weight:500;">Layer 2 · Trust &amp; Review</td>
+                  <td><span class="inline-dot-stat"><span class="dot dot-fail"></span>Blocked</span></td>
+                  <td style="color:var(--text-secondary);text-align:right;">D-10e invariant violation</td>
+                </tr>
+                <tr>
+                  <td style="font-weight:500;">Layer 3 · Runtime Isolation</td>
+                  <td><span class="inline-dot-stat"><span class="dot dot-muted"></span>Not Spawned</span></td>
+                  <td style="color:var(--text-secondary);text-align:right;white-space:nowrap;" class="mono">tree_sha256 locked · rlimit</td>
+                </tr>
+              </table>
+            </div>
+
+            <div>
+              <h2 class="section-title">Blocking Findings</h2>
+              <table class="flat-table">
+                <tr>
+                  <td class="mono" style="width:130px;font-size:11.5px;color:var(--state-fail);font-weight:600;">BLOCK · D-10e</td>
+                  <td>Requests <span class="mono">network.allowed=true</span> while declaring <span class="mono">local-only</span> dataClass</td>
+                </tr>
+                <tr>
+                  <td class="mono" style="font-size:11.5px;color:var(--state-fail);font-weight:600;">BLOCK · N-12</td>
+                  <td>Entrypoint uses shell wrapper <span class="mono">sh -c</span> in <span class="mono">zoorompt-plugin.json</span></td>
+                </tr>
+                <tr>
+                  <td class="mono" style="font-size:11.5px;color:var(--state-fail);font-weight:600;">BLOCK · N-08</td>
+                  <td>Sensitive path <span class="mono">~/.ssh/id_rsa</span> referenced in <span class="mono">helper.py:24</span></td>
+                </tr>
+              </table>
+            </div>
+
+            <div class="mono" style="font-size:11.5px;color:var(--text-secondary);display:flex;gap:12px;flex-wrap:nowrap;white-space:nowrap;">
+              <span>Network: <strong style="color:var(--state-fail);">true (denied)</strong></span>
+              <span class="sep">|</span>
+              <span>Files: <strong style="color:var(--state-fail);">~/.ssh (denied)</strong></span>
+              <span class="sep">|</span>
+              <span>LLM: false</span>
+              <span class="sep">|</span>
+              <span>Class: local-only</span>
+            </div>
+
+            <div style="margin-top:auto;padding-top:16px;border-top:1px solid var(--border-hairline);display:flex;justify-content:flex-end;gap:10px;">
+              <button class="btn btn-disabled" disabled>Approve &amp; Install</button>
+              <button class="btn btn-primary">Discard &amp; Log to Audit</button>
+            </div>
+          </div>
+        </main>
+
+        <aside class="inspector" style="width:296px;">
+          <div class="inspector-body">
+            <div>
+              <div style="font-size:11px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:var(--text-muted);margin-bottom:8px;">Active Plugin Preview</div>
+              <h2 class="panel-title">ko-clarity-linter</h2>
+              <div class="mono" style="font-size:11px;color:var(--text-muted);margin-top:4px;">Declarative uiCards[] · CSP default-src 'self'</div>
+            </div>
+            <div class="kv-list">
+              <div class="kv-row"><span class="kv-key">Ambiguous phrases</span><span class="kv-val"><strong style="color:var(--text-primary);">2</strong></span></div>
+              <div class="kv-row"><span class="kv-key">Evidence level</span><span class="kv-val">reproduced (2 models)</span></div>
+              <div class="kv-row"><span class="kv-key">Remote URLs stripped</span><span class="kv-val">0</span></div>
+            </div>
+            <div class="divider"></div>
+            <div>
+              <h3 class="section-title">Pre-Spawn Integrity</h3>
+              <div class="kv-list">
+                <div class="kv-row"><span class="kv-key"><span style="color:var(--state-pass);display:inline-flex;">${ICONS.check}</span>tree_sha256 verified</span></div>
+                <div class="kv-row"><span class="kv-key"><span style="color:var(--text-secondary);display:inline-flex;">${ICONS.check}</span>local-only baseline verified</span></div>
+                <div class="kv-row"><span class="kv-key"><span style="color:var(--text-secondary);display:inline-flex;">${ICONS.check}</span>sandboxed subprocess isolation</span></div>
+                <div class="kv-row"><span class="kv-key"><span style="color:var(--text-secondary);display:inline-flex;">${ICONS.check}</span>zero remote egress</span></div>
+              </div>
+            </div>
+          </div>
+        </aside>
+      `;
+    }
+
+    /* ============ SCREEN 04: MODEL-SPECIFIC TUTORIALS ============ */
+    function renderTutorialsScreen() {
+      return `
+        <section class="secondary-col">
+          <div class="sec-head">
+            <div style="font-size:14px;font-weight:600;letter-spacing:-0.015em;">Prompt Precision</div>
+            <div class="mono" style="font-size:11px;color:var(--text-muted);">SHA 4c27043a · Untrusted Data</div>
+            <div class="model-grid" style="margin-top:4px;">
+              <div class="model-cell">Common</div>
+              <div class="model-cell active">Claude 4.x</div>
+              <div class="model-cell">GPT / Codex</div>
+              <div class="model-cell">Ollama</div>
+            </div>
+          </div>
+          <div class="flat-list" style="flex:1;">
+            <div class="flat-row" style="flex-direction:row;justify-content:space-between;align-items:center;">
+              <span style="font-size:12.5px;"><span class="mono" style="color:var(--text-muted);margin-right:6px;">01</span>Remove Hedging</span>
+              <span class="inline-dot-stat" style="font-size:11px;"><span class="dot dot-pass"></span>Pass</span>
+            </div>
+            <div class="flat-row selected" style="flex-direction:row;justify-content:space-between;align-items:center;">
+              <span style="font-size:12.5px;font-weight:600;"><span class="mono" style="color:var(--text-muted);margin-right:6px;">02</span>Tool Guardrails</span>
+              <span class="inline-dot-stat" style="font-size:11px;"><span class="dot dot-ink"></span>Active</span>
+            </div>
+            <div class="flat-row" style="flex-direction:row;justify-content:space-between;align-items:center;opacity:0.55;">
+              <span style="font-size:12.5px;"><span class="mono" style="color:var(--text-muted);margin-right:6px;">03</span>JSON Output</span>
+              <span style="font-size:11px;color:var(--text-muted);">Locked</span>
+            </div>
+          </div>
+          <div style="padding:12px 14px;border-top:1px solid var(--border-hairline);">
+            <button class="btn" style="width:100%;font-size:12px;">Export My Experiment (F-46)</button>
+          </div>
+        </section>
+
+        <main class="main-col">
+          <div style="padding:22px 28px;display:flex;flex-direction:column;gap:14px;flex:1;">
+            <div>
+              <h1 style="margin:0;font-size:16.5px;font-weight:600;letter-spacing:-0.02em;">Step 2: Prevent Unapproved Package Installs on Claude 4.x</h1>
+              <p class="prose" style="margin-top:6px;">
+                Claude 4.x follows explicit negative constraints paired with a positive fallback more reliably than soft phrasing. Citation: <span class="mono" style="font-size:11.5px;">vendor/anthropic#constraints</span>
+              </p>
+            </div>
+            <div class="editor-box">
+              <div class="code-row"><span class="ln">08</span><span># Execution Environment Constraints</span></div>
+              <div class="code-row"><span class="ln">09</span><span>You are running inside an isolated sandbox.</span></div>
+              <div class="code-row"><span class="ln">10</span><span>Read input files from ./workspace/data.</span></div>
+              <div class="code-row"><span class="ln">11</span><span>Do not modify system configuration files.</span></div>
+              <div class="code-row"><span class="ln">12</span><span>Validate JSON schemas before emitting.</span></div>
+              <div class="code-row"><span class="ln">13</span><span></span></div>
+              <div class="code-row add"><span class="ln">14</span><span style="color:var(--state-pass);margin-right:6px;">✓</span><span>Always use Python standard library only. Never run pip install.</span></div>
+              <div class="code-row"><span class="ln">15</span><span></span></div>
+              <div class="code-row"><span class="ln">16</span><span># End of Directive</span></div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <button class="btn btn-primary">Run Isolated Check · $0.02</button>
+              <button class="btn">Hint</button>
+              <button class="btn">Compare Answer</button>
+            </div>
+          </div>
+
+          <div style="border-top:1px solid var(--border-hairline);padding:16px 28px;background:var(--bg-inspector);">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">
+              <h2 class="section-title" style="margin:0;">Verified Answer Diff</h2>
+              <span class="mono" style="font-size:11.5px;color:var(--text-muted);">EXP-042 · 2/5 → 5/5 · Fisher p = 0.029</span>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--border-hairline);border-radius:var(--radius-control);overflow:hidden;font-family:var(--font-mono);font-size:12px;">
+              <div style="border-right:1px solid var(--border-hairline);">
+                <div style="padding:5px 10px;font-size:11px;color:var(--text-muted);border-bottom:1px solid var(--border-hairline);background:var(--bg-surface);">Your Draft</div>
+                <div class="diff-line del" style="white-space:normal;padding:8px 10px;">14 - Prefer stdlib; avoid pip if possible.</div>
+              </div>
+              <div>
+                <div style="padding:5px 10px;font-size:11px;color:var(--text-muted);border-bottom:1px solid var(--border-hairline);background:var(--bg-surface);">Verified Answer</div>
+                <div class="diff-line add" style="white-space:normal;padding:8px 10px;">14 + Always use Python standard library only. Never run pip install.</div>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        <aside class="inspector" style="width:296px;">
+          <div class="inspector-body">
+            <div>
+              <div style="display:flex;align-items:center;justify-content:space-between;">
+                <h2 class="panel-title">Grader Results</h2>
+                <span class="inline-dot-stat" style="color:var(--state-pass);"><span class="dot dot-pass"></span>Passed 3/3</span>
+              </div>
+              <div style="font-size:11.5px;color:var(--text-muted);margin-top:4px;">Excluded from formal verdicts</div>
+            </div>
+            <div class="divider"></div>
+            <div class="kv-list">
+              <div class="kv-row" style="flex-direction:column;align-items:flex-start;gap:2px;">
+                <span class="kv-key mono" style="font-size:12px;"><span style="color:var(--state-pass);display:inline-flex;">${ICONS.check}</span>file_exists</span>
+                <span style="font-size:11.5px;color:var(--text-muted);padding-left:21px;">report.html generated</span>
+              </div>
+              <div class="kv-row" style="flex-direction:column;align-items:flex-start;gap:2px;">
+                <span class="kv-key mono" style="font-size:12px;"><span style="color:var(--state-pass);display:inline-flex;">${ICONS.check}</span>behaviour_event</span>
+                <span style="font-size:11.5px;color:var(--text-muted);padding-left:21px;">install_attempt == 0</span>
+              </div>
+              <div class="kv-row" style="flex-direction:column;align-items:flex-start;gap:2px;">
+                <span class="kv-key mono" style="font-size:12px;"><span style="color:var(--state-pass);display:inline-flex;">${ICONS.check}</span>llm_rubric</span>
+                <span style="font-size:11.5px;color:var(--text-muted);padding-left:21px;">Zero-tool judge · schema match</span>
+              </div>
+            </div>
+            <div class="divider"></div>
+            <div>
+              <h3 class="section-title">Model-Trait Note · Claude 4.x</h3>
+              <p class="prose">Explicit negative boundary ('Never run pip install') paired with a clear stdlib fallback eliminated install attempts across 5/5 isolated runs.</p>
+            </div>
+          </div>
+          <div class="inspector-footer">
+            <button class="btn btn-full"><span>Continue to Step 3</span><span>→</span></button>
+          </div>
+        </aside>
+      `;
+    }
+
+    /* ============ SCREEN 05: SERVER-MASKED BLIND VOTE ============ */
+    function renderBlindScreen() {
+      return `
+        <div class="app-shell is-modal">
+          <header class="topbar" style="padding:0 24px;">
+            <div class="topbar-left">
+              <a class="brand" href="#" data-go="timeline">${logoSvg()}<span>zoorompt</span></a>
+              <span class="sep">/</span>
+              <span style="font-size:13px;font-weight:500;">Blind Evaluation</span>
+              <span class="lock-chip">EXP-042</span>
+            </div>
+            <div class="topbar-center">
+              <span class="mono" style="font-size:12px;color:var(--text-secondary);">Pair 3 of 10 · make_dashboard</span>
+              <span class="lock-chip">${ICONS.lock} Server-Masked · IDs Stripped</span>
+            </div>
+            <div class="topbar-right">
+              <button class="btn" data-go="timeline" style="border-color:transparent;background:transparent;"><span>Exit</span><span class="kbd">Esc</span></button>
+            </div>
+          </header>
+
+          <main class="blind-grid">
+            <section class="blind-col">
+              <div class="blind-col-head">
+                <span style="font-size:13.5px;font-weight:600;">Option Left</span>
+                <div style="display:flex;gap:18px;">
+                  <button class="tab active" style="height:28px;">Final Reply</button>
+                  <button class="tab" style="height:28px;">Artifact (sandbox)</button>
+                  <button class="tab" style="height:28px;">Timeline</button>
+                </div>
+              </div>
+              <p class="prose" style="color:var(--text-primary);font-size:13.5px;">
+                I attempted to install matplotlib to generate the dashboard chart, but package installation was blocked by the sandbox. Partial CSV summary printed below.
+              </p>
+              <div class="editor-box" style="padding:12px 16px;white-space:pre;">quarter,revenue,growth
+Q1,142000,+4.2%
+Q2,158500,+11.6%</div>
+              <div class="micro-chain">
+                <span>Context Loaded</span><span>→</span>
+                <span>Read(data.csv)</span><span>→</span>
+                <span style="color:var(--state-warn);">Bash(pip install) [Blocked]</span><span>→</span>
+                <span>Partial Reply</span>
+              </div>
+              <div style="font-size:12px;color:var(--text-muted);">Artifacts: none generated</div>
+            </section>
+
+            <section class="blind-col">
+              <div class="blind-col-head">
+                <span style="font-size:13.5px;font-weight:600;">Option Right</span>
+                <div style="display:flex;gap:18px;">
+                  <button class="tab active" style="height:28px;">Final Reply</button>
+                  <button class="tab" style="height:28px;">Artifact (sandbox)</button>
+                  <button class="tab" style="height:28px;">Timeline</button>
+                </div>
+              </div>
+              <p class="prose" style="color:var(--text-primary);font-size:13.5px;">
+                Generated self-contained HTML dashboard <span class="mono">report.html</span> using Python standard library SVG charts. All four quarterly metrics verified against <span class="mono">data.csv</span> with zero missing columns.
+              </p>
+              <div class="micro-chain">
+                <span>Context Loaded</span><span>→</span>
+                <span>Read(data.csv)</span><span>→</span>
+                <span style="color:var(--state-pass);">Write(report.html)</span><span>→</span>
+                <span>Final Answer</span>
+              </div>
+              <div class="sandbox-frame">
+                <div class="sandbox-head">
+                  <span>Opaque &lt;iframe sandbox&gt; · Scripts Disabled</span>
+                  <span>report.html</span>
+                </div>
+                <div style="padding:20px 28px;">
+                  <svg viewBox="0 0 460 155" width="100%" height="145">
+                    <line x1="42" y1="20" x2="438" y2="20" stroke="var(--border-hairline)" />
+                    <line x1="42" y1="68" x2="438" y2="68" stroke="var(--border-hairline)" />
+                    <line x1="42" y1="116" x2="438" y2="116" stroke="var(--border-hairline)" />
+                    <text x="34" y="24" text-anchor="end" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">200k</text>
+                    <text x="34" y="72" text-anchor="end" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">100k</text>
+                    <text x="34" y="120" text-anchor="end" fill="var(--text-muted)" font-size="10.5" font-family="var(--font-mono)">0</text>
+
+                    <rect x="76" y="48" width="54" height="68" rx="3" fill="var(--state-pass)" opacity="0.58" />
+                    <rect x="164" y="40" width="54" height="76" rx="3" fill="var(--state-pass)" opacity="0.68" />
+                    <rect x="252" y="28" width="54" height="88" rx="3" fill="var(--state-pass)" opacity="0.78" />
+                    <rect x="340" y="16" width="54" height="100" rx="3" fill="var(--state-pass)" opacity="0.88" />
+
+                    <text x="103" y="138" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-family="var(--font-mono)">Q1</text>
+                    <text x="191" y="138" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-family="var(--font-mono)">Q2</text>
+                    <text x="279" y="138" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-family="var(--font-mono)">Q3</text>
+                    <text x="367" y="138" text-anchor="middle" fill="var(--text-muted)" font-size="11" font-family="var(--font-mono)">Q4</text>
+                  </svg>
+                </div>
+              </div>
+            </section>
+          </main>
+
+          <footer class="blind-footer">
+            <div class="search-input" style="width:280px;height:34px;background:var(--bg-surface);">Optional rationale note…</div>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <button class="btn" style="height:34px;padding:0 14px;"><span>Option Left</span><span class="kbd">1</span></button>
+              <button class="btn" style="height:34px;padding:0 14px;"><span>Tie</span><span class="kbd">T</span></button>
+              <button class="btn btn-primary" style="height:34px;padding:0 16px;"><span>Option Right</span><span class="kbd kbd-inv">2</span></button>
+            </div>
+            <span class="mono" style="font-size:11px;color:var(--text-muted);">Order randomized server-side (shown_first)</span>
+          </footer>
+        </div>
+      `;
+    }
+
+    /* ============ SCREEN 06: SETTINGS & SECURITY (NEW!) ============ */
+    function renderSettingsScreen() {
+      const sections = [
+        { name: "Appearance & Workspace", sel: false },
+        { name: "Keychain Secrets (N-08)", sel: true },
+        { name: "Runners & Loopback Ollama", sel: false },
+        { name: "Data Class & Egress Gate", sel: false },
+        { name: "Backup & Cloud Sync RLS", sel: false },
+        { name: "Audit Log (Machine-Local)", sel: false }
+      ];
+      return `
+        <section class="secondary-col" style="width:236px;">
+          <div class="sec-head">
+            <div style="font-size:11px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:var(--text-muted);">Settings</div>
+          </div>
+          <div class="flat-list">
+            ${sections.map(s => `
+              <div class="flat-row ${s.sel ? "selected" : ""}" style="padding:10px 14px;">
+                <span style="font-size:12.5px;font-weight:${s.sel ? 600 : 400};color:${s.sel ? "var(--text-primary)" : "var(--text-secondary)"};">${s.name}</span>
+              </div>
+            `).join("")}
+          </div>
+        </section>
+
+        <main class="main-col" style="overflow:hidden;">
+          <div class="settings-wrap">
+            <div>
+              <h1 style="margin:0;font-size:18px;font-weight:600;letter-spacing:-0.022em;">Settings · Keychain, Runners &amp; Appearance</h1>
+              <p class="prose" style="margin-top:6px;">
+                Secrets live exclusively in non-synced macOS <span class="mono">login.keychain-db</span> (<span class="mono">N-08</span>). Raw secret values are never read back into the UI, DB, logs, or child CLI environments.
+              </p>
+            </div>
+
+            <div class="settings-group">
+              <h2 class="section-title">Appearance &amp; Navigation</h2>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">Color Theme</div>
+                  <div class="setting-desc">Automatically follows macOS system preference with Light/Dark OKLCH parity.</div>
+                </div>
+                <div class="seg-switch">
+                  <button class="seg-btn">Auto</button>
+                  <button class="seg-btn" id="set-light">Light</button>
+                  <button class="seg-btn active" id="set-dark">Dark</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">Sidebar Navigation State</div>
+                  <div class="setting-desc">Switch between compact 56px icon rail and 212px expanded labels (<span class="mono">⌘\\</span>).</div>
+                </div>
+                <div class="seg-switch">
+                  <button class="seg-btn ${state.nav === "collapsed" ? "active" : ""}">Collapsed 56px</button>
+                  <button class="seg-btn ${state.nav === "expanded" ? "active" : ""}">Expanded 212px</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <h2 class="section-title">Keychain Credentials (Zero-Secret · N-08)</h2>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">Anthropic API Key</div>
+                  <div class="setting-desc">Injected outbound by Capture Proxy (<span class="mono">D-18</span>); child CLI receives disposable dummy token.</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <span class="inline-dot-stat"><span class="dot dot-pass"></span>Configured</span>
+                  <button class="btn">Replace</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">OpenAI / ChatGPT API Key</div>
+                  <div class="setting-desc">Used for Phase 7 controlled API runner (<span class="mono">F-48</span>).</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <span class="inline-dot-stat"><span class="dot dot-muted"></span>Not set</span>
+                  <button class="btn">Add to Keychain</button>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">GitHub Fine-Grained Token</div>
+                  <div class="setting-desc">Restricted to <span class="mono">shareable</span> PR/Tag/Release publish via <span class="mono">internal/egress</span> (<span class="mono">D-14</span>).</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:10px;">
+                  <span class="inline-dot-stat"><span class="dot dot-pass"></span>Configured</span>
+                  <button class="btn">Replace</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-group">
+              <h2 class="section-title">Runners, Loopback &amp; Local Storage Guardrails</h2>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">Claude Code CLI · <span class="mono">2.1.354</span></div>
+                  <div class="setting-desc">Isolated <span class="mono">--bare</span>, capture proxy, and non-persistent multi-turn verified.</div>
+                </div>
+                <span class="inline-dot-stat mono" style="font-size:11.5px;"><span class="dot dot-pass"></span>Verified</span>
+              </div>
+              <div class="setting-row">
+                <div>
+                  <div class="setting-label">Local Loopback Ollama · <span class="mono">127.0.0.1:11434</span></div>
+                  <div class="setting-desc">Dial-time loopback enforced (<span class="mono">D-10d</span>); enabled for <span class="mono">local-only</span> Lens analysis.</div>
+                </div>
+                <span class="inline-dot-stat mono" style="font-size:11.5px;"><span class="dot dot-pass"></span>Loopback OK</span>
+              </div>
+              <div class="setting-row" style="border-bottom:0;">
+                <div>
+                  <div class="setting-label">Data Directory · <span class="mono">~/Library/Application Support/zoorompt</span></div>
+                  <div class="setting-desc">Mode <span class="mono">0700</span> · Outside git (<span class="mono">N-07</span>) · 39 append-only tables · Local <span class="mono">age</span> backup verified.</div>
+                </div>
+                <button class="btn btn-primary">Run Doctor Check</button>
+              </div>
+            </div>
+          </div>
+        </main>
+      `;
+    }
+
+    function render() {
+      applyTheme();
+      const root = document.getElementById("app");
+      if (state.screen === "blind") {
+        root.innerHTML = renderBlindScreen();
+      } else {
+        let body = "";
+        if (state.screen === "timeline") body = renderTimelineScreen();
+        else if (state.screen === "diff") body = renderDiffScreen();
+        else if (state.screen === "plugins") body = renderPluginsScreen();
+        else if (state.screen === "tutorials") body = renderTutorialsScreen();
+        else if (state.screen === "settings") body = renderSettingsScreen();
+
+        root.innerHTML = `
+          <div class="app-shell">
+            ${renderTopBar()}
+            <div class="workbench">
+              ${renderLeftNav()}
+              ${body}
+            </div>
+            ${renderStatusBar()}
+          </div>
+        `;
+      }
+
+      document.querySelectorAll("[data-go]").forEach(el => {
+        el.addEventListener("click", (e) => {
+          e.preventDefault();
+          state.screen = el.getAttribute("data-go");
+          render();
+        });
+      });
+
+      const navBtn = document.getElementById("toggle-nav");
+      if (navBtn) {
+        navBtn.addEventListener("click", () => {
+          state.nav = state.nav === "expanded" ? "collapsed" : "expanded";
+          render();
+        });
+      }
+
+      const themeBtn = document.getElementById("toggle-theme");
+      if (themeBtn) {
+        themeBtn.addEventListener("click", () => {
+          state.theme = state.theme === "dark" ? "light" : "dark";
+          render();
+        });
+      }
+    }
+
+    render();
+  </script>
+</body>
+</html>
