@@ -1217,8 +1217,8 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"Antigrav
 	if err != nil {
 		t.Fatalf("Antigravity Prepare: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(agyPrep.HomeDir, ".gemini", "antigravity-cli", "plugins", "agy-plugin", "plugin.json")); err != nil {
-		t.Fatalf("expected Antigravity plugin installed in isolated HOME: %v", err)
+	if _, err := os.Stat(filepath.Join(agyPrep.HomeDir, ".gemini", "config", "plugins", "agy-plugin", "plugin.json")); err != nil {
+		t.Fatalf("expected Antigravity plugin installed in isolated HOME (.gemini/config/plugins): %v", err)
 	}
 
 	agyRes, err := agyRunner.Run(ctx, agyPrep, nil)
@@ -1233,9 +1233,28 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"Antigrav
 		t.Fatalf("expected HOME isolated to slot home, got:\n%s", agyEnv)
 	}
 	agyArgs := string(agyRes.WrittenFiles["agy_args.txt"])
-	for _, flag := range []string{"-p", "--output-format", "stream-json", "--model", "gemini-2.5-pro", "--effort", "medium"} {
+	for _, flag := range []string{"--no-server", "-p", "--output-format", "stream-json", "--model", "gemini-2.5-pro", "--effort", "medium"} {
 		if !strings.Contains(agyArgs, flag) {
 			t.Errorf("expected Antigravity flag %q in args:\n%s", flag, agyArgs)
+		}
+	}
+	// Verify multi-turn --input-format stream-json argument shape (agy 1.6.3 Spike).
+	agyMTPrep, err := agyRunner.Prepare(ctx, RunSpec{
+		SlotDir: filepath.Join(t.TempDir(), "slot-agy-mt"),
+		Mode:    ModeHarness,
+		Model:   "gemini-2.5-pro",
+		ScenarioTurns: []ScenarioTurn{
+			{UserMessage: "Turn 1"},
+			{UserMessage: "Turn 2"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Antigravity multi-turn Prepare: %v", err)
+	}
+	mtArgs := strings.Join(agyRunner.BuildArgs(agyMTPrep), " ")
+	for _, flag := range []string{"--no-server", "--output-format stream-json", "--input-format stream-json"} {
+		if !strings.Contains(mtArgs, flag) {
+			t.Errorf("expected Antigravity multi-turn flag %q in %q", flag, mtArgs)
 		}
 	}
 	if _, leaked := agyRes.WrittenFiles["private/secret.txt"]; leaked {

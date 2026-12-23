@@ -65,7 +65,8 @@ func (r *AntigravityRunner) Version(ctx context.Context) (string, error) {
 }
 
 // Prepare enforces harness-only mode (ReplaceSystemPrompt == false), prepares slot-k,
-// installs plugins into `<home>/.gemini/antigravity-cli/plugins/<name>/`, and computes the fingerprint.
+// installs plugins into `<home>/.gemini/config/plugins/<name>/` (verified on agy 1.6.3),
+// and computes the environment fingerprint.
 func (r *AntigravityRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared, error) {
 	mode := strings.ToLower(strings.TrimSpace(spec.Mode))
 	if mode == "" {
@@ -92,10 +93,10 @@ func (r *AntigravityRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared
 	}
 	excluded := append([]string(nil), slot.ExcludedPrivate...)
 
-	// Install skill/plugin into isolated temp HOME (<home>/.gemini/antigravity-cli/plugins/<name>/).
+	// Install skill/plugin into isolated temp HOME (<home>/.gemini/config/plugins/<name>/, verified on agy 1.6.3).
 	skillName := sanitizeSkillDirName(spec.PromptVersionID, "plugin")
 	if spec.PromptDir != "" || len(spec.PromptFiles) > 0 {
-		pluginDest := filepath.Join(slot.HomeDir, ".gemini", "antigravity-cli", "plugins", skillName)
+		pluginDest := filepath.Join(slot.HomeDir, ".gemini", "config", "plugins", skillName)
 		if err := os.MkdirAll(pluginDest, 0o700); err != nil {
 			return Prepared{}, fmt.Errorf("create antigravity home plugin dir: %w", err)
 		}
@@ -123,6 +124,8 @@ func (r *AntigravityRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared
 	settingsHash := ComputeSettingsHash(map[string]any{
 		"skill_install":         SkillInstallHomeInstall,
 		"replace_system_prompt": false,
+		"no_server":             true,
+		"multi_turn":            isMultiTurnScenario(spec),
 	}, false)
 
 	env := store.Environment{
@@ -156,11 +159,17 @@ func (r *AntigravityRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared
 	}, nil
 }
 
-// BuildArgs builds the `agy -p --output-format stream-json` argument vector (02-design.md §5.6).
+// BuildArgs builds the `agy -p --no-server --output-format stream-json` argument vector
+// (02-design.md §5.6, verified on agy 1.6.3; supports multi-turn via `--input-format stream-json`).
 func (r *AntigravityRunner) BuildArgs(p Prepared) []string {
 	args := []string{
-		"-p", primaryMessage(p.Spec),
+		"--no-server",
 		"--output-format", "stream-json",
+	}
+	if isMultiTurnScenario(p.Spec) {
+		args = append(args, "-p", "", "--input-format", "stream-json")
+	} else {
+		args = append(args, "-p", primaryMessage(p.Spec))
 	}
 	if strings.TrimSpace(p.Spec.Model) != "" {
 		args = append(args, "--model", p.Spec.Model)
@@ -221,8 +230,13 @@ func (r *AntigravityRunner) Run(ctx context.Context, p Prepared, sink EventSink)
 		timeout = r.cfg.DefaultTimeout
 	}
 
+	var stdinBytes []byte
+	if isMultiTurnScenario(p.Spec) {
+		stdinBytes = buildClaudeStreamJSONInput(p.Spec.ScenarioTurns)
+	}
+
 	start := time.Now()
-	execRes, execErr := executeIsolatedCommand(ctx, timeout, r.cfg.BinaryPath, args, p.WorkDir, env, nil, sink)
+	execRes, execErr := executeIsolatedCommand(ctx, timeout, r.cfg.BinaryPath, args, p.WorkDir, env, stdinBytes, sink)
 	elapsedMS := time.Since(start).Milliseconds()
 
 	writtenFiles, postExcluded, _ := CollectWorkdirFiles(p.WorkDir)

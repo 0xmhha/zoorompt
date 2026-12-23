@@ -78,7 +78,7 @@
 - [x] `4.5` `redactor` 확장점 & `examples/plugins/redactor-python/` (`HostRedactorAdapter`, Fail-Closed `D-12`)
 
 ### Phase 5: 암호화 증분 백업 · 복원 검증 · GitHub 릴리스 배포
-- [ ] `5.0` **Spike F (`D-14`)**: `claude plugin validate`, Codex 검증기, Antigravity `.antigravity-plugin` 레이아웃 실 CLI 바이너리 검증 — **P2 (외부 바이너리 실검증 잔여)**
+- [ ] `5.0` **Spike F (`D-14`)**: `claude plugin validate --strict` (`2.1.357`) & `agy plugin validate --strict` + `agy plugin install/list` (`1.6.3`) **실검증 완료 & `ExecCLIValidator`/`ExecLiveInstaller` 연동 완료** — Codex CLI 검증기만 미설치로 P2 잔여
 - [x] `5.1`–`5.3` `internal/backup` + `cmd/zoorompt` + `web/` (`VACUUM INTO`, `zstd`, `age`, `recoveryCodeOnce` 일회성 노출, `ImportRecoveryCode`, 실 `RestoreToDir`, 백그라운드 `backup.Scheduler` + `event/backup.scheduled`, `GET/PUT /api/backup/config` + 동적 `RemoteBackupActive`, Drive OAuth2 토큰 리프레시, CLI & UI 완비)
 - [x] `5.4` `internal/publish` + `web/` (로컬 패키저 + `ExecCLIValidator` + `HTTPGitHubClient` `shareable`-only PR/Tag/Release + 전체 GitHub 폼/citations/실에러 표시)
 
@@ -88,7 +88,7 @@
 ### Phase 7: 멀티벤더 러너 · 실클라이언트 설치/스모크 · 튜토리얼 · 데스크톱 셸
 - [x] `7.0` `internal/runners/openai` (Chat Completions + `reasoning_effort` 직렬화 + 컨텍스트 캡처)
 - [ ] `7.1` `internal/runners/codex` (Go 구현·테스트 완료) — **P2**: 실 `codex` 바이너리 격리·플래그·JSONL 스키마 실검증 및 멀티턴 지원
-- [ ] `7.2` `internal/runners/antigravity` (Go 구현·테스트 완료) — **P2**: 실 `agy` 바이너리 빈 `HOME` 인증·플러그인 경로·`stream-json` 실검증 및 Capture Proxy 연결
+- [ ] `7.2` `internal/runners/antigravity` (`agy 1.6.3` 실측 반영: `--no-server`, `--input-format stream-json` 멀티턴, `$HOME/.gemini/config/plugins/<name>` 경로 수정 완료) — **P2**: 인증 시드된 빈 `HOME`에서의 `stream-json` 페이로드 스키마 실측만 잔여
 - [x] `7.3` `examples/plugins/storage-python/` (`storage/push|pull|list` 플러그인 & API `invoke` 지원)
 - [ ] `7.4` `internal/publish` 실클라이언트 확인/설치/스모크 (`F-44`: `ExecLiveInstaller` + `GET /live-client` + `POST /live-client/plan` + `POST /live-client` + UI 완비) — **P2**: 실 `claude`/`codex`/`agy` 바이너리 대상 라이브 설치·스모크 실검증
 - [x] `7.5` `internal/tutorial` + `web/` (`F-45`, `F-46`: `tutorial.ExecGitCloner` 40-hex 실클론, 로컬/Git 임포트, 격리 채점, 실 UI 채점 결과·CM6 에디터·`MergeView` 정답 Diff·멀티 워크샵·힌트·`shareable` 내보내기·**가이드 온보딩 UI 투어**)
@@ -202,9 +202,9 @@
 - [x] 러너 엣지(`--permission-prompts none`, `api_key_helper`, Spike A 기준선, OpenAI `reasoning_effort`, Ollama `/api/tags` 동적 라우팅), 9종 Python 참조 플러그인 + `catalog.json`, 18개 리스트 키셋 페이지네이션, 13개 골든 계약 픽스처, Phase 2–6 확장 CLI, Drive OAuth2 리프레시, 미구현 UI 플로우 & 가이드 UI 투어 (`docs/history/199-qa-p0-p1-verification.md`)
 
 ### P2 — 외부 바이너리 실검증 & 선택 폴리시 (Live Spikes)
-- [ ] **Spike F (`03-plan.md Step 5.0`, `D-14`, `F-42`, `F-44`)**: 실 설치된 `claude` / `codex` / `agy` 바이너리에서 `claude plugin validate`, Codex 검증기, Antigravity `.antigravity-plugin/plugin.json` 레이아웃 및 실 CLI 라이브 설치·스모크 동작 검증
-- [ ] **Codex CLI 실격리 검증 (`Step 7.1`, `F-36`)**: 실 `codex` 바이너리로 `--ignore-user-config`, `-c model_reasoning_effort`, `-c model_instructions_file`, `OPENAI_BASE_URL`, JSONL 스키마 검증 및 멀티턴 지원
-- [ ] **Antigravity CLI 실격리 검증 (`Step 7.2`, `F-36`)**: 실 `agy` 바이너리로 빈 `HOME` 인증, `.gemini/antigravity-cli/plugins/`, `stream-json` 스키마 검증 및 Capture Proxy 연결
+- [ ] **Spike F 잔여 (`03-plan.md Step 5.0`, `D-14`, `F-42`, `F-44`)**: Claude Code(`2.1.357`) & Antigravity(`1.6.3`) `plugin validate --strict`·레이아웃·`ExecCLIValidator`/`ExecLiveInstaller` 실검증 완료; Codex CLI 검증기만 설치 후 실검증 잔여
+- [ ] **Codex CLI 실격리 검증 (`Step 7.1`, `F-36`)**: 호스트에 `codex` 미설치(`cmux` 심만 존재) — 설치 후 `--ignore-user-config`, `-c model_reasoning_effort`, `-c model_instructions_file`, `OPENAI_BASE_URL`, JSONL 스키마 및 멀티턴 실검증
+- [ ] **Antigravity CLI 인증 런 실측 (`Step 7.2`, `F-36`)**: `agy 1.6.3` `--no-server`, `--input-format stream-json`, `$HOME/.gemini/config/plugins/<name>` 반영 완료 — 빈 `HOME` 인증 시드 및 `stream-json` 페이로드 스키마 실측 잔여
 - [ ] **실 `hr-skill-lite` 0.5.0 스위트 E2E 회귀 검증 (`F-04`, `F-11`, `F-12`)**: 로컬 실제 `claude` CLI + `hr-skill-lite` 스위트 무수정 임포트·실행 확인
 - [ ] *(선택 UX 폴리시)* 셀프호스팅 웹폰트 바이너리(`web/src/assets/fonts/` — `Pretendard Variable`, `Geist Mono` `.woff2`) 동봉 (`DESIGN.md §3`; 현재 시스템 폰트 폴백 + CSP `font-src 'self'` 준수)
 
