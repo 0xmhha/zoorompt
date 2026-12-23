@@ -88,6 +88,7 @@ type BackupSummary struct {
 	IsRemote           bool                   `json:"isRemote"`
 	RemoteReason       string                 `json:"remoteReason"`
 	CreatedNewIdentity bool                   `json:"createdNewIdentity"`
+	CreatedNewKey      bool                   `json:"createdNewKey"`
 	RecoveryCode       string                 `json:"-"` // Returned ONCE on new identity creation; never JSON-serialized or persisted (D-10b, N-08)
 	RecipientPublicKey string                 `json:"recipientPublicKey"`
 	StorageRemoteRef   string                 `json:"storageRemoteRef,omitempty"`
@@ -167,7 +168,7 @@ func RunBackup(ctx context.Context, st *store.Store, gate *egress.Gate, sec *sec
 	}
 
 	// Step 4: Load or generate local Keychain X25519 identity and take consistent SQLite snapshot.
-	identity, createdNew, recoveryCode, err := EnsureOrLoadIdentity(ctx, sec)
+	identity, recoveryCode, createdNew, err := EnsureIdentityWithStatus(ctx, sec)
 	if err != nil {
 		return BackupSummary{}, err
 	}
@@ -283,6 +284,7 @@ func RunBackup(ctx context.Context, st *store.Store, gate *egress.Gate, sec *sec
 		IsRemote:           isRemote,
 		RemoteReason:       remoteReason,
 		CreatedNewIdentity: createdNew,
+		CreatedNewKey:      createdNew,
 		RecoveryCode:       recoveryCode,
 		RecipientPublicKey: identity.Recipient().String(),
 		AuditID:            prep.AuditID,

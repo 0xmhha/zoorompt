@@ -18,6 +18,7 @@ import (
 
 	"filippo.io/age"
 	"github.com/0xmhha/zoorompt/internal/osx"
+	"github.com/0xmhha/zoorompt/internal/secrets"
 	"github.com/0xmhha/zoorompt/internal/store"
 	"github.com/klauspost/compress/zstd"
 	_ "modernc.org/sqlite"
@@ -57,6 +58,12 @@ var (
 	ErrMissingRestoredBlob = errors.New("expected blob missing during restore verification")
 	// ErrDBIntegrityFailed indicates PRAGMA integrity_check did not return "ok" on restored SQLite DB.
 	ErrDBIntegrityFailed = errors.New("restored sqlite integrity check failed")
+	// ErrTargetInsideGitRepo indicates RestoreToDir refused a destination inside a git working tree (N-07).
+	ErrTargetInsideGitRepo = fmt.Errorf("restore target directory inside git repository rejected: %w", osx.ErrDataDirInsideGit)
+	// ErrTargetDirNotEmpty indicates RestoreToDir refused a non-empty destination when Overwrite is false.
+	ErrTargetDirNotEmpty = errors.New("restore target directory is not empty (set Overwrite=true to replace)")
+	// ErrInvalidRestoreRequest indicates missing or invalid parameters on RestoreRequest.
+	ErrInvalidRestoreRequest = errors.New("invalid restore request")
 )
 
 // VerifyOptions customizes Tar-Slip-safe restore verification limits and extra parity checks.
@@ -94,6 +101,20 @@ func VerifyRestore(ctx context.Context, archivePath string, identity *age.X25519
 
 // VerifyRestoreWithOptions executes VerifyRestore with explicit VerifyOptions.
 func VerifyRestoreWithOptions(ctx context.Context, archivePath string, identity *age.X25519Identity, opts VerifyOptions) (VerifyReport, error) {
+	restoreRoot, err := os.MkdirTemp("", "zoorompt-restore-verify-*")
+	if err != nil {
+		return VerifyReport{}, fmt.Errorf("create temp restore dir: %w", err)
+	}
+	if err := os.Chmod(restoreRoot, 0o700); err != nil {
+		_ = os.RemoveAll(restoreRoot)
+		return VerifyReport{}, fmt.Errorf("chmod temp restore dir: %w", err)
+	}
+	defer os.RemoveAll(restoreRoot)
+
+	return extractAndVerifyArchive(ctx, archivePath, identity, restoreRoot, opts)
+}
+
+func extractAndVerifyArchive(ctx context.Context, archivePath string, identity *age.X25519Identity, restoreRoot string, opts VerifyOptions) (VerifyReport, error) {
 	if strings.TrimSpace(archivePath) == "" {
 		return VerifyReport{}, errors.New("archivePath is required")
 	}
@@ -126,16 +147,6 @@ func VerifyRestoreWithOptions(ctx context.Context, archivePath string, identity 
 		return VerifyReport{}, fmt.Errorf("init zstd decompressor: %w", err)
 	}
 	defer zstdDec.Close()
-
-	restoreRoot, err := os.MkdirTemp("", "zoorompt-restore-verify-*")
-	if err != nil {
-		return VerifyReport{}, fmt.Errorf("create temp restore dir: %w", err)
-	}
-	if err := os.Chmod(restoreRoot, 0o700); err != nil {
-		_ = os.RemoveAll(restoreRoot)
-		return VerifyReport{}, fmt.Errorf("chmod temp restore dir: %w", err)
-	}
-	defer os.RemoveAll(restoreRoot)
 
 	capped := &cappedReader{r: zstdDec, limit: maxBytes}
 	tr := tar.NewReader(capped)
@@ -590,4 +601,314 @@ func (c *cappedReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.read += int64(n)
 	return n, err
+}
+
+// RestoreRequest configures a verified backup restore into a zoorompt data directory (F-26, D-10b, N-07, N-12).
+type RestoreRequest struct {
+	ArchivePath       string              // Path to age-encrypted .tar.zst.age archive (required)
+	TargetDataDir     string              // Destination zoorompt data directory (must be outside any git repo, N-07)
+	Overwrite         bool                // If false, refuses non-empty TargetDataDir
+	Identity          *age.X25519Identity // Optional explicit age X25519 identity
+	RecoveryCode      string              // Optional explicit recovery code (AGE-SECRET-KEY-1...); never logged (N-08)
+	Secrets           *secrets.Store      // Optional Keychain store used to load BackupAgeIdentity if Identity & RecoveryCode are unset
+	ImportIdentity    bool                // When true with RecoveryCode + Secrets, stores validated identity in Keychain (D-10b)
+	BaseBlobDir       string              // Optional base blobs dir for copying & verifying incremental SkippedBlobHashes
+	MaxRestoreBytes   int64               // Decompression-bomb byte cap (defaults to DefaultMaxRestoreBytes)
+	MaxRestoreEntries int                 // Archive entry count cap (defaults to DefaultMaxRestoreEntries)
+}
+
+// RestoreResult reports the verified state of a restored zoorompt data directory.
+type RestoreResult struct {
+	Restored         bool             `json:"restored"`
+	TargetDataDir    string           `json:"targetDataDir"`
+	DBPath           string           `json:"dbPath"`
+	BlobsDir         string           `json:"blobsDir"`
+	ArchivePath      string           `json:"archivePath"`
+	Manifest         BackupManifest   `json:"manifest"`
+	ManifestHash     string           `json:"manifestHash"`
+	TableCounts      map[string]int64 `json:"tableCounts"`
+	BlobsRestored    int              `json:"blobsRestored"`
+	BaseBlobsCopied  int              `json:"baseBlobsCopied"`
+	TotalBytesRead   int64            `json:"totalBytesRead"`
+	IntegrityCheckOK bool             `json:"integrityCheckOk"`
+}
+
+// RestoreToDir decrypts and restores an encrypted backup archive into req.TargetDataDir.
+//
+// Security & durability invariants enforced:
+//   - Refuses any TargetDataDir inside a Git working tree (osx.IsInsideGitRepo, N-07).
+//   - Refuses non-empty TargetDataDir unless req.Overwrite is true.
+//   - Extracts and verifies into a clean 0700 staging temp directory FIRST with full Tar-Slip,
+//     symlink, private/, duplicate, decompression-bomb, PRAGMA integrity_check, per-table count,
+//     and blob SHA-256 verification so TargetDataDir is never corrupted on failure (N-12, RT-11).
+//   - Installs zoorompt.db and blobs/ atomically with 0700 directory and 0600 file permissions,
+//     re-verifies final restored DB & blobs, and optionally imports RecoveryCode into Keychain.
+func RestoreToDir(ctx context.Context, req RestoreRequest) (*RestoreResult, error) {
+	if strings.TrimSpace(req.ArchivePath) == "" {
+		return nil, fmt.Errorf("%w: archivePath is required", ErrInvalidRestoreRequest)
+	}
+	if strings.TrimSpace(req.TargetDataDir) == "" {
+		return nil, fmt.Errorf("%w: targetDataDir is required", ErrInvalidRestoreRequest)
+	}
+
+	targetAbs, err := filepath.Abs(strings.TrimSpace(req.TargetDataDir))
+	if err != nil {
+		return nil, fmt.Errorf("resolve targetDataDir: %w", err)
+	}
+
+	// Guard 1 (N-07): Refuse if TargetDataDir (or symlink target) resolves inside any Git repo.
+	inGit, err := osx.IsInsideGitRepo(targetAbs)
+	if err != nil {
+		return nil, fmt.Errorf("check git repo containment: %w", err)
+	}
+	if inGit {
+		return nil, fmt.Errorf("%w: %s", ErrTargetInsideGitRepo, targetAbs)
+	}
+	if resolved, evalErr := filepath.EvalSymlinks(targetAbs); evalErr == nil && resolved != targetAbs {
+		inGitResolved, gitErr := osx.IsInsideGitRepo(resolved)
+		if gitErr != nil {
+			return nil, fmt.Errorf("check resolved git repo containment: %w", gitErr)
+		}
+		if inGitResolved {
+			return nil, fmt.Errorf("%w: %s", ErrTargetInsideGitRepo, targetAbs)
+		}
+	}
+
+	// Guard 2: Refuse existing non-directory or non-empty directory unless Overwrite == true.
+	if info, statErr := os.Stat(targetAbs); statErr == nil {
+		if !info.IsDir() {
+			return nil, fmt.Errorf("%w: targetDataDir exists and is not a directory", ErrInvalidRestoreRequest)
+		}
+		entries, readErr := os.ReadDir(targetAbs)
+		if readErr != nil {
+			return nil, fmt.Errorf("inspect targetDataDir: %w", readErr)
+		}
+		if len(entries) > 0 && !req.Overwrite {
+			return nil, fmt.Errorf("%w: %s", ErrTargetDirNotEmpty, targetAbs)
+		}
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return nil, fmt.Errorf("stat targetDataDir: %w", statErr)
+	}
+
+	// Guard 3: Resolve decryption identity from explicit Identity, explicit RecoveryCode, or Keychain.
+	identity, err := resolveRestoreIdentity(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+
+	// Determine baseBlobDir for incremental archives (fallback to existing target blobs when overwriting).
+	baseBlobDir := strings.TrimSpace(req.BaseBlobDir)
+	if baseBlobDir == "" {
+		existingBlobs := filepath.Join(targetAbs, "blobs")
+		if info, statErr := os.Stat(existingBlobs); statErr == nil && info.IsDir() {
+			baseBlobDir = existingBlobs
+		}
+	}
+
+	// Guard 4: Stage & fully verify archive in an isolated 0700 temp dir BEFORE modifying TargetDataDir.
+	stageRoot, err := os.MkdirTemp("", "zoorompt-restore-stage-*")
+	if err != nil {
+		return nil, fmt.Errorf("create staging restore dir: %w", err)
+	}
+	if err := os.Chmod(stageRoot, 0o700); err != nil {
+		_ = os.RemoveAll(stageRoot)
+		return nil, fmt.Errorf("chmod staging restore dir: %w", err)
+	}
+	defer os.RemoveAll(stageRoot)
+
+	verifyRep, err := extractAndVerifyArchive(ctx, req.ArchivePath, identity, stageRoot, VerifyOptions{
+		BaseBlobDir:       baseBlobDir,
+		MaxRestoreBytes:   req.MaxRestoreBytes,
+		MaxRestoreEntries: req.MaxRestoreEntries,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(verifyRep.Manifest.SkippedBlobHashes) > 0 && baseBlobDir == "" {
+		return nil, fmt.Errorf("%w: incremental archive skips %d base blob(s); specify BaseBlobDir to complete restore",
+			ErrMissingRestoredBlob, len(verifyRep.Manifest.SkippedBlobHashes))
+	}
+
+	// Guard 5: Initialize 0700 data directory layout (also re-checks N-07 git refusal via osx.EnsureDataDir).
+	if err := osx.EnsureDataDir(targetAbs); err != nil {
+		if errors.Is(err, osx.ErrDataDirInsideGit) {
+			return nil, fmt.Errorf("%w: %s", ErrTargetInsideGitRepo, targetAbs)
+		}
+		return nil, fmt.Errorf("prepare target data dir: %w", err)
+	}
+
+	finalDBPath := filepath.Join(targetAbs, SnapshotDBFileName)
+	finalBlobsDir := filepath.Join(targetAbs, "blobs")
+
+	// Clear stale SQLite WAL/SHM sidecar files when overwriting so they cannot corrupt the restored DB.
+	if req.Overwrite {
+		_ = os.Remove(finalDBPath + "-wal")
+		_ = os.Remove(finalDBPath + "-shm")
+	}
+
+	// Copy verified zoorompt.db atomically with 0600 permissions.
+	stagedDBPath, err := osx.ContainPath(stageRoot, SnapshotDBFileName)
+	if err != nil {
+		return nil, wrapContainErr(err)
+	}
+	if err := copyFileAtomic0600(stagedDBPath, finalDBPath); err != nil {
+		return nil, fmt.Errorf("install restored database: %w", err)
+	}
+
+	// Copy verified included blobs from stageRoot -> targetAbs/blobs/<2hex>/<sha256> with 0700/0600 permissions.
+	blobsRestored := 0
+	for _, hash := range verifyRep.Manifest.IncludedBlobHashes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		rel := filepath.Join(hash[:2], hash)
+		srcBlob, err := osx.ContainPath(filepath.Join(stageRoot, "blobs"), rel)
+		if err != nil {
+			return nil, wrapContainErr(err)
+		}
+		dstBlob, err := osx.ContainPath(finalBlobsDir, rel)
+		if err != nil {
+			return nil, wrapContainErr(err)
+		}
+		if err := copyFileAtomic0600(srcBlob, dstBlob); err != nil {
+			return nil, fmt.Errorf("install restored blob %s: %w", hash, err)
+		}
+		blobsRestored++
+	}
+
+	// Copy verified skipped incremental blobs from baseBlobDir -> targetAbs/blobs if distinct.
+	baseBlobsCopied := 0
+	if len(verifyRep.Manifest.SkippedBlobHashes) > 0 && baseBlobDir != "" {
+		for _, hash := range verifyRep.Manifest.SkippedBlobHashes {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			rel := filepath.Join(hash[:2], hash)
+			srcBlob, err := osx.ContainPath(baseBlobDir, rel)
+			if err != nil {
+				return nil, wrapContainErr(err)
+			}
+			dstBlob, err := osx.ContainPath(finalBlobsDir, rel)
+			if err != nil {
+				return nil, wrapContainErr(err)
+			}
+			if samePathOrAlreadyValidBlob(srcBlob, dstBlob, hash) {
+				_ = os.Chmod(filepath.Dir(dstBlob), 0o700)
+				_ = os.Chmod(dstBlob, 0o600)
+				baseBlobsCopied++
+				continue
+			}
+			if err := copyFileAtomic0600(srcBlob, dstBlob); err != nil {
+				return nil, fmt.Errorf("install base blob %s: %w", hash, err)
+			}
+			baseBlobsCopied++
+		}
+	}
+
+	// Guard 6: Final post-install verification on TargetDataDir (PRAGMA integrity_check, row counts, all blob SHA-256).
+	finalCounts, integrityOK, err := verifyRestoredSQLite(ctx, finalDBPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := compareTableCounts("manifest", verifyRep.Manifest.TableCounts, finalCounts); err != nil {
+		return nil, err
+	}
+	if len(verifyRep.Manifest.BlobHashes) > 0 {
+		if _, err := verifyBaseBlobs(ctx, finalBlobsDir, verifyRep.Manifest.BlobHashes); err != nil {
+			return nil, err
+		}
+	}
+
+	// Optional D-10b replacement-machine workflow: import validated recovery code into local Keychain.
+	if req.ImportIdentity && strings.TrimSpace(req.RecoveryCode) != "" && req.Secrets != nil {
+		if _, err := ImportRecoveryCode(ctx, req.Secrets, req.RecoveryCode); err != nil {
+			return nil, err
+		}
+	}
+
+	return &RestoreResult{
+		Restored:         true,
+		TargetDataDir:    targetAbs,
+		DBPath:           finalDBPath,
+		BlobsDir:         finalBlobsDir,
+		ArchivePath:      req.ArchivePath,
+		Manifest:         verifyRep.Manifest,
+		ManifestHash:     verifyRep.ManifestHash,
+		TableCounts:      finalCounts,
+		BlobsRestored:    blobsRestored,
+		BaseBlobsCopied:  baseBlobsCopied,
+		TotalBytesRead:   verifyRep.TotalBytesRead,
+		IntegrityCheckOK: integrityOK,
+	}, nil
+}
+
+func resolveRestoreIdentity(ctx context.Context, req RestoreRequest) (*age.X25519Identity, error) {
+	if req.Identity != nil {
+		return req.Identity, nil
+	}
+	if strings.TrimSpace(req.RecoveryCode) != "" {
+		return ParseRecoveryCode(req.RecoveryCode)
+	}
+	if req.Secrets != nil {
+		return LoadIdentity(ctx, req.Secrets)
+	}
+	return nil, fmt.Errorf("%w: age identity, recoveryCode, or secrets store is required", ErrInvalidRestoreRequest)
+}
+
+func samePathOrAlreadyValidBlob(srcBlob, dstBlob, wantHash string) bool {
+	if srcBlob == dstBlob {
+		return true
+	}
+	gotHash, err := sha256File(dstBlob)
+	return err == nil && gotHash == wantHash
+}
+
+func copyFileAtomic0600(srcPath, dstPath string) error {
+	dstDir := filepath.Dir(dstPath)
+	if err := os.MkdirAll(dstDir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(dstDir, 0o700); err != nil {
+		return err
+	}
+
+	src, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+
+	tmp, err := os.CreateTemp(dstDir, ".zoorompt-restore-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := tmp.Chmod(0o600); err != nil {
+		return err
+	}
+	if _, err := io.Copy(tmp, src); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, dstPath); err != nil {
+		return err
+	}
+	if err := os.Chmod(dstPath, 0o600); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }

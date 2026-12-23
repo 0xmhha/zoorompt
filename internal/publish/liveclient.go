@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/0xmhha/zoorompt/internal/osx"
 	"github.com/0xmhha/zoorompt/internal/store"
@@ -284,8 +285,9 @@ func InstallLiveClient(
 	installCmd := installer.CommandPreview(normClient, absPkg, absTarget)
 	undoCmd := installer.UndoPreview(normClient, absTarget, backupDir, prior)
 
-	// If upgrading an existing install with the default FS installer, snapshot prior files BEFORE overwriting.
-	if _, isDefault := installer.(defaultFSInstaller); isDefault && prior.Installed && backupDir != "" {
+	// If upgrading an existing install with the default FS installer or ExecLiveInstaller,
+	// snapshot prior files into backupDir BEFORE overwriting so UndoCommand can restore cleanly (F-44).
+	if shouldSnapshotPrior(installer) && prior.Installed && backupDir != "" {
 		priorFiles, priorModes, err := readContainedDir(absTarget)
 		if err != nil {
 			return store.DeploymentSmokeTest{}, fmt.Errorf("snapshot prior live install: %w", err)
@@ -354,7 +356,24 @@ func InstallLiveClient(
 		}
 
 		if req.CLIValidator != nil {
-			cliIssues, cliErr := req.CLIValidator.Validate(ctx, targetFormat, absTarget)
+			var (
+				cliIssues []PackageValidationIssue
+				cliErr    error
+				usedCLI   bool
+			)
+			if rich, ok := req.CLIValidator.(RichCLIValidator); ok {
+				cliRep, err := rich.ValidateDetailed(ctx, targetFormat, absTarget)
+				cliIssues = cliRep.Issues
+				usedCLI = cliRep.UsedCLI
+				cliErr = err
+			} else {
+				cliIssues, cliErr = req.CLIValidator.Validate(ctx, targetFormat, absTarget)
+				usedCLI = true
+			}
+			if usedCLI && smokeLog.Validation != nil {
+				smokeLog.Validation.UsedCLI = true
+				smokeLog.Validation.Validator = "builtin+" + req.CLIValidator.Name()
+			}
 			if cliErr != nil {
 				errMsg := fmt.Sprintf("cli validator %s error: %v", req.CLIValidator.Name(), cliErr)
 				smokeLog.Errors = append(smokeLog.Errors, errMsg)
@@ -427,6 +446,233 @@ type smokeTestLog struct {
 	InstallLog      string            `json:"installLog,omitempty"`
 	Validation      *ValidationResult `json:"validation,omitempty"`
 	Errors          []string          `json:"errors,omitempty"`
+}
+
+// --- Concrete ExecLiveInstaller (Real CLI Wrapper + Contained FS Fallback, F-44, D-14) ---
+
+const defaultLiveInstallTimeout = 60 * time.Second
+
+// ExecLiveInstaller implements LiveInstaller by invoking a configured or PATH-discovered
+// vendor agent CLI (e.g., `claude plugin install <packageDir>`) with dry-run command preview,
+// prior-state backup support, exact undo command generation, clean minimal environment (zero
+// leaked secrets, N-08), and bounded process-group timeout (INF-04). When the target CLI is
+// unavailable or uses directory-only layout (`codex`, `agy` without an explicit override), it
+// falls back gracefully to the contained filesystem installer (`defaultFSInstaller`).
+type ExecLiveInstaller struct {
+	// BinaryPaths optionally overrides executable paths per canonical client name
+	// ("claude", "codex", "agy"). When omitted for "claude", exec.LookPath("claude") is checked.
+	BinaryPaths map[string]string
+	// InstallArgs optionally overrides CLI argument templates per canonical client name.
+	// Placeholders "{packageDir}" and "{targetDir}" are expanded without shell interpolation.
+	InstallArgs map[string][]string
+	// UndoArgs optionally overrides undo CLI argument templates per canonical client name.
+	// Placeholders "{targetDir}", "{backupDir}", and "{installedName}" are expanded.
+	UndoArgs map[string][]string
+	// Timeout caps CLI execution duration; defaults to 60s.
+	Timeout time.Duration
+	// PATH overrides the clean subprocess PATH; defaults to safe minimal PATH.
+	PATH string
+	// HomeDir optionally overrides HOME passed to the live CLI subprocess; defaults to os.Getenv("HOME").
+	HomeDir string
+	// DisableFallback, when true, returns an error instead of falling back to defaultFSInstaller
+	// when a CLI binary is not available for the client.
+	DisableFallback bool
+}
+
+// NewExecLiveInstaller constructs an ExecLiveInstaller with safe defaults and FS fallback enabled.
+func NewExecLiveInstaller() *ExecLiveInstaller {
+	return &ExecLiveInstaller{
+		BinaryPaths: make(map[string]string),
+		InstallArgs: make(map[string][]string),
+		UndoArgs:    make(map[string][]string),
+		Timeout:     defaultLiveInstallTimeout,
+	}
+}
+
+func shouldSnapshotPrior(inst LiveInstaller) bool {
+	if _, isDefault := inst.(defaultFSInstaller); isDefault {
+		return true
+	}
+	if _, isExec := inst.(*ExecLiveInstaller); isExec {
+		return true
+	}
+	return false
+}
+
+// UsesCLI reports whether ExecLiveInstaller will invoke a real CLI executable (and its resolved path)
+// vs falling back to defaultFSInstaller for clientName.
+func (e *ExecLiveInstaller) UsesCLI(clientName string) (binPath string, ok bool) {
+	if e == nil {
+		return "", false
+	}
+	normClient, _, err := NormalizeClientName(clientName)
+	if err != nil {
+		return "", false
+	}
+	if e.BinaryPaths != nil {
+		if explicit, exists := e.BinaryPaths[normClient]; exists {
+			if strings.TrimSpace(explicit) == "" {
+				return "", false
+			}
+			return resolveExecutablePath(explicit)
+		}
+	}
+	// Only Claude Code currently has a verified plugin install subcommand by default (D-14).
+	if normClient == ClientClaude {
+		return resolveExecutablePath("claude")
+	}
+	return "", false
+}
+
+func (e *ExecLiveInstaller) buildInstallArgs(normClient, packageDir, targetDir string) []string {
+	if e != nil && e.InstallArgs != nil {
+		if tmpl, ok := e.InstallArgs[normClient]; ok && len(tmpl) > 0 {
+			out := make([]string, len(tmpl))
+			for i, arg := range tmpl {
+				s := strings.ReplaceAll(arg, "{packageDir}", packageDir)
+				s = strings.ReplaceAll(s, "{targetDir}", targetDir)
+				out[i] = s
+			}
+			return out
+		}
+	}
+	switch normClient {
+	case ClientClaude:
+		return []string{"plugin", "install", packageDir}
+	case ClientCodex:
+		return []string{"skills", "install", packageDir}
+	case ClientAntigravity:
+		return []string{"plugin", "install", packageDir}
+	default:
+		return []string{"install", packageDir}
+	}
+}
+
+// CommandPreview returns the exact read-only command string shown to the author before confirmation (F-44).
+func (e *ExecLiveInstaller) CommandPreview(clientName, packageDir, targetDir string) string {
+	normClient, _, err := NormalizeClientName(clientName)
+	if err != nil {
+		return defaultFSInstaller{}.CommandPreview(clientName, packageDir, targetDir)
+	}
+	binPath, ok := e.UsesCLI(normClient)
+	if !ok {
+		return defaultFSInstaller{}.CommandPreview(normClient, packageDir, targetDir)
+	}
+	args := e.buildInstallArgs(normClient, packageDir, targetDir)
+	return formatCommandPreview(binPath, args)
+}
+
+// UndoPreview returns the exact deterministic undo command capturing prior state & backupDir (F-44).
+func (e *ExecLiveInstaller) UndoPreview(clientName, targetDir, backupDir string, prior LiveClientStatus) string {
+	normClient, _, err := NormalizeClientName(clientName)
+	if err != nil {
+		return defaultFSInstaller{}.UndoPreview(clientName, targetDir, backupDir, prior)
+	}
+	binPath, ok := e.UsesCLI(normClient)
+	if !ok {
+		return defaultFSInstaller{}.UndoPreview(normClient, targetDir, backupDir, prior)
+	}
+
+	installedName := prior.InstalledName
+	if installedName == "" {
+		installedName = filepath.Base(targetDir)
+	}
+
+	if e.UndoArgs != nil {
+		if tmpl, exists := e.UndoArgs[normClient]; exists && len(tmpl) > 0 {
+			args := make([]string, len(tmpl))
+			for i, arg := range tmpl {
+				s := strings.ReplaceAll(arg, "{targetDir}", targetDir)
+				s = strings.ReplaceAll(s, "{backupDir}", backupDir)
+				s = strings.ReplaceAll(s, "{installedName}", installedName)
+				args[i] = s
+			}
+			return formatCommandPreview(binPath, args)
+		}
+	}
+
+	if !prior.Installed {
+		if normClient == ClientClaude {
+			return fmt.Sprintf("%s && rm -rf -- %s",
+				formatCommandPreview(binPath, []string{"plugin", "uninstall", installedName}),
+				shellQuote(targetDir),
+			)
+		}
+		return fmt.Sprintf("rm -rf -- %s", shellQuote(targetDir))
+	}
+
+	restoreFS := fmt.Sprintf("rm -rf -- %s && cp -R -- %s %s",
+		shellQuote(targetDir), shellQuote(backupDir), shellQuote(targetDir))
+	if normClient == ClientClaude {
+		return fmt.Sprintf("%s && %s",
+			restoreFS,
+			formatCommandPreview(binPath, []string{"plugin", "install", targetDir}),
+		)
+	}
+	return restoreFS
+}
+
+// Install runs the resolved vendor CLI with clean minimal env and bounded timeout,
+// or falls back to defaultFSInstaller when no CLI is available (unless DisableFallback is true).
+func (e *ExecLiveInstaller) Install(ctx context.Context, clientName, packageDir, targetDir string) (string, error) {
+	if isSlotDirectory(targetDir) {
+		return "", fmt.Errorf("%w: %s", ErrSlotContaminationRefused, targetDir)
+	}
+	normClient, _, err := NormalizeClientName(clientName)
+	if err != nil {
+		return "", err
+	}
+
+	binPath, ok := e.UsesCLI(normClient)
+	if !ok {
+		if e != nil && e.DisableFallback {
+			return "", fmt.Errorf("live client CLI binary for %q is not available", normClient)
+		}
+		return defaultFSInstaller{}.Install(ctx, normClient, packageDir, targetDir)
+	}
+
+	args := e.buildInstallArgs(normClient, packageDir, targetDir)
+	homeDir := strings.TrimSpace(e.HomeDir)
+	if homeDir == "" {
+		homeDir = os.Getenv("HOME")
+	}
+
+	// Clean minimal environment: ZERO inherited API keys, GitHub tokens, or cloud credentials (N-08).
+	env := []string{
+		"PATH=" + publishSafePATH(e.PATH),
+		"HOME=" + homeDir,
+		"TMPDIR=" + os.TempDir(),
+		"NO_COLOR=1",
+		"ZOOROMPT_LIVE_CLIENT=" + normClient,
+		"ZOOROMPT_LIVE_TARGET_DIR=" + targetDir,
+		"ZOOROMPT_PACKAGE_DIR=" + packageDir,
+	}
+
+	timeout := e.Timeout
+	if timeout <= 0 {
+		timeout = defaultLiveInstallTimeout
+	}
+
+	outStr, timedOut, cancelled, execErr := runBoundedCLI(ctx, timeout, binPath, args, env)
+	if cancelled {
+		return outStr, fmt.Errorf("live client CLI %s cancelled: %w", normClient, context.Canceled)
+	}
+	if timedOut {
+		return outStr, fmt.Errorf("live client CLI %s timed out after %s: %w", normClient, timeout, context.DeadlineExceeded)
+	}
+	if execErr != nil {
+		if isShimMissingBinary(outStr) && (e == nil || !e.DisableFallback) {
+			return defaultFSInstaller{}.Install(ctx, normClient, packageDir, targetDir)
+		}
+		if outStr != "" {
+			return outStr, fmt.Errorf("live client CLI %s failed (%v): %s", normClient, execErr, outStr)
+		}
+		return "", fmt.Errorf("live client CLI %s failed: %w", normClient, execErr)
+	}
+	if outStr == "" {
+		return fmt.Sprintf("cli(%s): installed %s into %s", filepath.Base(binPath), packageDir, targetDir), nil
+	}
+	return fmt.Sprintf("cli(%s): %s", filepath.Base(binPath), outStr), nil
 }
 
 // --- Default Safe Contained Filesystem Installer ---

@@ -13,14 +13,26 @@ import {
   defaultHighlightStyle,
   syntaxHighlighting,
 } from "@codemirror/language";
+import type { GraderSpecInput } from "../api/client";
 import type {
+  CandidateFixDTO,
   CaseDTO,
   DiagnosticDTO,
+  EstimateResultDTO,
+  ExperimentSummaryDTO,
+  InstalledPluginDTO,
+  PlaygroundRunResponseDTO,
   ProjectDTO,
   ScenarioDTO,
-  TraceStepDTO,
   VersionDTO,
 } from "../api/schemas";
+import type {
+  EffortLevel,
+  PromptJumpTarget,
+  RunnerHarnessMode,
+} from "../state/workspaceReducer";
+import { getCodeMirrorCSPExtensions } from "../utils/cspNonce";
+import { applyLSPTextEdits } from "../utils/textEdits";
 
 export interface EditorPlaygroundViewProps {
   mode: "editor" | "playground";
@@ -28,21 +40,62 @@ export interface EditorPlaygroundViewProps {
   versions: VersionDTO[];
   activeVersion: VersionDTO | null;
   activeFilePath: string;
+  jumpTarget: PromptJumpTarget | null;
   diagnostics: DiagnosticDTO[];
   cases: CaseDTO[];
   scenarios: ScenarioDTO[];
+  experiments: ExperimentSummaryDTO[];
+  installedPlugins: InstalledPluginDTO[];
   selectedRunner: string;
   selectedModel: string;
+  selectedMode: RunnerHarnessMode;
+  selectedEffort: EffortLevel;
   offlineMode: boolean;
+  preloadedPlaygroundPrompt?: string;
+  preloadedScenarioId?: string | null;
   onModeChange: (mode: "editor" | "playground") => void;
-  onSaveChildVersion: (label: string, content: string, originKind: "edit" | "fix") => void;
-  onCreateCase: (name: string, message: string) => void;
-  onSaveScenario: (name: string, turns: { role: string; content: string }[]) => void;
+  onSelectFile: (path: string) => void;
+  onOpenCreateProject: () => void;
+  onOpenImportVersion: () => void;
+  onLoadSampleProject: () => Promise<void>;
+  onSaveChildVersion: (
+    label: string,
+    files: { path: string; content: string }[],
+    originKind: "edit" | "fix" | "suggestion",
+    originId?: string,
+  ) => Promise<void>;
+  onPromptChanged: (file: string, content: string) => void;
+  onInvokeEditorPlugin: (
+    installId: string,
+    method: "linter/check" | "formatter/format",
+    files: { path: string; content: string }[],
+  ) => Promise<Record<string, unknown> | null>;
+  onCreateCase: (input: {
+    name?: string;
+    message?: string;
+    scenarioId?: string;
+    graders?: GraderSpecInput[];
+    files?: { path: string; content: string }[];
+    evalFolder?: string;
+  }) => Promise<void>;
+  onSaveScenario: (
+    name: string,
+    turns: { role: string; content: string }[],
+    runId?: string,
+  ) => Promise<void>;
   onLaunchPlayground: (params: {
-    message: string;
+    message?: string;
+    scenarioId?: string;
+    turns?: { userMessage: string }[];
     costCap: number;
-    confirmProvider: boolean;
-  }) => void;
+    confirmProvider: true;
+  }) => Promise<PlaygroundRunResponseDTO | null>;
+  onInspectRun: (runId: string) => Promise<void>;
+  onEstimateExperiment: (params: {
+    aVersionId: string;
+    bVersionId: string;
+    runsPerCase: number;
+  }) => Promise<EstimateResultDTO | null>;
   onCreateExperiment: (params: {
     name: string;
     aVersionId: string;
@@ -50,7 +103,10 @@ export interface EditorPlaygroundViewProps {
     repeats: number;
     costCap: number;
     criteria: string;
-  }) => void;
+  }) => Promise<void>;
+  onStartExperiment: (expId: string) => Promise<void>;
+  onResumeExperiment: (expId: string, newCostCap: number) => Promise<void>;
+  onCancelExperiment: (expId: string) => Promise<void>;
 }
 
 /**
@@ -77,80 +133,191 @@ export function computeFisherPowerEstimate(repeats: number): {
   };
 }
 
+function buildFilesMap(version: VersionDTO | null): Record<string, string> {
+  const map: Record<string, string> = {};
+  if (version?.files && version.files.length > 0) {
+    for (const f of version.files) {
+      map[f.path] = f.content ?? "";
+    }
+  } else {
+    map["SKILL.md"] = "";
+  }
+  return map;
+}
+
 export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
   mode,
   project,
   versions,
   activeVersion,
   activeFilePath,
+  jumpTarget,
   diagnostics,
   cases,
   scenarios,
+  experiments,
+  installedPlugins,
   selectedRunner,
   selectedModel,
+  selectedMode,
+  selectedEffort,
   offlineMode,
+  preloadedPlaygroundPrompt,
+  preloadedScenarioId,
   onModeChange,
+  onSelectFile,
+  onOpenCreateProject,
+  onOpenImportVersion,
+  onLoadSampleProject,
   onSaveChildVersion,
+  onPromptChanged,
+  onInvokeEditorPlugin,
   onCreateCase,
   onSaveScenario,
   onLaunchPlayground,
+  onInspectRun,
+  onEstimateExperiment,
   onCreateExperiment,
+  onStartExperiment,
+  onResumeExperiment,
+  onCancelExperiment,
 }) => {
-  const activeFile =
-    activeVersion?.files?.find((f) => f.path === activeFilePath) ??
-    activeVersion?.files?.[0];
-  const initialDoc = activeFile?.content ?? "";
-
-  const [draftContent, setDraftContent] = useState(initialDoc);
-  const [versionLabel, setVersionLabel] = useState("v3-draft");
-  const [playgroundPrompt, setPlaygroundPrompt] = useState(
-    cases[0]?.message ??
-      "Read data.csv (month,revenue) and write report.html with an inline SVG chart.",
+  const [draftFiles, setDraftFiles] = useState<Record<string, string>>(() =>
+    buildFilesMap(activeVersion),
   );
+  const [newFileName, setNewFileName] = useState("");
+  const [versionLabel, setVersionLabel] = useState("v2-edit");
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [sampleBusy, setSampleBusy] = useState(false);
+
+  // Playground & Multi-turn Scenario state (F-38, F-39)
+  const [playgroundPrompt, setPlaygroundPrompt] = useState("");
+  const [selectedScenarioId, setSelectedScenarioId] = useState<string>("");
   const [playgroundCostCap, setPlaygroundCostCap] = useState("0.15");
   const [confirmProvider, setConfirmProvider] = useState(true);
-  const [playgroundSteps, setPlaygroundSteps] = useState<TraceStepDTO[]>([]);
-  const [scenarioName, setScenarioName] = useState("playground-capture-1");
+  const [playgroundBusy, setPlaygroundBusy] = useState(false);
+  const [playgroundResult, setPlaygroundResult] =
+    useState<PlaygroundRunResponseDTO | null>(null);
+  const [conversationTurns, setConversationTurns] = useState<
+    { role: "user" | "assistant"; content: string }[]
+  >([]);
+  const [scenarioName, setScenarioName] = useState("multi-turn-scenario-1");
 
-  // Cases & Experiments form state
+  // Cases, Graders & Eval Folder Importer state (F-04)
   const [newCaseName, setNewCaseName] = useState("");
   const [newCaseMessage, setNewCaseMessage] = useState("");
+  const [newCaseScenarioId, setNewCaseScenarioId] = useState("");
+  const [newCaseFilePath, setNewCaseFilePath] = useState("");
+  const [newCaseFileContent, setNewCaseFileContent] = useState("");
+  const [graders, setGraders] = useState<GraderSpecInput[]>([]);
+  const [graderId, setGraderId] = useState("check-output");
+  const [graderKind, setGraderKind] = useState<GraderSpecInput["kind"]>("regex");
+  const [graderParam, setGraderParam] = useState("");
+  const [evalFolder, setEvalFolder] = useState("");
+  const [caseBusy, setCaseBusy] = useState(false);
+
+  // Experiment Creator, Estimate & Controls state (F-09, N-05, INF-05)
   const [expName, setExpName] = useState("A/B directive check");
   const [expAId, setExpAId] = useState(versions[0]?.id ?? "");
   const [expBId, setExpBId] = useState(
     versions[versions.length - 1]?.id ?? "",
   );
-  const [expRepeats, setExpRepeats] = useState(5);
+  const [expRepeats, setExpRepeats] = useState(4);
   const [expCostCap, setExpCostCap] = useState("0.50");
-  const [expCriteria, setExpCriteria] = useState(
-    "Generates valid report.html with inline SVG using Python stdlib only; zero pip install calls.",
-  );
+  const [expCriteria, setExpCriteria] = useState("");
   const [expError, setExpError] = useState<string | null>(null);
+  const [estimateResult, setEstimateResult] =
+    useState<EstimateResultDTO | null>(null);
+  const [estimateBusy, setEstimateBusy] = useState(false);
+  const [resumeCapByExp, setResumeCapByExp] = useState<Record<string, string>>(
+    {},
+  );
 
   const editorHostRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const onDocChangeRef = useRef<(text: string) => void>(() => {});
-  onDocChangeRef.current = (text: string) => setDraftContent(text);
+  const lintDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Sync draft when switching versions/files
+  const currentFilePath = useMemo(() => {
+    if (activeFilePath && activeFilePath in draftFiles) return activeFilePath;
+    return Object.keys(draftFiles)[0] ?? "SKILL.md";
+  }, [activeFilePath, draftFiles]);
+
+  const currentDoc = draftFiles[currentFilePath] ?? "";
+
+  // Sync draftFiles when activeVersion changes
   useEffect(() => {
-    setDraftContent(initialDoc);
+    const nextMap = buildFilesMap(activeVersion);
+    setDraftFiles(nextMap);
+    const nextIdx = versions.length + 1;
+    setVersionLabel(`v${nextIdx}-edit`);
+  }, [activeVersion?.id, versions.length]);
+
+  // Sync expAId / expBId whenever versions hydrate or change
+  useEffect(() => {
+    if (versions.length === 0) {
+      setExpAId("");
+      setExpBId("");
+      return;
+    }
+    setExpAId((prev) =>
+      prev && versions.some((v) => v.id === prev) ? prev : versions[0].id,
+    );
+    setExpBId((prev) =>
+      prev && versions.some((v) => v.id === prev)
+        ? prev
+        : versions[versions.length - 1].id,
+    );
+  }, [versions]);
+
+  // Sync preloaded Playground prompt or scenario clicked from Explorer
+  useEffect(() => {
+    if (preloadedPlaygroundPrompt !== undefined) {
+      setPlaygroundPrompt(preloadedPlaygroundPrompt);
+    }
+  }, [preloadedPlaygroundPrompt]);
+
+  useEffect(() => {
+    if (preloadedScenarioId) {
+      setSelectedScenarioId(preloadedScenarioId);
+    }
+  }, [preloadedScenarioId]);
+
+  const onDocChangeRef = useRef<(text: string) => void>(() => {});
+  onDocChangeRef.current = (text: string) => {
+    setDraftFiles((prev) => ({ ...prev, [currentFilePath]: text }));
+    if (lintDebounceRef.current) clearTimeout(lintDebounceRef.current);
+    if (project) {
+      lintDebounceRef.current = setTimeout(() => {
+        onPromptChanged(currentFilePath, text);
+      }, 450);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (lintDebounceRef.current) clearTimeout(lintDebounceRef.current);
+    };
+  }, []);
+
+  // Sync CM6 content when switching file tab or active version
+  useEffect(() => {
     const view = viewRef.current;
-    if (view && view.state.doc.toString() !== initialDoc) {
+    if (view && view.state.doc.toString() !== currentDoc) {
       view.dispatch({
-        changes: { from: 0, to: view.state.doc.length, insert: initialDoc },
+        changes: { from: 0, to: view.state.doc.length, insert: currentDoc },
       });
     }
-  }, [initialDoc, activeVersion?.id, activeFilePath]);
+  }, [currentDoc, currentFilePath, activeVersion?.id]);
 
-  // Mount real CodeMirror 6 Markdown Editor
+  // Mount real CodeMirror 6 Markdown Editor WITH strict CSP style nonce (N-03)
   useEffect(() => {
     const container = editorHostRef.current;
     if (!container) return;
 
     const state = EditorState.create({
-      doc: draftContent,
+      doc: currentDoc,
       extensions: [
+        ...getCodeMirrorCSPExtensions(),
         lineNumbers(),
         highlightActiveLineGutter(),
         highlightActiveLine(),
@@ -174,80 +341,250 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
       view.destroy();
       viewRef.current = null;
     };
-    // Mount once per mode/file container switch
+    // Mount cleanly per editor/playground mode switch and project presence
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode]);
+  }, [mode, project?.id]);
 
-  const power = useMemo(() => computeFisherPowerEstimate(expRepeats), [expRepeats]);
+  // Jump directly to line when Inspector "Jump to promptRef" fires
+  useEffect(() => {
+    if (!jumpTarget || !viewRef.current) return;
+    const view = viewRef.current;
+    const lineNum = Math.max(
+      1,
+      Math.min(view.state.doc.lines, jumpTarget.line ?? 1),
+    );
+    const lineInfo = view.state.doc.line(lineNum);
+    view.dispatch({
+      selection: { anchor: lineInfo.from, head: lineInfo.to },
+      effects: EditorView.scrollIntoView(lineInfo.from, { y: "center" }),
+    });
+    view.focus();
+  }, [jumpTarget]);
+
+  const power = useMemo(
+    () => computeFisherPowerEstimate(expRepeats),
+    [expRepeats],
+  );
   const externalDisabled = offlineMode && selectedRunner !== "ollama";
-  const isDirty = draftContent !== initialDoc;
 
-  const handleApplyFix = (title: string, newText: string) => {
-    const updated = draftContent.replace("가능하면", newText);
-    setDraftContent(updated);
-    if (viewRef.current) {
+  const initialFilesMap = useMemo(
+    () => buildFilesMap(activeVersion),
+    [activeVersion],
+  );
+  const isDirty = useMemo(() => {
+    const keysA = Object.keys(initialFilesMap);
+    const keysB = Object.keys(draftFiles);
+    if (keysA.length !== keysB.length) return true;
+    return keysB.some((k) => draftFiles[k] !== initialFilesMap[k]);
+  }, [draftFiles, initialFilesMap]);
+
+  const activeLinters = useMemo(
+    () =>
+      installedPlugins.filter(
+        (p) =>
+          p.status === "approved" &&
+          (p.extensionPoints.includes("linter") ||
+            p.extensionPoints.includes("formatter")),
+      ),
+    [installedPlugins],
+  );
+
+  const fileEntries = Object.entries(draftFiles).map(([path, content]) => ({
+    path,
+    content,
+  }));
+
+  const handleSaveAllFiles = async () => {
+    if (!project) return;
+    setSaveBusy(true);
+    try {
+      await onSaveChildVersion(
+        versionLabel.trim() || "edit",
+        fileEntries,
+        "edit",
+      );
+    } finally {
+      setSaveBusy(false);
+    }
+  };
+
+  const handleApplyCandidateFix = async (
+    fix: CandidateFixDTO,
+    originId?: string,
+  ) => {
+    const updatedMap = { ...draftFiles };
+    const editsByFile = new Map<string, typeof fix.edits>();
+    for (const edit of fix.edits) {
+      const f = edit.file || currentFilePath;
+      const list = editsByFile.get(f) ?? [];
+      list.push(edit);
+      editsByFile.set(f, list);
+    }
+    for (const [file, edits] of editsByFile.entries()) {
+      const base = updatedMap[file] ?? "";
+      updatedMap[file] = applyLSPTextEdits(base, edits);
+    }
+    setDraftFiles(updatedMap);
+    const updatedCurrent = updatedMap[currentFilePath] ?? "";
+    if (viewRef.current && viewRef.current.state.doc.toString() !== updatedCurrent) {
       viewRef.current.dispatch({
         changes: {
           from: 0,
           to: viewRef.current.state.doc.length,
-          insert: updated,
+          insert: updatedCurrent,
         },
       });
     }
-    onSaveChildVersion(`fix: ${title.slice(0, 24)}`, updated, "fix");
+    await onSaveChildVersion(
+      `fix: ${fix.title.slice(0, 32)}`,
+      Object.entries(updatedMap).map(([path, content]) => ({ path, content })),
+      "fix",
+      originId,
+    );
   };
 
-  const handleQuickPlaygroundRun = () => {
+  const handleQuickPlaygroundRun = async () => {
     const cap = Number.parseFloat(playgroundCostCap) || 0.15;
-    onLaunchPlayground({
-      message: playgroundPrompt,
-      costCap: cap,
-      confirmProvider,
-    });
-    setPlaygroundSteps([
-      {
-        stepSeq: 1,
-        turnSeq: 1,
-        kind: "context_loaded",
-        title: "Isolated Slot Ready (run_kind = exploratory)",
-        summary: `Loaded ${activeFilePath} in fresh slot-k (${selectedRunner}/${selectedModel}); excluded from formal verdicts.`,
-        detailBlob: "",
-        promptRef: `${activeFilePath}:L1`,
-        durationMs: 38,
-        tokens: 1840,
-        isError: false,
-      },
-      {
-        stepSeq: 2,
-        turnSeq: 1,
-        kind: "final_answer",
-        title: "Exploratory Trial Dispatched",
-        summary: `Prompt sent under $${cap.toFixed(2)} cost cap. Live stream updates arrive via WebSocket.`,
-        detailBlob: "",
-        promptRef: `${activeFilePath}:L7`,
-        durationMs: 215,
-        tokens: 192,
-        isError: false,
-      },
-    ]);
+    const trimmedMsg = playgroundPrompt.trim();
+    if (!selectedScenarioId && !trimmedMsg) return;
+
+    setPlaygroundBusy(true);
+    try {
+      const priorUserTurns = conversationTurns
+        .filter((t) => t.role === "user")
+        .map((t) => ({ userMessage: t.content }));
+
+      const params: {
+        message?: string;
+        scenarioId?: string;
+        turns?: { userMessage: string }[];
+        costCap: number;
+        confirmProvider: true;
+      } = selectedScenarioId
+        ? {
+            scenarioId: selectedScenarioId,
+            costCap: cap,
+            confirmProvider: true,
+          }
+        : priorUserTurns.length > 0
+          ? {
+              turns: [...priorUserTurns, { userMessage: trimmedMsg }],
+              costCap: cap,
+              confirmProvider: true,
+            }
+          : {
+              message: trimmedMsg,
+              costCap: cap,
+              confirmProvider: true,
+            };
+
+      const res = await onLaunchPlayground(params);
+      if (res) {
+        setPlaygroundResult(res);
+        if (!selectedScenarioId && trimmedMsg) {
+          setConversationTurns((prev) => [
+            ...prev,
+            { role: "user", content: trimmedMsg },
+            { role: "assistant", content: res.finalReply || `(${res.status})` },
+          ]);
+          setPlaygroundPrompt("");
+        }
+      }
+    } finally {
+      setPlaygroundBusy(false);
+    }
   };
 
-  const handleCreateExperimentSubmit = (e: React.FormEvent) => {
+  const handleAddGrader = () => {
+    const cleanId = graderId.trim();
+    if (!cleanId) return;
+    let config: Record<string, unknown> = {};
+    switch (graderKind) {
+      case "regex":
+        config = { pattern: graderParam.trim() || ".*" };
+        break;
+      case "file":
+        config = { path: graderParam.trim() || "report.html", mustExist: true };
+        break;
+      case "behaviour":
+        config = { forbidKind: graderParam.trim() || "install_attempt" };
+        break;
+      case "llm":
+        config = { rubric: graderParam.trim() || "Output fulfills prompt constraints." };
+        break;
+      case "plugin":
+        config = { pluginId: graderParam.trim() };
+        break;
+    }
+    setGraders((prev) => [
+      ...prev.filter((g) => g.id !== cleanId),
+      { id: cleanId, kind: graderKind, config },
+    ]);
+    setGraderId(`grader-${graders.length + 2}`);
+    setGraderParam("");
+  };
+
+  const handleCreateExperimentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!expCriteria.trim()) {
-      setExpError("CRITERIA_REQUIRED: Evaluation criteria must be locked before creating an experiment.");
+      setExpError(
+        "CRITERIA_REQUIRED: Evaluation criteria must be locked before creating an experiment.",
+      );
+      return;
+    }
+    if (!expAId || !expBId) {
+      setExpError("Select both Arm A and Arm B versions.");
       return;
     }
     setExpError(null);
-    onCreateExperiment({
+    await onCreateExperiment({
       name: expName.trim() || "Untitled A/B Experiment",
-      aVersionId: expAId || versions[0]?.id || "",
-      bVersionId: expBId || versions[versions.length - 1]?.id || "",
+      aVersionId: expAId,
+      bVersionId: expBId,
       repeats: expRepeats,
       costCap: Number.parseFloat(expCostCap) || 0.5,
       criteria: expCriteria.trim(),
     });
   };
+
+  if (!project) {
+    return (
+      <div className="main-stage" data-testid="editor-empty-state">
+        <div className="stage-scroll">
+          <div className="empty-state-box">
+            <h2 className="type-title">Start Your Local Prompt &amp; Skill Workspace</h2>
+            <p className="prose">
+              Your local SQLite database currently has no projects. Create a new
+              project or explicitly seed a sample skill project on the real local
+              backend to walk through versioning, Playground trials, and A/B experiments.
+            </p>
+            <div className="row-inline">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={onOpenCreateProject}
+              >
+                <span>+ New Project</span>
+              </button>
+              <button
+                type="button"
+                className="btn"
+                disabled={sampleBusy}
+                onClick={() => {
+                  setSampleBusy(true);
+                  void onLoadSampleProject().finally(() => setSampleBusy(false));
+                }}
+              >
+                <span>
+                  {sampleBusy ? "Creating Sample Project..." : "Load Sample Project"}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="main-stage">
@@ -259,7 +596,7 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
           onClick={() => onModeChange("editor")}
         >
           <span>Prompt &amp; Skill Editor</span>
-          <span className="mono type-micro muted">{activeFilePath}</span>
+          <span className="mono type-micro muted">{currentFilePath}</span>
         </button>
         <button
           type="button"
@@ -275,7 +612,7 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
       <div className="stage-header">
         <div className="stage-header-group">
           <h2 className="type-heading">
-            {project?.name ?? "project"} / {activeFilePath}
+            {project.name} / {currentFilePath}
           </h2>
           <span className="type-micro mono muted">
             parent: {activeVersion?.id.slice(0, 8) ?? "root"}
@@ -284,6 +621,13 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
         </div>
 
         <div className="stage-header-group">
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={onOpenImportVersion}
+          >
+            <span>Import File/Folder</span>
+          </button>
           <input
             type="text"
             className="input-control"
@@ -295,26 +639,122 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() =>
-              onSaveChildVersion(
-                versionLabel.trim() || "edit",
-                draftContent,
-                "edit",
-              )
-            }
+            disabled={saveBusy}
+            onClick={() => void handleSaveAllFiles()}
           >
-            <span>Save Child Version (F-03)</span>
+            <span>
+              {saveBusy
+                ? "Saving..."
+                : `Save Child Version (${fileEntries.length} file${fileEntries.length > 1 ? "s" : ""})`}
+            </span>
           </button>
         </div>
       </div>
 
       {mode === "editor" ? (
         <div className="stage-scroll stack-md">
+          {/* Multi-file tab bar + Add file + Deterministic Plugin Linter/Formatter triggers */}
+          <div className="row-between">
+            <div className="row-inline">
+              {Object.keys(draftFiles).map((path) => (
+                <button
+                  key={path}
+                  type="button"
+                  className={`filter-chip mono${currentFilePath === path ? " active" : ""}`}
+                  onClick={() => onSelectFile(path)}
+                >
+                  {path}
+                </button>
+              ))}
+              <input
+                type="text"
+                className="input-control select-compact mono"
+                aria-label="Add relative file path"
+                placeholder="+ references/notes.md"
+                value={newFileName}
+                onChange={(e) => setNewFileName(e.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-sm"
+                disabled={!newFileName.trim()}
+                onClick={() => {
+                  const p = newFileName.trim().replace(/^\/+/, "");
+                  if (!p || p.includes("..") || p.startsWith("private/")) return;
+                  setDraftFiles((prev) => ({ ...prev, [p]: prev[p] ?? "" }));
+                  onSelectFile(p);
+                  setNewFileName("");
+                }}
+              >
+                <span>Add File</span>
+              </button>
+            </div>
+
+            {activeLinters.length > 0 && (
+              <div className="row-inline">
+                {activeLinters.map((plg) => (
+                  <React.Fragment key={plg.installId}>
+                    {plg.extensionPoints.includes("linter") && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          void onInvokeEditorPlugin(
+                            plg.installId,
+                            "linter/check",
+                            fileEntries,
+                          )
+                        }
+                      >
+                        <span>Lint: {plg.name}</span>
+                      </button>
+                    )}
+                    {plg.extensionPoints.includes("formatter") && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() =>
+                          void onInvokeEditorPlugin(
+                            plg.installId,
+                            "formatter/format",
+                            fileEntries,
+                          ).then((res) => {
+                            const edits = Array.isArray(res?.edits)
+                              ? (res.edits as {
+                                  file?: string;
+                                  range: {
+                                    start: { line: number; character: number };
+                                    end: { line: number; character: number };
+                                  };
+                                  newText: string;
+                                }[])
+                              : [];
+                            if (edits.length > 0) {
+                              setDraftFiles((prev) => ({
+                                ...prev,
+                                [currentFilePath]: applyLSPTextEdits(
+                                  prev[currentFilePath] ?? "",
+                                  edits,
+                                ),
+                              }));
+                            }
+                          })
+                        }
+                      >
+                        <span>Format: {plg.name}</span>
+                      </button>
+                    )}
+                  </React.Fragment>
+                ))}
+              </div>
+            )}
+          </div>
+
           {/* CodeMirror 6 Host */}
           <div className="sandbox-frame-wrap">
             <div className="sandbox-frame-head">
-              <span>CodeMirror 6 · Markdown · Immutable Append-Only</span>
-              <span>{draftContent.split("\n").length} lines</span>
+              <span>CodeMirror 6 · Markdown · Strict CSP Nonce · Immutable Append-Only</span>
+              <span>{currentDoc.split("\n").length} lines</span>
             </div>
             <div ref={editorHostRef} className="cm-host" data-testid="cm6-editor" />
           </div>
@@ -326,7 +766,7 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
                 Inline Diagnostics &amp; Candidate Fixes ({diagnostics.length})
               </h3>
               <span className="type-micro muted">
-                Candidate-only: fixes create new child versions, never mutate existing rows.
+                Candidate-only: applies exact LSP ranges into a new immutable child version.
               </span>
             </div>
 
@@ -343,7 +783,7 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
                         />
                         <strong className="mono">{d.code}</strong>
                         <span className="type-micro mono muted">
-                          L{d.range.start.line + 1}:C{d.range.start.character + 1}
+                          {d.file}:L{d.range.start.line + 1}:C{d.range.start.character + 1}
                         </span>
                       </span>
                       {d.data?.evidence && (
@@ -354,22 +794,26 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
                     </div>
                     <p className="prose">{d.message}</p>
                     {d.data?.candidateFixes?.map((fix, fIdx) => (
-                      <div key={fIdx} className="row-between">
-                        <span className="type-micro secondary">
-                          {fix.title} — {fix.rationale}
-                        </span>
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() =>
-                            handleApplyFix(
-                              fix.title,
-                              fix.edits[0]?.newText ?? "반드시",
-                            )
-                          }
-                        >
-                          <span>Create Candidate Version</span>
-                        </button>
+                      <div key={fIdx} className="stack-sm">
+                        {fix.securityFindings && fix.securityFindings.length > 0 && (
+                          <div className="banner-notice fail">
+                            Security scan flagged {fix.securityFindings.length}{" "}
+                            finding(s) (F-33 / N-11):{" "}
+                            {fix.securityFindings.map((sf) => sf.rule).join(", ")}
+                          </div>
+                        )}
+                        <div className="row-between">
+                          <span className="type-micro secondary">
+                            {fix.title} — {fix.rationale}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() => void handleApplyCandidateFix(fix, d.code)}
+                          >
+                            <span>Create Candidate Version</span>
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -378,18 +822,40 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
             )}
           </section>
 
-          {/* Cases & Controlled Experiment Creator (INF-05 Fisher Power Calculator) */}
+          {/* Cases & Graders Builder (F-04) + Controlled Experiment Creator (F-09, INF-05) */}
           <div className="split-2">
             <section className="stack-sm">
-              <h3 className="type-heading">Cases ({cases.length})</h3>
+              <h3 className="type-heading">Cases &amp; Graders ({cases.length})</h3>
               <form
                 className="stack-sm"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (!newCaseName.trim() || !newCaseMessage.trim()) return;
-                  onCreateCase(newCaseName.trim(), newCaseMessage.trim());
-                  setNewCaseName("");
-                  setNewCaseMessage("");
+                  if (!newCaseName.trim()) return;
+                  if (!newCaseMessage.trim() && !newCaseScenarioId) return;
+                  setCaseBusy(true);
+                  void onCreateCase({
+                    name: newCaseName.trim(),
+                    message: newCaseScenarioId ? undefined : newCaseMessage.trim(),
+                    scenarioId: newCaseScenarioId || undefined,
+                    files: newCaseFilePath.trim()
+                      ? [
+                          {
+                            path: newCaseFilePath.trim(),
+                            content: newCaseFileContent,
+                          },
+                        ]
+                      : undefined,
+                    graders: graders.length > 0 ? graders : undefined,
+                  })
+                    .then(() => {
+                      setNewCaseName("");
+                      setNewCaseMessage("");
+                      setNewCaseScenarioId("");
+                      setNewCaseFilePath("");
+                      setNewCaseFileContent("");
+                      setGraders([]);
+                    })
+                    .finally(() => setCaseBusy(false));
                 }}
               >
                 <input
@@ -399,24 +865,165 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
                   value={newCaseName}
                   onChange={(e) => setNewCaseName(e.target.value)}
                 />
-                <textarea
-                  className="textarea-control"
-                  placeholder="User input message for isolated test case..."
-                  value={newCaseMessage}
-                  onChange={(e) => setNewCaseMessage(e.target.value)}
-                />
-                <button type="submit" className="btn btn-sm">
-                  <span>Add Immutable Case (F-04)</span>
+                {scenarios.length > 0 && (
+                  <select
+                    aria-label="Bind case to multi-turn scenario (optional)"
+                    className="select-control mono"
+                    value={newCaseScenarioId}
+                    onChange={(e) => setNewCaseScenarioId(e.target.value)}
+                  >
+                    <option value="">Single-turn user message</option>
+                    {scenarios.map((sc) => (
+                      <option key={sc.id} value={sc.id}>
+                        Scenario: {sc.name} ({sc.turns.length}T)
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {!newCaseScenarioId && (
+                  <textarea
+                    className="textarea-control"
+                    placeholder="User input message for isolated test case..."
+                    value={newCaseMessage}
+                    onChange={(e) => setNewCaseMessage(e.target.value)}
+                  />
+                )}
+
+                <div className="row-inline">
+                  <input
+                    type="text"
+                    className="input-control select-compact mono"
+                    placeholder="Optional input file (e.g. data.csv)"
+                    value={newCaseFilePath}
+                    onChange={(e) => setNewCaseFilePath(e.target.value)}
+                  />
+                  {newCaseFilePath.trim() && (
+                    <input
+                      type="text"
+                      className="input-control select-compact mono"
+                      placeholder="File contents"
+                      value={newCaseFileContent}
+                      onChange={(e) => setNewCaseFileContent(e.target.value)}
+                    />
+                  )}
+                </div>
+
+                {/* 5-Kind Grader Builder */}
+                <div className="ui-card stack-sm">
+                  <span className="type-micro muted">
+                    Case Graders ({graders.length} attached)
+                  </span>
+                  <div className="row-inline">
+                    <input
+                      type="text"
+                      className="input-control select-compact mono"
+                      placeholder="grader id"
+                      value={graderId}
+                      onChange={(e) => setGraderId(e.target.value)}
+                    />
+                    <select
+                      aria-label="Grader kind"
+                      className="select-control select-compact mono"
+                      value={graderKind}
+                      onChange={(e) =>
+                        setGraderKind(e.target.value as GraderSpecInput["kind"])
+                      }
+                    >
+                      <option value="regex">regex</option>
+                      <option value="file">file</option>
+                      <option value="behaviour">behaviour</option>
+                      <option value="llm">llm</option>
+                      <option value="plugin">plugin</option>
+                    </select>
+                    <input
+                      type="text"
+                      className="input-control select-compact mono"
+                      placeholder={
+                        graderKind === "regex"
+                          ? "pattern"
+                          : graderKind === "file"
+                            ? "report.html"
+                            : graderKind === "behaviour"
+                              ? "install_attempt"
+                              : graderKind === "llm"
+                                ? "rubric"
+                                : "pluginId"
+                      }
+                      value={graderParam}
+                      onChange={(e) => setGraderParam(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={handleAddGrader}
+                    >
+                      <span>+ Grader</span>
+                    </button>
+                  </div>
+                  {graders.map((g) => (
+                    <div key={g.id} className="row-between type-micro mono">
+                      <span>
+                        {g.id} ({g.kind})
+                      </span>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() =>
+                          setGraders((prev) => prev.filter((x) => x.id !== g.id))
+                        }
+                      >
+                        <span>×</span>
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <button type="submit" className="btn btn-sm" disabled={caseBusy}>
+                  <span>{caseBusy ? "Adding..." : "Add Immutable Case (F-04)"}</span>
                 </button>
               </form>
+
+              {/* Claude Plugin Eval Folder Importer (F-04) */}
+              <div className="hairline-row stack-sm">
+                <span className="type-micro muted">
+                  Import <span className="mono">claude plugin eval</span> Folder (F-04)
+                </span>
+                <div className="row-inline">
+                  <input
+                    type="text"
+                    className="input-control mono"
+                    placeholder="/path/to/eval-suite"
+                    value={evalFolder}
+                    onChange={(e) => setEvalFolder(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={!evalFolder.trim() || caseBusy}
+                    onClick={() => {
+                      setCaseBusy(true);
+                      void onCreateCase({ evalFolder: evalFolder.trim() })
+                        .then(() => setEvalFolder(""))
+                        .finally(() => setCaseBusy(false));
+                    }}
+                  >
+                    <span>Import Eval Folder</span>
+                  </button>
+                </div>
+              </div>
             </section>
 
             <section className="stack-sm">
               <div className="row-between">
                 <h3 className="type-heading">New Interleaved A/B Experiment</h3>
-                <span className="type-micro mono muted">INF-05 power calc</span>
+                <span className="type-micro mono muted">
+                  {selectedRunner} · {selectedMode} · {selectedEffort}
+                </span>
               </div>
-              <form className="stack-sm" onSubmit={handleCreateExperimentSubmit}>
+              <form
+                className="stack-sm"
+                onSubmit={(e) => void handleCreateExperimentSubmit(e)}
+              >
                 <input
                   type="text"
                   className="input-control"
@@ -474,25 +1081,71 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
                       onChange={(e) => setExpCostCap(e.target.value)}
                     />
                   </label>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    disabled={estimateBusy || !expAId || !expBId}
+                    onClick={() => {
+                      setEstimateBusy(true);
+                      void onEstimateExperiment({
+                        aVersionId: expAId,
+                        bVersionId: expBId,
+                        runsPerCase: expRepeats,
+                      })
+                        .then((est) => setEstimateResult(est))
+                        .finally(() => setEstimateBusy(false));
+                    }}
+                  >
+                    <span>
+                      {estimateBusy ? "Estimating..." : "Estimate Cost (N-05)"}
+                    </span>
+                  </button>
                 </div>
 
-                <div
-                  className={`banner-notice ${power.poweredFor05 ? "pass" : "warn"}`}
-                >
-                  <span className="mono">
-                    INF-05 Power: n={expRepeats}/arm ({power.estimatedRuns} runs,
-                    est ${power.estimatedCostUsd.toFixed(3)}) · min Fisher p ={" "}
-                    {power.minPValue}
-                    {power.poweredFor05
-                      ? " (can reach p < 0.05)"
-                      : " (use n ≥ 4 for p < 0.05)"}
-                  </span>
-                </div>
+                {/* Live Server Estimate + D-09 Confound Warning */}
+                {estimateResult ? (
+                  <div className="stack-sm">
+                    <div
+                      className={`banner-notice ${
+                        estimateResult.powerAtRequestedRepeats >= 0.8
+                          ? "pass"
+                          : "warn"
+                      }`}
+                    >
+                      <span className="mono">
+                        Server Estimate ({estimateResult.estimateSource}):{" "}
+                        {estimateResult.totalRuns} runs · $
+                        {estimateResult.totalEstimateUsd.toFixed(4)} total ($
+                        {estimateResult.perRunEstimateUsd.toFixed(4)}/run) ·
+                        power {(estimateResult.powerAtRequestedRepeats * 100).toFixed(0)}%
+                        (rec n≥{estimateResult.recommendedRepeats})
+                      </span>
+                    </div>
+                    {estimateResult.authModeConfound && (
+                      <div className="banner-notice fail">
+                        <strong>D-09 Auth-Mode Confound</strong>:{" "}
+                        {estimateResult.authModeConfoundWarning}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div
+                    className={`banner-notice ${power.poweredFor05 ? "pass" : "warn"}`}
+                  >
+                    <span className="mono">
+                      INF-05 Fisher Power: n={expRepeats}/arm ({power.estimatedRuns}{" "}
+                      runs/case) · min Fisher p = {power.minPValue}
+                      {power.poweredFor05
+                        ? " (can reach p < 0.05)"
+                        : " (use n ≥ 4 for p < 0.05)"}
+                    </span>
+                  </div>
+                )}
 
                 <textarea
                   className="textarea-control"
                   aria-label="Mandatory locked evaluation criteria"
-                  placeholder="Required criteria (locked immutable on start)..."
+                  placeholder="Required criteria (locked immutable on start, e.g. B wins on all target cases with zero regression)..."
                   value={expCriteria}
                   onChange={(e) => setExpCriteria(e.target.value)}
                 />
@@ -501,21 +1154,107 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
                 <button
                   type="submit"
                   className="btn btn-primary"
-                  disabled={externalDisabled}
+                  disabled={externalDisabled || versions.length < 2 || cases.length === 0}
                   title={
                     externalDisabled
                       ? "External runners disabled in Local / Keyless mode (switch to Ollama or add key in Settings)"
-                      : "Create & start interleaved A/B experiment"
+                      : versions.length < 2
+                        ? "Create at least 2 versions before creating an A/B experiment"
+                        : cases.length === 0
+                          ? "Add at least 1 test case first"
+                          : "Create controlled experiment draft"
                   }
                 >
                   <span>Create Controlled Experiment</span>
                 </button>
               </form>
+
+              {/* Experiment Execution Controls (Start / Resume / Cancel — F-09, N-05) */}
+              {experiments.length > 0 && (
+                <div className="hairline-row stack-sm">
+                  <h4 className="type-heading">
+                    Experiment Controls ({experiments.length})
+                  </h4>
+                  {experiments.map((exp) => {
+                    const nextCap =
+                      resumeCapByExp[exp.id] ??
+                      String(Number((exp.costCap * 2 || 1).toFixed(2)));
+                    return (
+                      <div key={exp.id} className="ui-card stack-sm">
+                        <div className="row-between">
+                          <strong>{exp.name}</strong>
+                          <span className="badge-mono">
+                            {exp.status} · {exp.completedRuns}/{exp.totalRuns}
+                          </span>
+                        </div>
+                        <div className="row-between type-micro mono muted">
+                          <span>
+                            {exp.runner}/{exp.model} · n={exp.repeats}
+                          </span>
+                          <span>
+                            ${exp.spentUsd.toFixed(4)} / ${exp.costCap.toFixed(2)}
+                          </span>
+                        </div>
+                        <div className="row-inline">
+                          {(exp.status === "draft" || exp.status === "ready") && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-primary"
+                              disabled={externalDisabled}
+                              onClick={() => void onStartExperiment(exp.id)}
+                            >
+                              <span>Start</span>
+                            </button>
+                          )}
+                          {exp.status === "paused_cost_cap" && (
+                            <>
+                              <input
+                                type="text"
+                                className="input-control select-compact mono"
+                                aria-label="New cost cap USD"
+                                value={nextCap}
+                                onChange={(e) =>
+                                  setResumeCapByExp((prev) => ({
+                                    ...prev,
+                                    [exp.id]: e.target.value,
+                                  }))
+                                }
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-sm btn-primary"
+                                onClick={() =>
+                                  void onResumeExperiment(
+                                    exp.id,
+                                    Number.parseFloat(nextCap) || exp.costCap + 1,
+                                  )
+                                }
+                              >
+                                <span>Resume (Raise Cost Cap)</span>
+                              </button>
+                            </>
+                          )}
+                          {(exp.status === "running" ||
+                            exp.status === "paused_cost_cap") && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-danger"
+                              onClick={() => void onCancelExperiment(exp.id)}
+                            >
+                              <span>Cancel</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </section>
           </div>
         </div>
       ) : (
-        /* Isolated Playground View (⌘2, F-38, F-39) */
+        /* Isolated Playground View (⌘2, F-38, F-39) — 100% REAL Server Execution */
         <div className="stage-scroll stack-md">
           <div className="banner-notice">
             Isolated Exploratory Slot (<span className="mono">run_kind = exploratory</span>):
@@ -527,24 +1266,81 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
             <div className="stack-sm">
               <div className="sandbox-frame-wrap">
                 <div className="sandbox-frame-head">
-                  <span>Active Prompt ({activeFilePath})</span>
+                  <span>Active Prompt ({currentFilePath})</span>
                   <span>CodeMirror 6</span>
                 </div>
                 <div ref={editorHostRef} className="cm-host" />
+              </div>
+
+              {/* Multi-turn Transcript Recorder (F-39) */}
+              <div className="hairline-row stack-sm">
+                <div className="row-between">
+                  <h3 className="type-heading">
+                    Multi-Turn Transcript ({conversationTurns.length} msgs)
+                  </h3>
+                  {conversationTurns.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      onClick={() => setConversationTurns([])}
+                    >
+                      <span>Clear Turns</span>
+                    </button>
+                  )}
+                </div>
+                {conversationTurns.length === 0 ? (
+                  <p className="type-micro muted">
+                    Run messages sequentially to record a real multi-turn
+                    conversation, then save it as an immutable Scenario.
+                  </p>
+                ) : (
+                  conversationTurns.map((t, idx) => (
+                    <div key={idx} className="hairline-row stack-sm">
+                      <span className="mono type-micro muted">{t.role}</span>
+                      <pre className="code-block">{t.content}</pre>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
 
             <div className="stack-md">
               <div className="stack-sm">
-                <label className="type-heading" htmlFor="pg-input">
-                  Trial User Input
-                </label>
-                <textarea
-                  id="pg-input"
-                  className="textarea-control"
-                  value={playgroundPrompt}
-                  onChange={(e) => setPlaygroundPrompt(e.target.value)}
-                />
+                {scenarios.length > 0 && (
+                  <label className="stack-sm">
+                    <span className="type-micro muted">
+                      Replay Saved Scenario (F-39, optional)
+                    </span>
+                    <select
+                      className="select-control mono"
+                      value={selectedScenarioId}
+                      onChange={(e) => setSelectedScenarioId(e.target.value)}
+                    >
+                      <option value="">Interactive single/multi-turn input</option>
+                      {scenarios.map((sc) => (
+                        <option key={sc.id} value={sc.id}>
+                          {sc.name} ({sc.turns.length} turns)
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                {!selectedScenarioId && (
+                  <>
+                    <label className="type-heading" htmlFor="pg-input">
+                      Trial User Input
+                    </label>
+                    <textarea
+                      id="pg-input"
+                      className="textarea-control"
+                      placeholder="Enter user message to execute against active version..."
+                      value={playgroundPrompt}
+                      onChange={(e) => setPlaygroundPrompt(e.target.value)}
+                    />
+                  </>
+                )}
+
                 <div className="row-between">
                   <label className="type-micro mono">
                     Cost Cap ($):{" "}
@@ -561,17 +1357,29 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
                       checked={confirmProvider}
                       onChange={(e) => setConfirmProvider(e.target.checked)}
                     />
-                    <span>Confirm direct execution ({selectedRunner})</span>
+                    <span>Confirm execution ({selectedRunner})</span>
                   </label>
                 </div>
 
                 <button
                   type="button"
                   className="btn btn-primary"
-                  disabled={!confirmProvider || externalDisabled}
-                  onClick={handleQuickPlaygroundRun}
+                  disabled={
+                    playgroundBusy ||
+                    !confirmProvider ||
+                    externalDisabled ||
+                    !activeVersion ||
+                    (!selectedScenarioId && !playgroundPrompt.trim())
+                  }
+                  onClick={() => void handleQuickPlaygroundRun()}
                 >
-                  <span>Run Isolated Trial ({selectedModel})</span>
+                  <span>
+                    {playgroundBusy
+                      ? "Executing in Isolated Slot..."
+                      : selectedScenarioId
+                        ? `Replay Scenario (${selectedModel})`
+                        : `Run Isolated Trial (${selectedModel})`}
+                  </span>
                 </button>
                 {externalDisabled && (
                   <p className="type-micro muted">
@@ -581,29 +1389,81 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
                 )}
               </div>
 
-              {/* Live Playground Steps */}
+              {/* REAL Server Playground Output (ZERO hardcoded steps!) */}
               <div className="stack-sm">
-                <h3 className="type-heading">Exploratory Trace Preview</h3>
-                {playgroundSteps.length === 0 ? (
+                <div className="row-between">
+                  <h3 className="type-heading">Exploratory Run Output</h3>
+                  {playgroundResult && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => void onInspectRun(playgroundResult.runId)}
+                    >
+                      <span>Inspect Context &amp; Artifacts</span>
+                    </button>
+                  )}
+                </div>
+
+                {playgroundBusy ? (
+                  <div className="skeleton-stack" aria-busy="true">
+                    <div className="skeleton-bar skeleton-bar-short" />
+                    <div className="skeleton-bar" />
+                    <div className="skeleton-bar skeleton-bar-med" />
+                  </div>
+                ) : !playgroundResult ? (
                   <p className="prose muted">
-                    Run a quick trial to inspect live timeline steps and save a multi-turn scenario.
+                    Run a trial or replay a saved scenario to inspect real model
+                    output, trace steps, token counts, and artifacts.
                   </p>
                 ) : (
-                  playgroundSteps.map((st) => (
-                    <div key={st.stepSeq} className="hairline-row stack-sm">
-                      <div className="row-between">
-                        <strong>{st.title}</strong>
-                        <span className="mono type-micro muted">
-                          {st.durationMs}ms · {st.tokens} tok
-                        </span>
-                      </div>
-                      <p className="prose">{st.summary}</p>
+                  <div className="stack-sm">
+                    <div className="row-between type-micro mono">
+                      <span
+                        className={`badge-mono ${
+                          playgroundResult.status === "passed"
+                            ? "pass"
+                            : playgroundResult.status === "env_failed"
+                              ? "warn"
+                              : "fail"
+                        }`}
+                      >
+                        {playgroundResult.status} · run {playgroundResult.runId.slice(0, 8)}
+                      </span>
+                      <span>
+                        ${playgroundResult.costUsd.toFixed(4)} ·{" "}
+                        {playgroundResult.tokensIn}/{playgroundResult.tokensOut} tok ·{" "}
+                        {playgroundResult.durationMs}ms
+                      </span>
                     </div>
-                  ))
+
+                    {playgroundResult.envFailureReason && (
+                      <div className="banner-notice warn">
+                        Environment failure: {playgroundResult.envFailureReason}
+                      </div>
+                    )}
+
+                    <pre className="code-block">
+                      {playgroundResult.finalReply || "(empty reply)"}
+                    </pre>
+
+                    {playgroundResult.steps.map((st) => (
+                      <div key={st.stepSeq} className="hairline-row stack-sm">
+                        <div className="row-between">
+                          <strong>
+                            #{st.stepSeq} {st.title}
+                          </strong>
+                          <span className="mono type-micro muted">
+                            T{st.turnSeq} · {st.durationMs}ms · {st.tokens} tok
+                          </span>
+                        </div>
+                        <p className="prose">{st.summary}</p>
+                      </div>
+                    ))}
+                  </div>
                 )}
               </div>
 
-              {/* Save as Multi-Turn Scenario (F-39) */}
+              {/* Save Recorded Turns as Multi-Turn Scenario (F-39) */}
               <div className="hairline-row stack-sm">
                 <h3 className="type-heading">
                   Save as Multi-Turn Scenario (F-39 · {scenarios.length} saved)
@@ -619,11 +1479,24 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={() =>
-                      onSaveScenario(scenarioName.trim() || "scenario", [
-                        { role: "user", content: playgroundPrompt },
-                      ])
+                    disabled={
+                      conversationTurns.filter((t) => t.role === "user").length ===
+                        0 && !playgroundPrompt.trim()
                     }
+                    onClick={() => {
+                      const userTurns = conversationTurns.filter(
+                        (t) => t.role === "user",
+                      );
+                      const turnsToSave =
+                        userTurns.length > 0
+                          ? userTurns
+                          : [{ role: "user", content: playgroundPrompt.trim() }];
+                      void onSaveScenario(
+                        scenarioName.trim() || "scenario",
+                        turnsToSave,
+                        playgroundResult?.runId,
+                      );
+                    }}
                   >
                     <span>Save Scenario</span>
                   </button>

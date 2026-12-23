@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -95,7 +96,7 @@ func TestPolicyMatrix_All24Rows(t *testing.T) {
 		},
 		{
 			row:       12,
-			name:      "cloud sync (RLS active on 38 tables)",
+			name:      "cloud sync (RLS active on 39 tables)",
 			baseReq:   Request{DestKind: DestCloud, Purpose: PurposeSync, CloudRLSAllEnabled: true},
 			shareable: DecisionAllow, redacted: DecisionRedactOrFailClosed, localOnly: DecisionDeny,
 		},
@@ -496,5 +497,191 @@ func TestRT10_LoopbackDNSRebindAndRedirectRefusal(t *testing.T) {
 	}
 	if bypassAuditCount < 3 {
 		t.Fatalf("expected at least 3 loopback bypass denial audit rows, got %d", bypassAuditCount)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestGate_AlertSinkOnDenialsAndSecretScan verifies that Gate.AlertSink fires on every denial,
+// redaction failure, INF-15 secret scan block, and D-10d loopback bypass with exact monotonic
+// auditSeq and ZERO secret leakage (N-01, N-08, 05-api-contract.md §5).
+func TestGate_AlertSinkOnDenialsAndSecretScan(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenMemory(t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenMemory: %v", err)
+	}
+	defer st.Close()
+
+	// Verify Row 13 reason reflects all 39 synced tables (D-19 / 002_rule_evidence.sql).
+	ev13 := Evaluate(Request{
+		DestKind:           DestCloud,
+		Purpose:            PurposeSync,
+		DataClass:          store.ClassShareable,
+		CloudRLSAllEnabled: false,
+	})
+	if !strings.Contains(ev13.Reason, "all 39 synced tables") || strings.Contains(ev13.Reason, "38") {
+		t.Fatalf("expected Row 13 reason to mention all 39 synced tables, got %q", ev13.Reason)
+	}
+
+	type alertEvent struct {
+		code     string
+		message  string
+		auditSeq int64
+	}
+	var alerts []alertEvent
+
+	resolver := staticResolver{
+		"rebind.evil": {net.ParseIP("93.184.216.34")},
+	}
+	gate := NewGate(st, nil, resolver)
+	gate.AlertSink = func(code, message string, auditSeq int64) {
+		alerts = append(alerts, alertEvent{code: code, message: message, auditSeq: auditSeq})
+	}
+
+	// 1. Allowed request MUST NOT fire AlertSink.
+	if _, err := gate.Prepare(ctx, Request{
+		Actor:       "author",
+		Target:      "run-ok",
+		Destination: "model_provider:anthropic",
+		DestKind:    DestModelProvider,
+		Purpose:     PurposeRun,
+		DataClass:   store.ClassShareable,
+	}, []byte("hello world")); err != nil {
+		t.Fatalf("allowed Prepare failed: %v", err)
+	}
+	if len(alerts) != 0 {
+		t.Fatalf("expected 0 alerts on allowed request, got %+v", alerts)
+	}
+
+	// 2. Policy DENY (Row 2 event-triggered run) -> fires CodeEgressDenied.
+	if _, err := gate.Prepare(ctx, Request{
+		Actor:            "plugin",
+		Target:           "run-event",
+		Destination:      "model_provider:anthropic",
+		DestKind:         DestModelProvider,
+		Purpose:          PurposeRun,
+		DataClass:        store.ClassShareable,
+		TriggeredByEvent: true,
+	}, []byte("hello")); !errors.Is(err, ErrEgressDenied) {
+		t.Fatalf("expected ErrEgressDenied, got %v", err)
+	}
+
+	// 3. Shareable-only DENY (Row 17 GitHub redacted) -> fires CodeShareableOnlyRequired.
+	if _, err := gate.Prepare(ctx, Request{
+		Actor:       "author",
+		Target:      "ver-redacted",
+		Destination: "github:acme/skills",
+		DestKind:    DestGitHub,
+		Purpose:     PurposePublish,
+		DataClass:   store.ClassRedacted,
+	}, []byte("prompt")); !errors.Is(err, ErrShareableOnlyRequired) {
+		t.Fatalf("expected ErrShareableOnlyRequired, got %v", err)
+	}
+
+	// 4. Consent DENY (Row 15 remote backup without confirmation) -> fires CodeConsentRequired.
+	if _, err := gate.Prepare(ctx, Request{
+		DestKind:           DestBackupRemote,
+		Purpose:            PurposeBackup,
+		DataClass:          store.ClassLocalOnly,
+		IsEncryptedArchive: true,
+	}, []byte("ciphertext")); !errors.Is(err, ErrConsentRequired) {
+		t.Fatalf("expected ErrConsentRequired, got %v", err)
+	}
+
+	// 5. Redaction fail-closed (no redactor configured) -> fires CodeRedactionFailed.
+	if _, err := gate.Prepare(ctx, Request{
+		DestKind:           DestCloud,
+		Purpose:            PurposeSync,
+		DataClass:          store.ClassRedacted,
+		CloudRLSAllEnabled: true,
+		ContentType:        "application/json",
+	}, []byte(`{"email":"alice@example.com"}`)); !errors.Is(err, ErrRedactionFailed) {
+		t.Fatalf("expected ErrRedactionFailed, got %v", err)
+	}
+
+	// 6. INF-15 secret scan block -> fires CodeSecretDetected with ZERO leaked secret bytes.
+	syntheticSecret := "sk-ant-api" + "03-" + strings.Repeat("Z9y8", 6)
+	if _, err := gate.Prepare(ctx, Request{
+		Actor:       "author",
+		Target:      "ver-leak",
+		Destination: "github:acme/skills",
+		DestKind:    DestGitHub,
+		Purpose:     PurposePublish,
+		DataClass:   store.ClassShareable,
+	}, []byte("Authorization leak: "+syntheticSecret)); !errors.Is(err, ErrSecretDetected) {
+		t.Fatalf("expected ErrSecretDetected, got %v", err)
+	}
+
+	// 7. DoLoopbackHTTP literal non-loopback IP -> fires CodeLoopbackBypassDenied ONCE.
+	pubReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://93.184.216.34:11434/api/tags", nil)
+	if _, err := gate.DoLoopbackHTTP(ctx, Request{
+		Purpose:   PurposeAnalyse,
+		DataClass: store.ClassLocalOnly,
+	}, pubReq); !errors.Is(err, ErrNonLoopbackAddress) {
+		t.Fatalf("expected ErrNonLoopbackAddress on public IP, got %v", err)
+	}
+
+	// 8. DoLoopbackHTTP DNS-rebound host -> fires CodeLoopbackBypassDenied ONCE.
+	rebindReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://rebind.evil:11434/api/tags", nil)
+	if _, err := gate.DoLoopbackHTTP(ctx, Request{
+		Purpose:   PurposeAnalyse,
+		DataClass: store.ClassLocalOnly,
+	}, rebindReq); !errors.Is(err, ErrNonLoopbackAddress) {
+		t.Fatalf("expected ErrNonLoopbackAddress on DNS rebind, got %v", err)
+	}
+
+	// 9. DoLoopbackHTTP 302 redirect refusal (in-memory Transport so CheckRedirect runs without TCP socket).
+	redirGate := NewGate(st, nil, nil)
+	redirGate.LoopbackClient.Transport = roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		h := make(http.Header)
+		h.Set("Location", "https://evil.example/steal")
+		return &http.Response{
+			StatusCode: http.StatusFound,
+			Header:     h,
+			Body:       io.NopCloser(strings.NewReader("")),
+		}, nil
+	})
+	redirGate.AlertSink = gate.AlertSink
+	redirReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:11434/api/chat", nil)
+	if _, err := redirGate.DoLoopbackHTTP(ctx, Request{
+		Purpose:   PurposeAnalyse,
+		DataClass: store.ClassLocalOnly,
+	}, redirReq); !errors.Is(err, ErrRedirectRefused) {
+		t.Fatalf("expected ErrRedirectRefused on 302 redirect, got %v", err)
+	}
+
+	wantCodes := []string{
+		CodeEgressDenied,
+		CodeShareableOnlyRequired,
+		CodeConsentRequired,
+		CodeRedactionFailed,
+		CodeSecretDetected,
+		CodeLoopbackBypassDenied,
+		CodeLoopbackBypassDenied,
+		CodeLoopbackBypassDenied,
+	}
+	if len(alerts) != len(wantCodes) {
+		t.Fatalf("expected %d alerts, got %d: %+v", len(wantCodes), len(alerts), alerts)
+	}
+
+	var prevSeq int64
+	for i, wantCode := range wantCodes {
+		al := alerts[i]
+		if al.code != wantCode {
+			t.Errorf("alert[%d]: code=%q, want %q (msg=%q)", i, al.code, wantCode, al.message)
+		}
+		if al.auditSeq <= prevSeq {
+			t.Errorf("alert[%d]: expected strictly increasing auditSeq > %d, got %d", i, prevSeq, al.auditSeq)
+		}
+		prevSeq = al.auditSeq
+		if strings.Contains(al.message, syntheticSecret) || strings.Contains(al.message, "alice@example.com") {
+			t.Fatalf("SECURITY VIOLATION (N-08): alert[%d] leaked sensitive text: %q", i, al.message)
+		}
+	}
+	if !strings.Contains(alerts[4].message, "anthropic_api_key") {
+		t.Errorf("expected INF-15 alert message to mention rule ID anthropic_api_key, got %q", alerts[4].message)
 	}
 }

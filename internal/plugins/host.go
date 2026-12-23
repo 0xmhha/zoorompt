@@ -22,18 +22,21 @@ import (
 
 // HostConfig configures a Host managing external stdio JSON-RPC 2.0 plugins.
 type HostConfig struct {
-	DataDir          string
-	Store            *store.Store
-	Gate             *egress.Gate
-	LLM              LLMCompleter
-	HomeDir          string
-	ProgressSink     ProgressSink
-	LogSink          LogSink
-	DisableOSSandbox bool
-	MethodTimeouts   map[string]time.Duration
-	RateLimits       RateLimitConfig
-	CrashBackoffBase time.Duration
-	Clock            func() time.Time
+	DataDir           string
+	Store             *store.Store
+	Gate              *egress.Gate
+	LLM               LLMCompleter
+	GitCloner         GitCloner
+	HomeDir           string
+	ProgressSink      ProgressSink
+	LogSink           LogSink
+	SecurityAlertSink func(code, pluginID, message string, auditSeq int64)
+	Rlimits           *osx.PluginRlimitConfig
+	DisableOSSandbox  bool
+	MethodTimeouts    map[string]time.Duration
+	RateLimits        RateLimitConfig
+	CrashBackoffBase  time.Duration
+	Clock             func() time.Time
 }
 
 // InstallPluginRequest holds the author's approval parameters for installing or upgrading a plugin.
@@ -184,6 +187,12 @@ type Host struct {
 	rateLimits RateLimitConfig
 	clock      func() time.Time
 	backoff    time.Duration
+	gitCloner  GitCloner
+
+	sinkMu            sync.RWMutex
+	progressSink      ProgressSink
+	logSink           LogSink
+	securityAlertSink func(code, pluginID, message string, auditSeq int64)
 
 	mu          sync.Mutex
 	procs       map[string]*pluginProcess
@@ -205,16 +214,68 @@ func NewHost(cfg HostConfig) *Host {
 	if backoff <= 0 {
 		backoff = time.Second
 	}
-	return &Host{
-		cfg:         cfg,
-		homeDir:     home,
-		rateLimits:  cfg.RateLimits.withDefaults(),
-		clock:       clk,
-		backoff:     backoff,
-		procs:       make(map[string]*pluginProcess),
-		installLock: make(map[string]*sync.Mutex),
-		crashes:     make(map[string]*crashTracker),
+	cloner := cfg.GitCloner
+	if cloner == nil {
+		cloner = NewExecGitCloner()
 	}
+	return &Host{
+		cfg:               cfg,
+		homeDir:           home,
+		rateLimits:        cfg.RateLimits.withDefaults(),
+		clock:             clk,
+		backoff:           backoff,
+		gitCloner:         cloner,
+		progressSink:      cfg.ProgressSink,
+		logSink:           cfg.LogSink,
+		securityAlertSink: cfg.SecurityAlertSink,
+		procs:             make(map[string]*pluginProcess),
+		installLock:       make(map[string]*sync.Mutex),
+		crashes:           make(map[string]*crashTracker),
+	}
+}
+
+// SetProgressSink safely updates the $/progress callback at runtime (e.g. after WebSocket hub init).
+func (h *Host) SetProgressSink(fn ProgressSink) {
+	h.sinkMu.Lock()
+	h.progressSink = fn
+	h.sinkMu.Unlock()
+}
+
+// SetSecurityAlertSink safely updates the security.alert callback at runtime (05-api-contract.md §5).
+func (h *Host) SetSecurityAlertSink(fn func(code, pluginID, message string, auditSeq int64)) {
+	h.sinkMu.Lock()
+	h.securityAlertSink = fn
+	h.sinkMu.Unlock()
+}
+
+func (h *Host) getProgressSink() ProgressSink {
+	h.sinkMu.RLock()
+	fn := h.progressSink
+	h.sinkMu.RUnlock()
+	return fn
+}
+
+func (h *Host) getLogSink() LogSink {
+	h.sinkMu.RLock()
+	fn := h.logSink
+	h.sinkMu.RUnlock()
+	return fn
+}
+
+func (h *Host) emitSecurityAlert(code, pluginID, message string, auditSeq int64) {
+	h.sinkMu.RLock()
+	fn := h.securityAlertSink
+	h.sinkMu.RUnlock()
+	if fn != nil {
+		fn(code, pluginID, message, auditSeq)
+	}
+}
+
+func (h *Host) allowLocalFileGitURL() bool {
+	if ec, ok := h.gitCloner.(*ExecGitCloner); ok && ec != nil {
+		return ec.AllowLocalFileURL
+	}
+	return false
 }
 
 func (h *Host) lockForInstall(installID string) *sync.Mutex {
@@ -238,24 +299,133 @@ func (h *Host) StateDirFor(pluginID string, dataClass store.DataClass) string {
 	return filepath.Join(h.cfg.DataDir, "plugins", safePathSegment(pluginID), "state", string(dataClass))
 }
 
-// ScanInstall runs the Layer 1 Install Guard scanner against a candidate plugin source.
+// ScanInstall runs the Layer 1 Install Guard scanner against a candidate local or commit-pinned Git plugin source.
 func (h *Host) ScanInstall(sourceDir, gitURL string) (ScanReport, error) {
-	return ScanPluginSource(sourceDir, gitURL, h.homeDir)
+	return h.ScanSource(context.Background(), sourceDir, gitURL)
 }
 
-// InstallPlugin runs Layer 1 Install Guard, validates trust tier and upgrade escalations,
-// copies the snapshot immutably to <data>/plugins/<id>/install/<install_id>, locks tree_sha256,
-// and records plugin + plugin_review + plugin_event + audit rows (F-28, F-49, D-17, D-18).
+// ScanSource runs the Layer 1 Install Guard scanner against sourceDir or, when sourceDir is empty
+// and gitURL is provided, performs a validated 40-hex commit-pinned shallow Git clone into a temporary
+// directory, scans it, and cleans up the temporary clone directory (F-28, F-49, D-06).
+func (h *Host) ScanSource(ctx context.Context, sourceDir, gitURL string) (ScanReport, error) {
+	src := strings.TrimSpace(sourceDir)
+	git := strings.TrimSpace(gitURL)
+
+	if git != "" {
+		repoURL, sha, err := ValidateGitSourcePinnedWithOptions(git, h.allowLocalFileGitURL())
+		if err != nil {
+			report := ScanReport{
+				Verdict: "block",
+				Findings: []ScanFinding{{
+					Severity: "block",
+					Rule:     "UNPINNED_GIT_URL",
+					File:     "zoorompt-plugin.json",
+					Line:     0,
+					Message:  err.Error(),
+				}},
+			}
+			report.RequestedPermissions.Normalize()
+			report.Manifest.Normalize()
+			return report, err
+		}
+
+		if src == "" {
+			tmpDir, mkErr := os.MkdirTemp("", "zoorompt-plugin-scan-*")
+			if mkErr != nil {
+				return ScanReport{Verdict: "block", Findings: []ScanFinding{}}, fmt.Errorf("create temp git scan dir: %w", mkErr)
+			}
+			defer func() { _ = os.RemoveAll(tmpDir) }()
+
+			if cloneErr := h.gitCloner.CloneAtCommit(ctx, repoURL, sha, tmpDir); cloneErr != nil {
+				report := ScanReport{
+					Verdict: "block",
+					Findings: []ScanFinding{{
+						Severity: "block",
+						Rule:     "git_clone_failed",
+						File:     "zoorompt-plugin.json",
+						Line:     0,
+						Message:  cloneErr.Error(),
+					}},
+				}
+				report.RequestedPermissions.Normalize()
+				report.Manifest.Normalize()
+				return report, cloneErr
+			}
+			return ScanPluginSource(tmpDir, "", h.homeDir)
+		}
+		return ScanPluginSource(src, "", h.homeDir)
+	}
+
+	return ScanPluginSource(src, "", h.homeDir)
+}
+
+// InstallPlugin runs Layer 1 Install Guard (including commit-pinned Git cloning when GitURL is set
+// and SourceDir is empty), validates trust tier and upgrade escalations, copies the snapshot immutably
+// to <data>/plugins/<id>/install/<install_id>, locks tree_sha256, and records plugin + plugin_review +
+// plugin_event + audit rows (F-28, F-49, D-06, D-17, D-18).
 func (h *Host) InstallPlugin(ctx context.Context, req InstallPluginRequest) (store.PluginWithState, ScanReport, error) {
 	if h.cfg.Store == nil {
 		return store.PluginWithState{}, ScanReport{}, errors.New("plugin host store is nil")
 	}
 
-	report, scanErr := ScanPluginSource(req.SourceDir, req.GitURL, h.homeDir)
+	effectiveSourceDir := strings.TrimSpace(req.SourceDir)
+	gitURL := strings.TrimSpace(req.GitURL)
+	commitSHA := ""
+	sourceStr := effectiveSourceDir
+
+	if gitURL != "" {
+		repoURL, sha, err := ValidateGitSourcePinnedWithOptions(gitURL, h.allowLocalFileGitURL())
+		if err != nil {
+			report := ScanReport{
+				Verdict: "block",
+				Findings: []ScanFinding{{
+					Severity: "block",
+					Rule:     "UNPINNED_GIT_URL",
+					File:     "zoorompt-plugin.json",
+					Line:     0,
+					Message:  err.Error(),
+				}},
+			}
+			report.RequestedPermissions.Normalize()
+			report.Manifest.Normalize()
+			h.appendAudit(ctx, "author", "plugin.install", gitURL, "plugin", "", "deny:INSTALL_BLOCKED")
+			return store.PluginWithState{}, report, err
+		}
+		commitSHA = sha
+		sourceStr = repoURL + "#" + sha
+
+		if effectiveSourceDir == "" {
+			tmpDir, mkErr := os.MkdirTemp("", "zoorompt-plugin-install-*")
+			if mkErr != nil {
+				return store.PluginWithState{}, ScanReport{Verdict: "block", Findings: []ScanFinding{}}, fmt.Errorf("create temp git install dir: %w", mkErr)
+			}
+			defer func() { _ = os.RemoveAll(tmpDir) }()
+
+			if cloneErr := h.gitCloner.CloneAtCommit(ctx, repoURL, sha, tmpDir); cloneErr != nil {
+				report := ScanReport{
+					Verdict: "block",
+					Findings: []ScanFinding{{
+						Severity: "block",
+						Rule:     "git_clone_failed",
+						File:     "zoorompt-plugin.json",
+						Line:     0,
+						Message:  cloneErr.Error(),
+					}},
+				}
+				report.RequestedPermissions.Normalize()
+				report.Manifest.Normalize()
+				h.appendAudit(ctx, "author", "plugin.install", sourceStr, "plugin", "", "deny:GIT_CLONE_FAILED")
+				return store.PluginWithState{}, report, cloneErr
+			}
+			effectiveSourceDir = tmpDir
+		}
+	}
+
+	report, scanErr := ScanPluginSource(effectiveSourceDir, "", h.homeDir)
 	if scanErr != nil || report.Verdict == "block" {
 		target := report.Manifest.ID
 		if target == "" {
-			target = req.SourceDir
+			target = sourceStr
 		}
 		h.appendAudit(ctx, "author", "plugin.install", target, "plugin", "", "deny:INSTALL_BLOCKED")
 		if scanErr != nil {
@@ -264,26 +434,34 @@ func (h *Host) InstallPlugin(ctx context.Context, req InstallPluginRequest) (sto
 		return store.PluginWithState{}, report, fmt.Errorf("%w: %s", ErrInstallBlocked, summarizeBlockRules(report.Findings))
 	}
 
-	commitSHA := ""
-	sourceStr := req.SourceDir
-	if strings.TrimSpace(req.GitURL) != "" {
-		repoURL, sha, err := ValidateGitSourcePinned(req.GitURL)
-		if err != nil {
-			return store.PluginWithState{}, report, err
-		}
-		commitSHA = sha
-		sourceStr = repoURL + "#" + sha
-	}
-
 	trustTier := req.TrustTier
 	if trustTier == "" {
 		trustTier = TrustReviewedLocal
 	}
+	installReason := "installed and approved by author"
 	switch trustTier {
 	case TrustVerified:
 		if report.Manifest.Publisher == nil || report.Manifest.Signature == nil {
 			h.appendAudit(ctx, "author", "plugin.install", report.Manifest.ID, "plugin", "", "deny:MISSING_VERIFIED_SIGNATURE")
 			return store.PluginWithState{}, report, fmt.Errorf("%w: verified trust tier requires publisher and signature", ErrInstallBlocked)
+		}
+		// Security invariant (F-49, D-06): Cryptographic Ed25519 signature verification against a trusted
+		// registry is deferred. NEVER grant TrustVerified solely because publisher+signature fields exist!
+		// Cap unverified signed manifests at TrustReviewedLocal (when author-reviewed) or TrustUnverified (otherwise).
+		if isAuthorReviewed(req) {
+			trustTier = TrustReviewedLocal
+			installReason = "installed and approved by author (Ed25519 signature verification deferred per D-06; trust tier capped at reviewed-local)"
+		} else {
+			trustTier = TrustUnverified
+			installReason = "installed with unverified override (Ed25519 signature verification deferred per D-06; trust tier capped at unverified)"
+			if !req.OverrideUnverified {
+				h.appendAudit(ctx, "author", "plugin.install", report.Manifest.ID, "plugin", "", "deny:UNVERIFIED_SIGNATURE_REQUIRES_REVIEW")
+				return store.PluginWithState{}, report, fmt.Errorf("%w: cryptographic signature verification is deferred (D-06); complete author review checklist or set OverrideUnverified", ErrInstallBlocked)
+			}
+			if err := enforceUnverifiedBounds(report.Manifest.Permissions); err != nil {
+				h.appendAudit(ctx, "author", "plugin.install", report.Manifest.ID, "plugin", "", "deny:UNVERIFIED_SCOPE_EXCEEDED")
+				return store.PluginWithState{}, report, err
+			}
 		}
 	case TrustReviewedLocal:
 		// Allowed when verdict != "block" (already enforced above).
@@ -298,6 +476,11 @@ func (h *Host) InstallPlugin(ctx context.Context, req InstallPluginRequest) (sto
 		}
 	default:
 		return store.PluginWithState{}, report, fmt.Errorf("%w: invalid trust tier %q", ErrInstallBlocked, trustTier)
+	}
+	// Defense-in-depth cap: TrustVerified cannot be persisted until cryptographic registry verification exists (D-06).
+	if trustTier == TrustVerified {
+		h.appendAudit(ctx, "author", "plugin.install", report.Manifest.ID, "plugin", "", "deny:TRUST_VERIFIED_DEFERRED")
+		return store.PluginWithState{}, report, fmt.Errorf("%w: TrustVerified is disabled until cryptographic signature verification is implemented (D-06)", ErrInstallBlocked)
 	}
 
 	// Check for existing install of same plugin_id to detect permission escalation on upgrade (§3.2).
@@ -326,7 +509,7 @@ func (h *Host) InstallPlugin(ctx context.Context, req InstallPluginRequest) (sto
 
 	installID := store.NewULID()
 	dstDir := h.InstallDirFor(report.Manifest.ID, installID)
-	if err := copyPluginTreeNoSymlinks(req.SourceDir, dstDir); err != nil {
+	if err := copyPluginTreeNoSymlinks(effectiveSourceDir, dstDir); err != nil {
 		_ = os.RemoveAll(dstDir)
 		return store.PluginWithState{}, report, fmt.Errorf("copy plugin snapshot: %w", err)
 	}
@@ -418,7 +601,7 @@ func (h *Host) InstallPlugin(ctx context.Context, req InstallPluginRequest) (sto
 		Action:             action,
 		GrantedPermissions: string(grantedPermBytes),
 		TrustTier:          trustTier,
-		Reason:             "installed and approved by author",
+		Reason:             installReason,
 	}
 
 	if err := h.cfg.Store.SavePluginInstall(ctx, pInstall, pReview, pEvent); err != nil {
@@ -590,23 +773,27 @@ func (h *Host) Close(ctx context.Context) error {
 
 func (h *Host) InvokeLinter(ctx context.Context, installID string, dataClass store.DataClass, params LinterCheckParams) (LinterCheckResult, error) {
 	var res LinterCheckResult
-	if err := h.invokeRPC(ctx, installID, dataClass, "linter", "linter/check", params, nil, &res); err != nil {
+	pluginID, err := h.invokeRPC(ctx, installID, dataClass, "linter", "linter/check", params, nil, &res)
+	if err != nil {
 		return LinterCheckResult{}, err
 	}
 	res.Diagnostics = sanitizeDiagnostics(res.Diagnostics)
 	res.UICards = SanitizeUICards(res.UICards)
+	h.alertOnSuspiciousDiagnostics(ctx, pluginID, dataClass, res.Diagnostics)
 	return res, nil
 }
 
 func (h *Host) InvokeFormatter(ctx context.Context, installID string, dataClass store.DataClass, params FormatterParams) (FormatterResult, error) {
 	var res FormatterResult
-	if err := h.invokeRPC(ctx, installID, dataClass, "formatter", "formatter/format", params, nil, &res); err != nil {
+	pluginID, err := h.invokeRPC(ctx, installID, dataClass, "formatter", "formatter/format", params, nil, &res)
+	if err != nil {
 		return FormatterResult{}, err
 	}
 	if res.Edits == nil {
 		res.Edits = []TextEdit{}
 	}
 	res.SecurityFindings = ScanCandidateFixes(res.Edits)
+	h.alertOnSuspiciousFixes(ctx, pluginID, dataClass, res.SecurityFindings)
 	return res, nil
 }
 
@@ -630,7 +817,8 @@ func (h *Host) InvokeReviewer(ctx context.Context, installID string, dataClass s
 	}
 
 	var res ReviewerResult
-	if err := h.invokeRPC(ctx, installID, dataClass, "reviewer", "reviewer/review", params, task, &res); err != nil {
+	pluginID, err := h.invokeRPC(ctx, installID, dataClass, "reviewer", "reviewer/review", params, task, &res)
+	if err != nil {
 		return ReviewerResult{}, err
 	}
 
@@ -662,12 +850,13 @@ func (h *Host) InvokeReviewer(ctx context.Context, installID string, dataClass s
 
 	res.Diagnostics = sanitizeDiagnostics(res.Diagnostics)
 	res.UICards = SanitizeUICards(res.UICards)
+	h.alertOnSuspiciousDiagnostics(ctx, pluginID, dataClass, res.Diagnostics)
 	return res, nil
 }
 
 func (h *Host) InvokeSnippetList(ctx context.Context, installID string, dataClass store.DataClass) (SnippetListResult, error) {
 	var res SnippetListResult
-	if err := h.invokeRPC(ctx, installID, dataClass, "snippet", "snippet/list", map[string]any{}, nil, &res); err != nil {
+	if _, err := h.invokeRPC(ctx, installID, dataClass, "snippet", "snippet/list", map[string]any{}, nil, &res); err != nil {
 		return SnippetListResult{}, err
 	}
 	if res.Snippets == nil {
@@ -678,7 +867,7 @@ func (h *Host) InvokeSnippetList(ctx context.Context, installID string, dataClas
 
 func (h *Host) InvokeSnippetExpand(ctx context.Context, installID string, dataClass store.DataClass, params SnippetExpandParams) (SnippetExpandResult, error) {
 	var res SnippetExpandResult
-	if err := h.invokeRPC(ctx, installID, dataClass, "snippet", "snippet/expand", params, nil, &res); err != nil {
+	if _, err := h.invokeRPC(ctx, installID, dataClass, "snippet", "snippet/expand", params, nil, &res); err != nil {
 		return SnippetExpandResult{}, err
 	}
 	return res, nil
@@ -686,7 +875,7 @@ func (h *Host) InvokeSnippetExpand(ctx context.Context, installID string, dataCl
 
 func (h *Host) InvokeGuidePack(ctx context.Context, installID string, dataClass store.DataClass, params GuidePackExportParams) (GuidePackExportResult, error) {
 	var res GuidePackExportResult
-	if err := h.invokeRPC(ctx, installID, dataClass, "guidePack", "guidePack/export", params, nil, &res); err != nil {
+	if _, err := h.invokeRPC(ctx, installID, dataClass, "guidePack", "guidePack/export", params, nil, &res); err != nil {
 		return GuidePackExportResult{}, err
 	}
 	if res.Entries == nil {
@@ -723,7 +912,7 @@ func (h *Host) InvokeGrader(ctx context.Context, installID string, dataClass sto
 	}
 
 	var res GraderResult
-	if err := h.invokeRPC(ctx, installID, dataClass, "grader", "grader/grade", params, task, &res); err != nil {
+	if _, err := h.invokeRPC(ctx, installID, dataClass, "grader", "grader/grade", params, task, &res); err != nil {
 		return GraderResult{}, err
 	}
 	res.UICards = SanitizeUICards(res.UICards)
@@ -753,7 +942,8 @@ func (h *Host) InvokeLens(ctx context.Context, installID string, dataClass store
 	}
 
 	var res LensResult
-	if err := h.invokeRPC(ctx, installID, dataClass, "lens", "lens/analyse", params, task, &res); err != nil {
+	pluginID, err := h.invokeRPC(ctx, installID, dataClass, "lens", "lens/analyse", params, task, &res)
+	if err != nil {
 		return LensResult{}, err
 	}
 	// Verify every citedRun belongs to params.RunRefs (04-plugin-api.md §5.7).
@@ -766,9 +956,13 @@ func (h *Host) InvokeLens(ctx context.Context, installID string, dataClass store
 		}
 		res.Claims[i].CitedRuns = filtered
 	}
+	var allFixFindings []FixSecurityFinding
 	for i := range res.SuggestedEdits {
-		res.SuggestedEdits[i].SecurityFindings = ScanCandidateFixes(res.SuggestedEdits[i].Edits)
+		findings := ScanCandidateFixes(res.SuggestedEdits[i].Edits)
+		res.SuggestedEdits[i].SecurityFindings = findings
+		allFixFindings = append(allFixFindings, findings...)
 	}
+	h.alertOnSuspiciousFixes(ctx, pluginID, dataClass, allFixFindings)
 	res.UICards = SanitizeUICards(res.UICards)
 	return res, nil
 }
@@ -799,7 +993,7 @@ func (h *Host) InvokeStoragePush(ctx context.Context, installID string, dataClas
 		execClass = store.ClassRedacted
 	}
 	var res StoragePushResult
-	if err := h.invokeRPC(ctx, installID, execClass, "storage", "storage/push", params, nil, &res); err != nil {
+	if _, err := h.invokeRPC(ctx, installID, execClass, "storage", "storage/push", params, nil, &res); err != nil {
 		return StoragePushResult{}, err
 	}
 	return res, nil
@@ -811,7 +1005,7 @@ func (h *Host) InvokeStoragePull(ctx context.Context, installID string, dataClas
 		execClass = store.ClassRedacted
 	}
 	var res StoragePullResult
-	if err := h.invokeRPC(ctx, installID, execClass, "storage", "storage/pull", params, nil, &res); err != nil {
+	if _, err := h.invokeRPC(ctx, installID, execClass, "storage", "storage/pull", params, nil, &res); err != nil {
 		return StoragePullResult{}, err
 	}
 	return res, nil
@@ -823,7 +1017,7 @@ func (h *Host) InvokeStorageList(ctx context.Context, installID string, dataClas
 		execClass = store.ClassRedacted
 	}
 	var res StorageListResult
-	if err := h.invokeRPC(ctx, installID, execClass, "storage", "storage/list", map[string]any{}, nil, &res); err != nil {
+	if _, err := h.invokeRPC(ctx, installID, execClass, "storage", "storage/list", map[string]any{}, nil, &res); err != nil {
 		return StorageListResult{}, err
 	}
 	if res.Snapshots == nil {
@@ -849,7 +1043,7 @@ func (h *Host) InvokeRedactor(ctx context.Context, installID string, params Reda
 	}
 
 	var res RedactorResult
-	err := h.invokeRPC(ctx, installID, store.ClassRedacted, "redactor", "redactor/redact", params, task, &res)
+	_, err := h.invokeRPC(ctx, installID, store.ClassRedacted, "redactor", "redactor/redact", params, task, &res)
 	if err != nil {
 		return RedactorResult{}, fmt.Errorf("%w: %v", ErrRedactionFailed, err)
 	}
@@ -929,14 +1123,14 @@ func (h *Host) invokeRPC(
 	params any,
 	task *activeTask,
 	outResult any,
-) error {
-	proc, _, manifest, err := h.ensureProcess(ctx, installID, dataClass, requiredExtPoint)
+) (string, error) {
+	proc, pws, manifest, err := h.ensureProcess(ctx, installID, dataClass, requiredExtPoint)
 	if err != nil {
-		return err
+		return pws.Install.PluginID, err
 	}
 	if requiredExtPoint == "redactor" {
 		if manifest.Permissions.Network.Allowed || manifest.Permissions.LLMCalls.Allowed {
-			return fmt.Errorf("%w: redactor manifest violates D-12 invariants", ErrRedactionFailed)
+			return pws.Install.PluginID, fmt.Errorf("%w: redactor manifest violates D-12 invariants", ErrRedactionFailed)
 		}
 	}
 
@@ -953,9 +1147,9 @@ func (h *Host) invokeRPC(
 
 	if !proc.isAlive() {
 		// Process died between ensureProcess and acquiring callMu; respawn once.
-		proc, _, _, err = h.ensureProcess(ctx, installID, dataClass, requiredExtPoint)
+		proc, pws, _, err = h.ensureProcess(ctx, installID, dataClass, requiredExtPoint)
 		if err != nil {
-			return err
+			return pws.Install.PluginID, err
 		}
 	}
 
@@ -965,14 +1159,14 @@ func (h *Host) invokeRPC(
 	timeout := lookupMethodTimeout(method, h.cfg.MethodTimeouts)
 	rawRes, err := h.sendRequest(ctx, proc, method, params, timeout)
 	if err != nil {
-		return err
+		return pws.Install.PluginID, err
 	}
 	if outResult != nil && len(rawRes) > 0 {
 		if err := json.Unmarshal(rawRes, outResult); err != nil {
-			return fmt.Errorf("decode %s result: %w", method, err)
+			return pws.Install.PluginID, fmt.Errorf("decode %s result: %w", method, err)
 		}
 	}
-	return nil
+	return pws.Install.PluginID, nil
 }
 
 func (h *Host) ensureProcess(
@@ -1128,17 +1322,18 @@ func (h *Host) spawnProcess(
 		}
 	}
 
-	if !h.cfg.DisableOSSandbox {
-		execCmd, execArgs = osx.BuildPluginSandboxCommand(osx.PluginSandboxConfig{
-			DataDir:        h.cfg.DataDir,
-			InstallDir:     installDir,
-			StateDir:       stateDir,
-			TempDir:        tempDir,
-			ReadScopes:     granted.Files.Read,
-			WriteScopes:    granted.Files.Write,
-			NetworkAllowed: granted.Network.Allowed,
-		}, execCmd, execArgs)
-	}
+	// Enforce POSIX rlimits (NOFILE, FSIZE, CPU) on every Unix plugin child process and wrap with
+	// macOS sandbox-exec unless DisableOSSandbox is set (F-49, D-17, N-12, 04-plugin-api.md §1).
+	execCmd, execArgs = osx.BuildPluginExecCommand(osx.PluginSandboxConfig{
+		DataDir:        h.cfg.DataDir,
+		InstallDir:     installDir,
+		StateDir:       stateDir,
+		TempDir:        tempDir,
+		ReadScopes:     granted.Files.Read,
+		WriteScopes:    granted.Files.Write,
+		NetworkAllowed: granted.Network.Allowed,
+		Rlimits:        h.cfg.Rlimits,
+	}, h.cfg.DisableOSSandbox, execCmd, execArgs)
 
 	cmd := exec.Command(execCmd, execArgs...)
 	cmd.Dir = installDir
@@ -1246,11 +1441,13 @@ func (h *Host) readLoop(proc *pluginProcess, pws store.PluginWithState) {
 
 		// Case 2: Notification from plugin (e.g. $/progress).
 		if msg.Method != "" && !msg.hasID() {
-			if msg.Method == "$/progress" && h.cfg.ProgressSink != nil {
-				var p ProgressUpdate
-				if err := json.Unmarshal(msg.Params, &p); err == nil {
-					p.PluginID = proc.pluginID
-					h.cfg.ProgressSink(p)
+			if msg.Method == "$/progress" {
+				if sink := h.getProgressSink(); sink != nil {
+					var p ProgressUpdate
+					if err := json.Unmarshal(msg.Params, &p); err == nil {
+						p.PluginID = proc.pluginID
+						sink(p)
+					}
 				}
 			}
 			continue
@@ -1695,8 +1892,8 @@ func (h *Host) handleReverseRPC(proc *pluginProcess, req rpcMessage) {
 			})
 			_, _ = proc.stderr.Write(append(line, '\n'))
 		}
-		if h.cfg.LogSink != nil {
-			h.cfg.LogSink(proc.pluginID, params.Level, params.Message, params.Fields)
+		if sink := h.getLogSink(); sink != nil {
+			sink(proc.pluginID, params.Level, params.Message, params.Fields)
 		}
 		reply(map[string]any{"ok": true}, nil)
 
@@ -1734,15 +1931,17 @@ func (h *Host) recordCrash(ctx context.Context, pws store.PluginWithState, dataC
 	h.mu.Unlock()
 
 	if count >= 3 && h.cfg.Store != nil {
+		qReason := fmt.Sprintf("auto-quarantined after %d crashes in 60s (%s)", count, reason)
 		_, _ = h.cfg.Store.AppendPluginEvent(ctx, store.PluginEvent{
 			InstallID:          pws.Install.InstallID,
 			PluginID:           pws.Install.PluginID,
 			Action:             "quarantined",
 			GrantedPermissions: pws.GrantedPermissions,
 			TrustTier:          pws.TrustTier,
-			Reason:             fmt.Sprintf("auto-quarantined after %d crashes in 60s (%s)", count, reason),
+			Reason:             qReason,
 		})
-		h.appendAudit(ctx, "host", "plugin.quarantine", pws.Install.PluginID, "plugin", string(dataClass), "quarantined:crash_loop")
+		auditSeq := h.appendAudit(ctx, "host", "plugin.quarantine", pws.Install.PluginID, "plugin", string(dataClass), "quarantined:crash_loop")
+		h.emitSecurityAlert("PLUGIN_CRASH_QUARANTINED", pws.Install.PluginID, qReason, auditSeq)
 	}
 }
 
@@ -1776,14 +1975,45 @@ func (h *Host) quarantineOnIntegrityFailure(ctx context.Context, pws store.Plugi
 			Reason:             reason,
 		})
 	}
-	h.appendAudit(ctx, "host", "plugin.integrity_check", pws.Install.PluginID, "plugin", string(dataClass), "deny:PLUGIN_INTEGRITY_FAILED")
+	auditSeq := h.appendAudit(ctx, "host", "plugin.integrity_check", pws.Install.PluginID, "plugin", string(dataClass), "deny:PLUGIN_INTEGRITY_FAILED")
+	h.emitSecurityAlert("PLUGIN_INTEGRITY_FAILED", pws.Install.PluginID, reason, auditSeq)
 }
 
-func (h *Host) appendAudit(ctx context.Context, actor, action, target, destination, dataClass, outcome string) {
-	if h.cfg.Store == nil {
+func (h *Host) alertOnSuspiciousDiagnostics(ctx context.Context, pluginID string, dataClass store.DataClass, diags []Diagnostic) {
+	var all []FixSecurityFinding
+	for _, d := range diags {
+		if d.Data == nil {
+			continue
+		}
+		for _, fix := range d.Data.CandidateFixes {
+			all = append(all, fix.SecurityFindings...)
+		}
+	}
+	h.alertOnSuspiciousFixes(ctx, pluginID, dataClass, all)
+}
+
+func (h *Host) alertOnSuspiciousFixes(ctx context.Context, pluginID string, dataClass store.DataClass, findings []FixSecurityFinding) {
+	if len(findings) == 0 {
 		return
 	}
-	_, _ = h.cfg.Store.AppendAudit(ctx, store.AuditEntry{
+	seen := make(map[string]struct{}, len(findings))
+	rules := make([]string, 0, len(findings))
+	for _, f := range findings {
+		if _, ok := seen[f.Rule]; !ok {
+			seen[f.Rule] = struct{}{}
+			rules = append(rules, f.Rule)
+		}
+	}
+	msg := fmt.Sprintf("suspicious candidate fix directives detected (%d finding(s): %s)", len(findings), strings.Join(rules, ", "))
+	auditSeq := h.appendAudit(ctx, "host", "plugin.candidate_fix_scan", pluginID, "plugin", string(dataClass), "alert:SUSPICIOUS_CANDIDATE_FIX")
+	h.emitSecurityAlert("SUSPICIOUS_CANDIDATE_FIX", pluginID, msg, auditSeq)
+}
+
+func (h *Host) appendAudit(ctx context.Context, actor, action, target, destination, dataClass, outcome string) int64 {
+	if h.cfg.Store == nil {
+		return 0
+	}
+	entry, err := h.cfg.Store.AppendAudit(ctx, store.AuditEntry{
 		Actor:       actor,
 		Action:      action,
 		Target:      target,
@@ -1791,6 +2021,24 @@ func (h *Host) appendAudit(ctx context.Context, actor, action, target, destinati
 		DataClass:   dataClass,
 		Outcome:     outcome,
 	})
+	if err != nil {
+		return 0
+	}
+	return entry.Seq
+}
+
+func isAuthorReviewed(req InstallPluginRequest) bool {
+	if len(req.Checklist) == 0 {
+		return false
+	}
+	for _, key := range []string{"approved", "reviewed", "reviewedByAuthor"} {
+		if v, ok := req.Checklist[key]; ok {
+			if b, isBool := v.(bool); isBool && !b {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (h *Host) loadManifest(manifestBlob string) (Manifest, error) {

@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +13,9 @@ import (
 	"io"
 	"mime"
 	"mime/multipart"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -136,16 +139,37 @@ func TestEnsureOrLoadIdentityAndRecoveryCode(t *testing.T) {
 		t.Fatalf("N-08 VIOLATION: recovery code leaked in error message: %v", err)
 	}
 
-	// BackupSummary JSON marshaling MUST never serialize RecoveryCode (N-08).
+	// BackupSummary JSON marshaling MUST never serialize RecoveryCode (N-08) while exposing CreatedNewKey.
 	rawJSON, err := json.Marshal(BackupSummary{
-		BackupID:     "01TEST",
-		RecoveryCode: code1,
+		BackupID:      "01TEST",
+		CreatedNewKey: true,
+		RecoveryCode:  code1,
 	})
 	if err != nil {
 		t.Fatalf("marshal summary: %v", err)
 	}
-	if strings.Contains(string(rawJSON), "AGE-SECRET-KEY-1") {
+	if strings.Contains(string(rawJSON), "AGE-SECRET-"+"KEY-1") {
 		t.Fatalf("N-08 VIOLATION: RecoveryCode serialized into BackupSummary JSON")
+	}
+	if !strings.Contains(string(rawJSON), `"createdNewKey":true`) {
+		t.Fatalf("expected createdNewKey=true in BackupSummary JSON, got %s", string(rawJSON))
+	}
+
+	// EnsureIdentityWithStatus returns (identity, recoveryCode, createdNewKey, err).
+	sec3 := secrets.NewStore(secrets.NewMemoryKeychain(), "zoorompt-test-3")
+	statusID1, statusCode1, statusCreated1, err := EnsureIdentityWithStatus(ctx, sec3)
+	if err != nil {
+		t.Fatalf("EnsureIdentityWithStatus first call: %v", err)
+	}
+	if !statusCreated1 || !strings.HasPrefix(statusCode1, "AGE-SECRET-"+"KEY-1") || statusID1 == nil {
+		t.Fatalf("expected createdNewKey=true with recovery code on first call")
+	}
+	statusID2, statusCode2, statusCreated2, err := EnsureIdentityWithStatus(ctx, sec3)
+	if err != nil {
+		t.Fatalf("EnsureIdentityWithStatus second call: %v", err)
+	}
+	if statusCreated2 || statusCode2 != "" || statusID2.Recipient().String() != statusID1.Recipient().String() {
+		t.Fatalf("expected existing identity reused with createdNewKey=false and empty recovery code")
 	}
 }
 
@@ -1220,6 +1244,589 @@ func TestBackupImportAndAppendOnlyInvariants(t *testing.T) {
 			}
 		}
 	}
+}
+
+// --- 8. RestoreToDir Round-Trip, Permissions & Security Refusals (F-26, N-07, N-12) ---
+
+func TestRestoreToDir_RoundTripAndSecurityRefusals(t *testing.T) {
+	ctx := context.Background()
+	st, dataDir, gate, sec := newTestEnv(t)
+
+	proj, err := st.CreateProject(ctx, "restore-roundtrip-proj", store.ClassShareable)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	skillBody := "# Restored Prompt\nAlways verify checksums.\n"
+	_, contentHash, manifestHash := seedPromptVersion(t, ctx, st, proj.ID, "v1-restore", skillBody)
+
+	backupDir := t.TempDir()
+	fullArchive := filepath.Join(backupDir, "full.tar.zst.age")
+	sum1, err := RunBackup(ctx, st, gate, sec, BackupRequest{
+		TargetPath: fullArchive,
+		HomeDir:    t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("RunBackup(full): %v", err)
+	}
+	if !sum1.CreatedNewKey || !sum1.CreatedNewIdentity || sum1.RecoveryCode == "" {
+		t.Fatalf("expected CreatedNewKey=true and one-time RecoveryCode on first backup")
+	}
+
+	// 1. Round-trip RestoreToDir into empty temp dir using Keychain Secrets.
+	restoreTarget := filepath.Join(t.TempDir(), "restored-data")
+	res1, err := RestoreToDir(ctx, RestoreRequest{
+		ArchivePath:   fullArchive,
+		TargetDataDir: restoreTarget,
+		Secrets:       sec,
+	})
+	if err != nil {
+		t.Fatalf("RestoreToDir(full): %v", err)
+	}
+	if !res1.Restored || !res1.IntegrityCheckOK {
+		t.Fatalf("expected Restored=true and IntegrityCheckOK=true, got %+v", res1)
+	}
+	if res1.BlobsRestored != len(sum1.Manifest.IncludedBlobHashes) || res1.BlobsRestored < 2 {
+		t.Fatalf("expected >=2 blobs restored, got %d", res1.BlobsRestored)
+	}
+
+	// Verify 0700 directory and 0600 file permissions (N-12).
+	for _, dirPath := range []string{restoreTarget, filepath.Join(restoreTarget, "blobs"), filepath.Join(restoreTarget, "blobs", contentHash[:2])} {
+		info, statErr := os.Stat(dirPath)
+		if statErr != nil {
+			t.Fatalf("stat restored dir %s: %v", dirPath, statErr)
+		}
+		if info.Mode().Perm() != 0o700 {
+			t.Fatalf("expected 0700 mode on %s, got %#o", dirPath, info.Mode().Perm())
+		}
+	}
+	for _, filePath := range []string{
+		filepath.Join(restoreTarget, SnapshotDBFileName),
+		filepath.Join(restoreTarget, "blobs", contentHash[:2], contentHash),
+	} {
+		info, statErr := os.Stat(filePath)
+		if statErr != nil {
+			t.Fatalf("stat restored file %s: %v", filePath, statErr)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("expected 0600 mode on %s, got %#o", filePath, info.Mode().Perm())
+		}
+	}
+
+	// Open the restored data dir with store.Open and confirm exact data fidelity!
+	restoredStore, err := store.Open(restoreTarget)
+	if err != nil {
+		t.Fatalf("store.Open(restored): %v", err)
+	}
+	defer restoredStore.Close()
+
+	gotProj, err := restoredStore.GetProject(ctx, proj.ID)
+	if err != nil || gotProj.Name != proj.Name {
+		t.Fatalf("restored project mismatch: proj=%+v err=%v", gotProj, err)
+	}
+	gotBlob, err := restoredStore.Blobs().Get(contentHash)
+	if err != nil || string(gotBlob) != skillBody {
+		t.Fatalf("restored content blob mismatch: got=%q err=%v", string(gotBlob), err)
+	}
+	if !restoredStore.Blobs().Exists(manifestHash) {
+		t.Fatalf("restored manifest blob missing")
+	}
+
+	// 2. Round-trip RestoreToDir using explicit RecoveryCode + ImportIdentity on a fresh replacement machine Keychain.
+	freshSec := secrets.NewStore(secrets.NewMemoryKeychain(), "zoorompt-replacement")
+	replacementDir := t.TempDir() // existing empty directory must succeed without Overwrite=true
+	res2, err := RestoreToDir(ctx, RestoreRequest{
+		ArchivePath:    fullArchive,
+		TargetDataDir:  replacementDir,
+		RecoveryCode:   sum1.RecoveryCode,
+		Secrets:        freshSec,
+		ImportIdentity: true,
+	})
+	if err != nil || !res2.Restored {
+		t.Fatalf("RestoreToDir(recoveryCode): res=%+v err=%v", res2, err)
+	}
+	importedID, err := LoadIdentity(ctx, freshSec)
+	if err != nil {
+		t.Fatalf("expected ImportIdentity to persist key in replacement keychain: %v", err)
+	}
+	if importedID.Recipient().String() != sum1.RecipientPublicKey {
+		t.Fatalf("imported recipient mismatch")
+	}
+
+	// 3. Incremental backup -> RestoreToDir with BaseBlobDir copies both delta and base blobs cleanly.
+	proj2, err := st.CreateProject(ctx, "restore-inc-proj", store.ClassShareable)
+	if err != nil {
+		t.Fatalf("CreateProject 2: %v", err)
+	}
+	_, deltaHash, _ := seedPromptVersion(t, ctx, st, proj2.ID, "v2-inc", "DELTA-RESTORE-CONTENT")
+	incArchive := filepath.Join(backupDir, "inc.tar.zst.age")
+	sum2, err := RunBackup(ctx, st, gate, sec, BackupRequest{
+		TargetPath:         incArchive,
+		HomeDir:            t.TempDir(),
+		PreviousBlobHashes: sum1.Manifest.BlobHashes,
+	})
+	if err != nil {
+		t.Fatalf("RunBackup(incremental): %v", err)
+	}
+	if sum2.CreatedNewKey || sum2.CreatedNewIdentity {
+		t.Fatalf("expected CreatedNewKey=false on second backup")
+	}
+	incRestoreTarget := filepath.Join(t.TempDir(), "restored-inc")
+	resInc, err := RestoreToDir(ctx, RestoreRequest{
+		ArchivePath:   incArchive,
+		TargetDataDir: incRestoreTarget,
+		Secrets:       sec,
+		BaseBlobDir:   filepath.Join(dataDir, "blobs"),
+	})
+	if err != nil {
+		t.Fatalf("RestoreToDir(incremental): %v", err)
+	}
+	if resInc.BaseBlobsCopied != len(sum2.Manifest.SkippedBlobHashes) {
+		t.Fatalf("expected %d base blobs copied, got %d", len(sum2.Manifest.SkippedBlobHashes), resInc.BaseBlobsCopied)
+	}
+	incStore, err := store.Open(incRestoreTarget)
+	if err != nil {
+		t.Fatalf("store.Open(restored-inc): %v", err)
+	}
+	defer incStore.Close()
+	if got, err := incStore.Blobs().Get(deltaHash); err != nil || string(got) != "DELTA-RESTORE-CONTENT" {
+		t.Fatalf("restored delta blob mismatch: got=%q err=%v", string(got), err)
+	}
+	if got, err := incStore.Blobs().Get(contentHash); err != nil || string(got) != skillBody {
+		t.Fatalf("restored base blob mismatch: got=%q err=%v", string(got), err)
+	}
+
+	// 4. Refusal of non-empty directory when Overwrite == false; allowed when Overwrite == true.
+	nonEmptyDir := t.TempDir()
+	markerFile := filepath.Join(nonEmptyDir, "existing.txt")
+	if err := os.WriteFile(markerFile, []byte("keep-me"), 0o600); err != nil {
+		t.Fatalf("write marker: %v", err)
+	}
+	// Also place a stale WAL file to verify Overwrite=true removes it cleanly.
+	if err := os.WriteFile(filepath.Join(nonEmptyDir, SnapshotDBFileName+"-wal"), []byte("stale-wal"), 0o600); err != nil {
+		t.Fatalf("write stale wal: %v", err)
+	}
+	if _, err := RestoreToDir(ctx, RestoreRequest{
+		ArchivePath:   fullArchive,
+		TargetDataDir: nonEmptyDir,
+		Overwrite:     false,
+		Secrets:       sec,
+	}); !errors.Is(err, ErrTargetDirNotEmpty) {
+		t.Fatalf("expected ErrTargetDirNotEmpty without Overwrite=true, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(nonEmptyDir, SnapshotDBFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("target dir should remain untouched on ErrTargetDirNotEmpty")
+	}
+
+	if resOW, err := RestoreToDir(ctx, RestoreRequest{
+		ArchivePath:   fullArchive,
+		TargetDataDir: nonEmptyDir,
+		Overwrite:     true,
+		Secrets:       sec,
+	}); err != nil || !resOW.Restored {
+		t.Fatalf("RestoreToDir(Overwrite=true): res=%+v err=%v", resOW, err)
+	}
+	if _, err := os.Stat(filepath.Join(nonEmptyDir, SnapshotDBFileName+"-wal")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected stale -wal sidecar removed on Overwrite restore")
+	}
+
+	// 5. Refusal of TargetDataDir inside a Git repository (direct path AND symlink into git repo, N-07).
+	fakeGitRoot := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(fakeGitRoot, ".git"), 0o700); err != nil {
+		t.Fatalf("mkdir .git: %v", err)
+	}
+	gitSubDir := filepath.Join(fakeGitRoot, "nested-data")
+	_, err = RestoreToDir(ctx, RestoreRequest{
+		ArchivePath:   fullArchive,
+		TargetDataDir: gitSubDir,
+		Secrets:       sec,
+	})
+	if !errors.Is(err, ErrTargetInsideGitRepo) || !errors.Is(err, osx.ErrDataDirInsideGit) {
+		t.Fatalf("N-07 VIOLATION: expected ErrTargetInsideGitRepo/ErrDataDirInsideGit, got %v", err)
+	}
+	if _, statErr := os.Stat(gitSubDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("N-07 VIOLATION: target inside git repo was created")
+	}
+
+	symlinkToGit := filepath.Join(t.TempDir(), "link-to-git")
+	if err := os.MkdirAll(gitSubDir, 0o700); err != nil {
+		t.Fatalf("mkdir gitSubDir: %v", err)
+	}
+	if err := os.Symlink(gitSubDir, symlinkToGit); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if _, err := RestoreToDir(ctx, RestoreRequest{
+		ArchivePath:   fullArchive,
+		TargetDataDir: symlinkToGit,
+		Secrets:       sec,
+	}); !errors.Is(err, ErrTargetInsideGitRepo) {
+		t.Fatalf("N-07 VIOLATION: symlink pointing into git repo must be refused, got %v", err)
+	}
+
+	// 6. Refusal of Tar-Slip and symlink-escape archives leaves TargetDataDir completely untouched (N-12).
+	id, err := LoadIdentity(ctx, sec)
+	if err != nil {
+		t.Fatalf("LoadIdentity: %v", err)
+	}
+	tarSlipArchive := buildCraftedEncryptedArchive(t, id, []craftedEntry{
+		{hdr: tar.Header{Name: "../../etc/evil", Typeflag: tar.TypeReg}, body: []byte("pwned")},
+	})
+	untouchedDir := filepath.Join(t.TempDir(), "must-stay-absent")
+	if _, err := RestoreToDir(ctx, RestoreRequest{
+		ArchivePath:   tarSlipArchive,
+		TargetDataDir: untouchedDir,
+		Identity:      id,
+	}); !errors.Is(err, ErrTarSlip) {
+		t.Fatalf("expected ErrTarSlip on malicious archive, got %v", err)
+	}
+	if _, statErr := os.Stat(untouchedDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("TargetDataDir must not be created when staging Tar-Slip archive fails")
+	}
+
+	symlinkArchive := buildCraftedEncryptedArchive(t, id, []craftedEntry{
+		{hdr: tar.Header{Name: "escape_link", Typeflag: tar.TypeSymlink, Linkname: "/etc/passwd"}},
+	})
+	if _, err := RestoreToDir(ctx, RestoreRequest{
+		ArchivePath:   symlinkArchive,
+		TargetDataDir: untouchedDir,
+		Identity:      id,
+	}); !errors.Is(err, ErrUnsupportedTarType) {
+		t.Fatalf("expected ErrUnsupportedTarType on symlink archive, got %v", err)
+	}
+}
+
+// --- 9. Google Drive OAuth2 Token Refresh (Proactive Expiry & Reactive 401 via TLS Server) ---
+
+func TestGoogleDriveOAuth2TokenRefresh(t *testing.T) {
+	ctx := context.Background()
+	st, _, gate, sec := newTestEnv(t)
+
+	proj, err := st.CreateProject(ctx, "drive-oauth-proj", store.ClassLocalOnly)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	seedPromptVersion(t, ctx, st, proj.ID, "v1", "OAUTH-ENCRYPTED-ARCHIVE-BODY")
+
+	// Build a valid age-encrypted archive first using local disk backup so we can feed it to DriveUploader.
+	archivePath := filepath.Join(t.TempDir(), "oauth-test.tar.zst.age")
+	if _, err := RunBackup(ctx, st, gate, sec, BackupRequest{
+		TargetPath: archivePath,
+		HomeDir:    t.TempDir(),
+	}); err != nil {
+		t.Fatalf("create test archive: %v", err)
+	}
+
+	// Split synthetic test tokens so secret scanners never flag contiguous token literals.
+	expiredToken := "tok-access-" + "expired-0001"
+	freshToken1 := "tok-access-" + "refreshed-0002"
+	freshToken2 := "tok-access-" + "refreshed-0003"
+	refreshTok := "tok-refresh-" + "offline-9999"
+	clientID := "zoorompt-desktop-client-id"
+	clientSecret := "client-sec-" + "synthetic-8888"
+
+	// Verify DriveOAuthConfig String/GoString never leak secrets (N-08).
+	sampleCfg := DriveOAuthConfig{
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		RefreshToken: refreshTok,
+		AccessToken:  expiredToken,
+	}
+	if s := fmt.Sprintf("%s %#v", sampleCfg, sampleCfg); strings.Contains(s, clientSecret) || strings.Contains(s, refreshTok) || strings.Contains(s, expiredToken) {
+		t.Fatalf("N-08 VIOLATION: DriveOAuthConfig formatted output leaked secrets: %s", s)
+	}
+
+	var mu sync.Mutex
+	var tokenRefreshCount int
+	var uploadAttempts int
+	var lastFormGrant, lastFormRefresh, lastFormClientID, lastFormClientSecret, lastTokenCT string
+	var force401Once bool
+	var nextIssuedToken = freshToken1
+
+	// Verify default HTTPDriveUploader transport enforces TLS 1.2+ and Proxy: nil (SEC-04).
+	defaultUploader, err := NewHTTPDriveUploader(gate, sec, HTTPDriveConfig{})
+	if err != nil {
+		t.Fatalf("NewHTTPDriveUploader(default): %v", err)
+	}
+	defaultTr, ok := defaultUploader.client.Transport.(*http.Transport)
+	if !ok || defaultTr.TLSClientConfig == nil || defaultTr.TLSClientConfig.MinVersion != tls.VersionTLS12 {
+		t.Fatalf("expected default Drive transport TLS MinVersion=TLS1.2")
+	}
+	if defaultTr.Proxy != nil {
+		t.Fatalf("SEC-04 VIOLATION: expected default Drive transport Proxy=nil")
+	}
+
+	tlsSrv, tlsTransport := newInMemoryTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth2/token":
+			if r.Method != http.MethodPost {
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			body, _ := io.ReadAll(r.Body)
+			vals, _ := parseFormValues(string(body))
+
+			mu.Lock()
+			tokenRefreshCount++
+			lastTokenCT = r.Header.Get("Content-Type")
+			lastFormGrant = vals["grant_type"]
+			lastFormRefresh = vals["refresh_token"]
+			lastFormClientID = vals["client_id"]
+			lastFormClientSecret = vals["client_secret"]
+			issued := nextIssuedToken
+			mu.Unlock()
+
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"access_token":%q,"expires_in":3600,"token_type":"Bearer"}`, issued)
+
+		case "/upload/drive/v3/files":
+			_, _ = io.Copy(io.Discard, r.Body)
+			mu.Lock()
+			uploadAttempts++
+			should401 := force401Once
+			if force401Once {
+				force401Once = false
+			}
+			expectedTok := nextIssuedToken
+			mu.Unlock()
+
+			if should401 {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"invalid_credentials"}`))
+				return
+			}
+			if r.Header.Get("Authorization") != "Bearer "+expectedTok {
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"wrong_bearer"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"drive-oauth-file-777","name":"oauth-test.tar.zst.age"}`))
+
+		case "/oauth2/redirect":
+			http.Redirect(w, r, "https://evil.example/steal", http.StatusFound)
+
+		case "/oauth2/error":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = fmt.Fprintf(w, `{"error":"invalid_grant","detail":"secret=%s refresh=%s"}`, clientSecret, refreshTok)
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer tlsSrv.Close()
+
+	baseNow := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+
+	// 1. Proactive refresh on expired ExpiresAt stored in Keychain.
+	if err := SaveDriveOAuthConfig(ctx, sec, DriveOAuthConfig{
+		TokenURL:     tlsSrv.URL + "/oauth2/token",
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		RefreshToken: refreshTok,
+		AccessToken:  expiredToken,
+		ExpiresAt:    baseNow.Add(-5 * time.Minute),
+	}); err != nil {
+		t.Fatalf("SaveDriveOAuthConfig: %v", err)
+	}
+
+	uploader, err := NewHTTPDriveUploader(gate, sec, HTTPDriveConfig{
+		Endpoint:  tlsSrv.URL + "/upload/drive/v3/files?uploadType=multipart",
+		TokenURL:  tlsSrv.URL + "/oauth2/token",
+		Transport: tlsTransport,
+		Clock:     func() time.Time { return baseNow },
+	})
+	if err != nil {
+		t.Fatalf("NewHTTPDriveUploader(TLS): %v", err)
+	}
+
+	// Refused without D-10b consent BEFORE hitting either token or upload endpoint!
+	if _, err := uploader.UploadArchive(ctx, DriveUploadRequest{
+		ArchivePath:  archivePath,
+		DataClass:    store.ClassLocalOnly,
+		ConsentGiven: false,
+	}); !errors.Is(err, egress.ErrConsentRequired) {
+		t.Fatalf("expected ErrConsentRequired without consent, got %v", err)
+	}
+	if tokenRefreshCount != 0 || uploadAttempts != 0 {
+		t.Fatalf("expected 0 HTTP calls when consent denied, got refresh=%d uploads=%d", tokenRefreshCount, uploadAttempts)
+	}
+
+	// With consent -> proactively refreshes expired token via POST application/x-www-form-urlencoded, persists to Keychain, uploads!
+	res1, err := uploader.UploadArchive(ctx, DriveUploadRequest{
+		BackupID:     "bk-proactive",
+		ArchivePath:  archivePath,
+		DataClass:    store.ClassLocalOnly,
+		ConsentGiven: true,
+	})
+	if err != nil {
+		t.Fatalf("UploadArchive(proactive refresh): %v", err)
+	}
+	if res1.FileID != "drive-oauth-file-777" {
+		t.Fatalf("unexpected Drive upload result: %+v", res1)
+	}
+	if tokenRefreshCount != 1 || uploadAttempts != 1 {
+		t.Fatalf("expected 1 proactive refresh and 1 upload, got refresh=%d uploads=%d", tokenRefreshCount, uploadAttempts)
+	}
+	if lastTokenCT != "application/x-www-form-urlencoded" || lastFormGrant != "refresh_token" || lastFormRefresh != refreshTok || lastFormClientID != clientID || lastFormClientSecret != clientSecret {
+		t.Fatalf("unexpected OAuth2 refresh form: ct=%q grant=%q client=%q", lastTokenCT, lastFormGrant, lastFormClientID)
+	}
+
+	// Verify updated DriveOAuthConfig was persisted in Keychain with freshToken1 & new ExpiresAt!
+	loadedCfg, structured, err := LoadDriveOAuthConfig(ctx, sec)
+	if err != nil || !structured {
+		t.Fatalf("LoadDriveOAuthConfig: structured=%v err=%v", structured, err)
+	}
+	if loadedCfg.AccessToken != freshToken1 || !loadedCfg.ExpiresAt.Equal(baseNow.Add(time.Hour)) {
+		t.Fatalf("Keychain not updated with refreshed access token/expiry: expires=%v", loadedCfg.ExpiresAt)
+	}
+
+	// Verify egress audit log recorded the OAuth2 refresh call!
+	audits, err := st.QueryAudit(ctx, 50)
+	if err != nil {
+		t.Fatalf("QueryAudit: %v", err)
+	}
+	foundOAuthAudit := false
+	for _, a := range audits {
+		if a.Destination == "backup:google_drive_oauth" && strings.HasPrefix(a.Outcome, "allow") {
+			foundOAuthAudit = true
+			break
+		}
+	}
+	if !foundOAuthAudit {
+		t.Fatalf("expected egress audit row for backup:google_drive_oauth")
+	}
+
+	// 2. Reactive refresh on HTTP 401 Unauthorized (token not expired locally, but revoked server-side).
+	mu.Lock()
+	force401Once = true
+	nextIssuedToken = freshToken2
+	mu.Unlock()
+
+	res2, err := uploader.UploadArchive(ctx, DriveUploadRequest{
+		BackupID:     "bk-reactive-401",
+		ArchivePath:  archivePath,
+		DataClass:    store.ClassLocalOnly,
+		ConsentGiven: true,
+	})
+	if err != nil {
+		t.Fatalf("UploadArchive(reactive 401 refresh): %v", err)
+	}
+	if res2.FileID != "drive-oauth-file-777" {
+		t.Fatalf("unexpected 401-retry upload result: %+v", res2)
+	}
+	if tokenRefreshCount != 2 || uploadAttempts != 3 { // 1st upload + 401 attempt + retry attempt
+		t.Fatalf("expected reactive refresh on 401 + single retry, got refresh=%d uploads=%d", tokenRefreshCount, uploadAttempts)
+	}
+	loadedCfg2, _, err := LoadDriveOAuthConfig(ctx, sec)
+	if err != nil || loadedCfg2.AccessToken != freshToken2 {
+		t.Fatalf("expected Keychain updated with freshToken2 after 401 retry")
+	}
+
+	// 3. Insecure non-HTTPS TokenURL MUST be refused!
+	if _, err := NewHTTPDriveUploader(gate, sec, HTTPDriveConfig{
+		Endpoint: tlsSrv.URL + "/upload/drive/v3/files",
+		TokenURL: "http://oauth2.googleapis.com/token",
+	}); !errors.Is(err, ErrDriveInsecureEndpoint) {
+		t.Fatalf("expected ErrDriveInsecureEndpoint for http TokenURL, got %v", err)
+	}
+
+	// 4. Redirect on OAuth2 token endpoint MUST be refused (ErrDriveRedirectRefused)!
+	if _, err := uploader.RefreshAccessToken(ctx, DriveOAuthConfig{
+		TokenURL:     tlsSrv.URL + "/oauth2/redirect",
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		RefreshToken: refreshTok,
+	}, store.ClassShareable, true); !errors.Is(err, ErrDriveRedirectRefused) {
+		t.Fatalf("expected ErrDriveRedirectRefused on OAuth token redirect, got %v", err)
+	}
+
+	// 5. OAuth2 refresh error response echoing secrets MUST be redacted (N-08)!
+	_, err = uploader.RefreshAccessToken(ctx, DriveOAuthConfig{
+		TokenURL:     tlsSrv.URL + "/oauth2/error",
+		ClientID:     clientID,
+		ClientSecret: clientSecret,
+		RefreshToken: refreshTok,
+	}, store.ClassShareable, true)
+	if !errors.Is(err, ErrDriveOAuthRefreshFailed) {
+		t.Fatalf("expected ErrDriveOAuthRefreshFailed on 400 error, got %v", err)
+	}
+	if strings.Contains(err.Error(), clientSecret) || strings.Contains(err.Error(), refreshTok) {
+		t.Fatalf("N-08 VIOLATION: OAuth2 secrets leaked in refresh error: %v", err)
+	}
+}
+
+func parseFormValues(raw string) (map[string]string, error) {
+	out := make(map[string]string)
+	for _, pair := range strings.Split(raw, "&") {
+		if pair == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(pair, "=")
+		if !ok {
+			continue
+		}
+		out[k] = v
+	}
+	return out, nil
+}
+
+type pipeListener struct {
+	addr   net.Addr
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return l.addr }
+
+func (l *pipeListener) DialContext(ctx context.Context, _, _ string) (net.Conn, error) {
+	c1, c2 := net.Pipe()
+	select {
+	case l.conns <- c2:
+		return c1, nil
+	case <-l.closed:
+		_ = c1.Close()
+		_ = c2.Close()
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		_ = c1.Close()
+		_ = c2.Close()
+		return nil, ctx.Err()
+	}
+}
+
+// newInMemoryTLSServer runs a real httptest TLS 1.2+ server over net.Pipe() so TLS handshakes,
+// HTTP/1.1 framing, and redirect refusal are exercised end-to-end without requiring OS sockets.
+func newInMemoryTLSServer(t *testing.T, h http.Handler) (*httptest.Server, http.RoundTripper) {
+	t.Helper()
+	pl := &pipeListener{
+		addr:   &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443},
+		conns:  make(chan net.Conn, 16),
+		closed: make(chan struct{}),
+	}
+	srv := httptest.NewUnstartedServer(h)
+	srv.Listener = pl
+	srv.StartTLS()
+	tr := srv.Client().Transport.(*http.Transport).Clone()
+	tr.DialContext = pl.DialContext
+	tr.Proxy = nil
+	if tr.TLSClientConfig != nil {
+		tr.TLSClientConfig.MinVersion = tls.VersionTLS12
+	}
+	return srv, tr
 }
 
 func toSet(items []string) map[string]bool {

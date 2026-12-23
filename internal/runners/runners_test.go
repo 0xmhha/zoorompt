@@ -257,6 +257,7 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"Created 
 		"--model", "claude-sonnet-4-6", "--effort", "medium",
 		"--plugin-dir", "--setting-sources", "--strict-mcp-config", "--mcp-config",
 		"--no-session-persistence", "--no-chrome", "--permission-mode", "dontAsk",
+		"--permission-prompts", "none",
 		"--allowedTools", "Read,Write", "--max-budget-usd",
 		"--bare", "--system-prompt-file",
 	} {
@@ -1471,4 +1472,397 @@ func TestPackageImportBoundary(t *testing.T) {
 			}
 		}
 	}
+}
+
+type runnerRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f runnerRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestClaudeCodePermissionPromptsAPIKeyHelperAndSpikeABaseline verifies:
+//   - --permission-prompts none is emitted alongside --permission-mode dontAsk (02-design.md §5.2)
+//   - controlled auth_mode=api_key_helper works without Keychain AnthropicAPIKey, writes 0600 settings.json,
+//     passes --settings, rejects empty helper (D-09), and rejects embedded live secrets (N-08)
+//   - Spike A built-in baseline (DefaultClaudeBuiltinBaseline) prevents false-positive isolation_unexpected_skill
+//     while rogue user skills still fail as env_failed (F-05)
+func TestClaudeCodePermissionPromptsAPIKeyHelperAndSpikeABaseline(t *testing.T) {
+	ctx := context.Background()
+	st, gate, sec, _ := newTestDeps(t)
+
+	// Verify DefaultClaudeBuiltinBaseline returns fresh copies of the 18 skills & 7 cc-plugin-* entries.
+	base1 := DefaultClaudeBuiltinBaseline()
+	if base1.CLIVersion != "2.1.354" || len(base1.Skills) != 18 || len(base1.Plugins) != 7 {
+		t.Fatalf("unexpected DefaultClaudeBuiltinBaseline: version=%q skills=%d plugins=%d", base1.CLIVersion, len(base1.Skills), len(base1.Plugins))
+	}
+	base1.Skills[0] = "MUTATED"
+	base2 := DefaultClaudeBuiltinBaseline()
+	if base2.Skills[0] == "MUTATED" {
+		t.Fatalf("DefaultClaudeBuiltinBaseline returned shared backing slice")
+	}
+
+	binDir := t.TempDir()
+	mockBin := writeExecutableScript(t, binDir, "mock-claude-helper", `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "2.1.354 (Claude Code)"; exit 0; fi
+env > env_dump.txt
+printf '%s\n' "$@" > args_dump.txt
+CWD_NOW=$(pwd)
+printf '{"type":"system","subtype":"init","claude_code_version":"2.1.354","model":"claude-sonnet-4-6","skills":["sample-skill","deep-research","dataviz","code-review"],"plugins":["sample-skill","cc-plugin-builtin","cc-plugin-dataviz"],"tools":["Read"],"mcp_servers":[],"memory_paths":null,"cwd":"%s"}\n' "$CWD_NOW"
+printf '{"type":"assistant","message":{"model":"claude-sonnet-4-6","content":[{"type":"text","text":"helper ok"}]}}\n'
+printf '{"type":"result","subtype":"success","is_error":false,"result":"helper ok","num_turns":1,"duration_ms":100,"total_cost_usd":0.001,"usage":{"input_tokens":20,"output_tokens":10},"modelUsage":{"claude-sonnet-4-6":{"inputTokens":20,"outputTokens":10}},"permission_denials":[]}\n'
+`)
+
+	// Intentionally leave Keychain EMPTY (zero secrets.AnthropicAPIKey).
+	r := NewClaudeCodeRunner(ClaudeCodeConfig{
+		BinaryPath: mockBin,
+		Store:      st,
+		Gate:       gate,
+		Secrets:    sec,
+	})
+
+	// 1. Controlled api_key_helper with EMPTY helper MUST fail with ErrAPIKeyRequiredForControlled (D-09).
+	if _, err := r.Prepare(ctx, RunSpec{
+		SlotDir:  filepath.Join(t.TempDir(), "slot-empty-helper"),
+		Mode:     ModeControlled,
+		AuthMode: AuthModeAPIKeyHelper,
+		Model:    "claude-sonnet-4-6",
+		Message:  "hi",
+	}); !errors.Is(err, ErrAPIKeyRequiredForControlled) {
+		t.Fatalf("D-09 violation: expected ErrAPIKeyRequiredForControlled for empty api_key_helper, got %v", err)
+	}
+
+	// 2. Reject raw live API key mistakenly provided as apiKeyHelper (N-08).
+	if _, err := r.Prepare(ctx, RunSpec{
+		SlotDir:      filepath.Join(t.TempDir(), "slot-secret-helper"),
+		Mode:         ModeControlled,
+		AuthMode:     AuthModeAPIKeyHelper,
+		APIKeyHelper: "sk-ant-api" + "03-LEAKEDKEYVALUE1234567890abcdef",
+		Model:        "claude-sonnet-4-6",
+		Message:      "hi",
+	}); !errors.Is(err, egress.ErrSecretDetected) {
+		t.Fatalf("N-08 violation: expected ErrSecretDetected for raw key in APIKeyHelper, got %v", err)
+	}
+
+	// 3. Controlled api_key_helper with non-empty helper path succeeds WITHOUT Keychain AnthropicAPIKey!
+	helperCmd := filepath.Join(binDir, "my-key-helper.sh")
+	prep, err := r.Prepare(ctx, RunSpec{
+		SlotDir:      filepath.Join(t.TempDir(), "slot-ok-helper"),
+		DataClass:    store.ClassShareable,
+		Mode:         ModeControlled,
+		AuthMode:     AuthModeAPIKeyHelper,
+		APIKeyHelper: helperCmd,
+		Model:        "claude-sonnet-4-6",
+		SystemPrompt: "Be terse.",
+		Message:      "hello",
+		PromptFiles: map[string][]byte{
+			"SKILL.md": []byte("---\nname: sample-skill\n---\nInstructions\n"),
+		},
+	})
+	if err != nil {
+		t.Fatalf("Prepare controlled api_key_helper failed without Keychain key: %v", err)
+	}
+
+	wantSettingsPath := filepath.Join(prep.HomeDir, ".claude", "settings.json")
+	if prep.SettingsFile != wantSettingsPath {
+		t.Fatalf("expected SettingsFile=%q, got %q", wantSettingsPath, prep.SettingsFile)
+	}
+	settingsRaw, err := os.ReadFile(prep.SettingsFile)
+	if err != nil {
+		t.Fatalf("read generated settings.json: %v", err)
+	}
+	var settingsObj map[string]string
+	if err := json.Unmarshal(settingsRaw, &settingsObj); err != nil {
+		t.Fatalf("unmarshal settings.json: %v", err)
+	}
+	if settingsObj["apiKeyHelper"] != helperCmd {
+		t.Fatalf("expected settings.json apiKeyHelper=%q, got %+v", helperCmd, settingsObj)
+	}
+	info, err := os.Stat(prep.SettingsFile)
+	if err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("expected settings.json mode 0600, got %v (err=%v)", info.Mode().Perm(), err)
+	}
+
+	// Verify BuildArgs includes --permission-prompts none, --bare, and --settings <settings.json>.
+	args := r.BuildArgs(prep)
+	joinedArgs := strings.Join(args, " ")
+	for _, pair := range []string{
+		"--permission-mode dontAsk",
+		"--permission-prompts none",
+		"--settings " + prep.SettingsFile,
+		"--bare",
+	} {
+		if !strings.Contains(joinedArgs, pair) {
+			t.Errorf("BuildArgs missing %q: %s", pair, joinedArgs)
+		}
+	}
+
+	// Verify BuildEnv does NOT inject ANTHROPIC_API_KEY when auth_mode == api_key_helper.
+	for _, kv := range r.BuildEnv(prep, "") {
+		if strings.HasPrefix(kv, "ANTHROPIC_API_KEY=") {
+			t.Fatalf("unexpected ANTHROPIC_API_KEY in api_key_helper env: %s", kv)
+		}
+	}
+
+	// Run end-to-end: Spike A built-in skills/plugins + auto-discovered sample-skill MUST PASS!
+	res, err := r.Run(ctx, prep, nil)
+	if err != nil {
+		t.Fatalf("Run controlled api_key_helper: %v", err)
+	}
+	if res.Status != StatusPassed || res.FinalReply != "helper ok" {
+		t.Fatalf("expected StatusPassed with Spike A built-in baseline + api_key_helper, got status=%s envFail=%q err=%v",
+			res.Status, res.EnvFailureReason, res.Err)
+	}
+
+	// 4. Default helper on ClaudeCodeConfig also works without RunSpec.APIKeyHelper.
+	rCfgHelper := NewClaudeCodeRunner(ClaudeCodeConfig{
+		BinaryPath:   mockBin,
+		APIKeyHelper: helperCmd,
+		Store:        st,
+		Gate:         gate,
+		Secrets:      sec,
+	})
+	prepCfg, err := rCfgHelper.Prepare(ctx, RunSpec{
+		SlotDir:  filepath.Join(t.TempDir(), "slot-cfg-helper"),
+		Mode:     ModeControlled,
+		AuthMode: AuthModeAPIKeyHelper,
+		Model:    "claude-sonnet-4-6",
+		Message:  "hi",
+	})
+	if err != nil || prepCfg.SettingsFile == "" {
+		t.Fatalf("expected ClaudeCodeConfig.APIKeyHelper fallback to work, err=%v settings=%q", err, prepCfg.SettingsFile)
+	}
+
+	// 5. ExcludeBuiltinBaseline: true rejects even Spike A built-in skills as env_failed.
+	strictPrep, err := r.Prepare(ctx, RunSpec{
+		SlotDir:                filepath.Join(t.TempDir(), "slot-no-baseline"),
+		DataClass:              store.ClassShareable,
+		Mode:                   ModeHarness,
+		Model:                  "claude-sonnet-4-6",
+		Message:                "hi",
+		ExcludeBuiltinBaseline: true,
+		AllowList: &trace.AllowListCheck{
+			AllowedSkills:  []string{"sample-skill"},
+			AllowedPlugins: []string{"sample-skill"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Prepare strict no-baseline: %v", err)
+	}
+	strictRes, err := r.Run(ctx, strictPrep, nil)
+	if err != nil {
+		t.Fatalf("Run strict no-baseline: %v", err)
+	}
+	if strictRes.Status != StatusEnvFailed || !strings.Contains(strictRes.EnvFailureReason, "isolation_unexpected_skill:") {
+		t.Fatalf("expected env_failed when ExcludeBuiltinBaseline=true, got status=%s reason=%q", strictRes.Status, strictRes.EnvFailureReason)
+	}
+}
+
+// TestOpenAIReasoningEffortSerialization verifies that OpenAIRunner sends "reasoning_effort"
+// in both Run and Complete when Effort is non-empty and omits it when empty (F-07, F-48).
+func TestOpenAIReasoningEffortSerialization(t *testing.T) {
+	ctx := context.Background()
+	st, gate, sec, _ := newTestDeps(t)
+
+	const openaiKey = "sk-proj-" + "EFFORTTESTKEY1234567890abcdefghij"
+	if err := sec.Set(ctx, secrets.OpenAIAPIKey, secrets.NewValue([]byte(openaiKey))); err != nil {
+		t.Fatalf("sec.Set openai: %v", err)
+	}
+
+	var mu sync.Mutex
+	var capturedBodies []map[string]any
+	httpClient := &http.Client{
+		Transport: runnerRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			raw, _ := io.ReadAll(r.Body)
+			var obj map[string]any
+			if err := json.Unmarshal(raw, &obj); err != nil {
+				t.Errorf("unmarshal openai request body: %v", err)
+			}
+			mu.Lock()
+			capturedBodies = append(capturedBodies, obj)
+			mu.Unlock()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"id":"chatcmpl_eff","model":"o3-mini","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}],"usage":{"prompt_tokens":10,"completion_tokens":5}}`)),
+			}, nil
+		}),
+	}
+
+	oa := NewOpenAIRunner(OpenAIConfig{
+		Store:      st,
+		Gate:       gate,
+		Secrets:    sec,
+		BaseURL:    "https://api.openai.example",
+		HTTPClient: httpClient,
+	})
+
+	// 1. Run with Effort="high" -> reasoning_effort present.
+	prepHigh, err := oa.Prepare(ctx, RunSpec{
+		DataClass: store.ClassShareable,
+		Mode:      ModeControlled,
+		Model:     "o3-mini",
+		Effort:    "high",
+		Message:   "Solve puzzle",
+	})
+	if err != nil {
+		t.Fatalf("Prepare high: %v", err)
+	}
+	if res, err := oa.Run(ctx, prepHigh, nil); err != nil || res.Status != StatusPassed {
+		t.Fatalf("Run high: status=%s err=%v resErr=%v", res.Status, err, res.Err)
+	}
+
+	// 2. Run with Effort="" -> reasoning_effort omitted.
+	prepEmpty, err := oa.Prepare(ctx, RunSpec{
+		DataClass: store.ClassShareable,
+		Mode:      ModeControlled,
+		Model:     "o3-mini",
+		Effort:    "",
+		Message:   "Simple hello",
+	})
+	if err != nil {
+		t.Fatalf("Prepare empty: %v", err)
+	}
+	if res, err := oa.Run(ctx, prepEmpty, nil); err != nil || res.Status != StatusPassed {
+		t.Fatalf("Run empty: status=%s err=%v resErr=%v", res.Status, err, res.Err)
+	}
+
+	// 3. Complete with Effort="low" -> reasoning_effort present.
+	if _, err := oa.Complete(ctx, DirectRequest{
+		Model:      "o3-mini",
+		Effort:     "low",
+		UserPrompt: "Review briefly",
+		Purpose:    egress.PurposeReview,
+		DataClass:  store.ClassShareable,
+	}); err != nil {
+		t.Fatalf("Complete low: %v", err)
+	}
+
+	// 4. Complete with Effort="" -> reasoning_effort omitted.
+	if _, err := oa.Complete(ctx, DirectRequest{
+		Model:      "o3-mini",
+		Effort:     "   ",
+		UserPrompt: "Review default",
+		Purpose:    egress.PurposeReview,
+		DataClass:  store.ClassShareable,
+	}); err != nil {
+		t.Fatalf("Complete empty: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(capturedBodies) != 4 {
+		t.Fatalf("expected 4 captured OpenAI requests, got %d", len(capturedBodies))
+	}
+	if got := capturedBodies[0]["reasoning_effort"]; got != "high" {
+		t.Errorf("Run(Effort=high): reasoning_effort=%v, want \"high\"", got)
+	}
+	if _, exists := capturedBodies[1]["reasoning_effort"]; exists {
+		t.Errorf("Run(Effort=\"\"): expected reasoning_effort omitted, got %v", capturedBodies[1]["reasoning_effort"])
+	}
+	if got := capturedBodies[2]["reasoning_effort"]; got != "low" {
+		t.Errorf("Complete(Effort=low): reasoning_effort=%v, want \"low\"", got)
+	}
+	if _, exists := capturedBodies[3]["reasoning_effort"]; exists {
+		t.Errorf("Complete(Effort=\"   \"): expected reasoning_effort omitted, got %v", capturedBodies[3]["reasoning_effort"])
+	}
+}
+
+// TestOllamaListLocalModels verifies OllamaRunner.ListLocalModels queries GET /api/tags
+// strictly through Gate.DoLoopbackHTTP (D-10d) and returns arbitrary local models cleanly.
+func TestOllamaListLocalModels(t *testing.T) {
+	ctx := context.Background()
+	st, _, _, _ := newTestDeps(t)
+
+	// 1. Non-loopback host is rejected fail-closed before dialing (D-10d).
+	gateDefault := egress.NewGate(st, nil, nil)
+	nonLoopback := NewOllamaRunner(OllamaConfig{
+		BaseURL: "http://93.184.216.34:11434",
+		Store:   st,
+		Gate:    gateDefault,
+	})
+	if _, err := nonLoopback.ListLocalModels(ctx); !errors.Is(err, egress.ErrNonLoopbackAddress) {
+		t.Fatalf("D-10d violation: expected ErrNonLoopbackAddress on public IP, got %v", err)
+	}
+
+	// 2. Deterministic parser & Gate.DoLoopbackHTTP wiring via in-memory Transport (sandbox-safe).
+	gateRT := egress.NewGate(st, nil, nil)
+	var sawMethod, sawPath string
+	gateRT.LoopbackClient.Transport = runnerRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		sawMethod = r.Method
+		sawPath = r.URL.Path
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body: io.NopCloser(strings.NewReader(`{
+				"models": [
+					{"name": "gemma3:latest", "model": "gemma3:latest"},
+					{"name": "phi4:14b", "model": "phi4:14b"},
+					{"name": "", "model": "my-custom-modelfile:v2"},
+					{"name": "gemma3:latest", "model": "gemma3:latest"}
+				]
+			}`)),
+		}, nil
+	})
+	rtRunner := NewOllamaRunner(OllamaConfig{
+		BaseURL: "http://127.0.0.1:11434",
+		Store:   st,
+		Gate:    gateRT,
+	})
+	models, err := rtRunner.ListLocalModels(ctx)
+	if err != nil {
+		t.Fatalf("ListLocalModels via RoundTripper: %v", err)
+	}
+	if sawMethod != http.MethodGet || sawPath != "/api/tags" {
+		t.Fatalf("expected GET /api/tags, got %s %s", sawMethod, sawPath)
+	}
+	want := []string{"gemma3:latest", "phi4:14b", "my-custom-modelfile:v2"}
+	if strings.Join(models, ",") != strings.Join(want, ",") {
+		t.Fatalf("ListLocalModels = %v, want %v", models, want)
+	}
+
+	// 3. Invalid JSON and empty models array handling in parser.
+	if empty, err := parseOllamaTagsResponse([]byte(`{"models":[]}`)); err != nil || len(empty) != 0 {
+		t.Fatalf("expected empty slice on empty models, got %v (err=%v)", empty, err)
+	}
+	if _, err := parseOllamaTagsResponse([]byte(`{bad json`)); err == nil {
+		t.Fatalf("expected error on invalid /api/tags JSON")
+	}
+
+	// 4. Live loopback httptest.NewServer check (skips cleanly if sandbox forbids loopback bind/connect).
+	t.Run("live_loopback_httptest", func(t *testing.T) {
+		ln, listenErr := net.Listen("tcp4", "127.0.0.1:0")
+		if listenErr != nil {
+			t.Skipf("skipping live loopback httptest check in sandboxed environment: %v", listenErr)
+		}
+		srv := &httptest.Server{
+			Listener: ln,
+			Config: &http.Server{
+				Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodGet || r.URL.Path != "/api/tags" {
+						http.NotFound(w, r)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"models":[{"name":"gemma3:4b"},{"name":"phi4:latest"},{"name":"acme-prompt-eval:dev"}]}`))
+				}),
+			},
+		}
+		srv.Start()
+		defer srv.Close()
+
+		liveRunner := NewOllamaRunner(OllamaConfig{
+			BaseURL: srv.URL,
+			Store:   st,
+			Gate:    gateDefault,
+		})
+		liveModels, err := liveRunner.ListLocalModels(ctx)
+		if err != nil {
+			if strings.Contains(err.Error(), "operation not permitted") {
+				t.Skipf("skipping live loopback connect in sandboxed environment: %v", err)
+			}
+			t.Fatalf("ListLocalModels via live loopback server: %v", err)
+		}
+		wantLive := []string{"gemma3:4b", "phi4:latest", "acme-prompt-eval:dev"}
+		if strings.Join(liveModels, ",") != strings.Join(wantLive, ",") {
+			t.Fatalf("live ListLocalModels = %v, want %v", liveModels, wantLive)
+		}
+	})
 }

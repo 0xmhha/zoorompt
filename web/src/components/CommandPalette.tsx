@@ -1,12 +1,15 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import { apiClient } from "../api/client";
 import type { HistorySearchItemDTO } from "../api/schemas";
-import type { NavDestination } from "../state/workspaceReducer";
+import type { LayoutPreset, NavDestination } from "../state/workspaceReducer";
 
 export interface CommandPaletteProps {
   open: boolean;
   historyItems: HistorySearchItemDTO[];
   onClose: () => void;
   onNavigate: (nav: NavDestination) => void;
+  onApplyLayoutPreset: (preset: LayoutPreset) => void;
+  onOpenHistoryHit: (item: HistorySearchItemDTO) => void;
   onToggleRail: () => void;
   onToggleExplorer: () => void;
   onToggleInspector: () => void;
@@ -28,6 +31,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   historyItems,
   onClose,
   onNavigate,
+  onApplyLayoutPreset,
+  onOpenHistoryHit,
   onToggleRail,
   onToggleExplorer,
   onToggleInspector,
@@ -36,6 +41,41 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onEmergencyStop,
 }) => {
   const [query, setQuery] = useState("");
+  const [liveHistory, setLiveHistory] = useState<HistorySearchItemDTO[]>([]);
+  const [searching, setSearching] = useState(false);
+
+  // Live debounced F-24 server history search inside ⌘K Command Palette
+  useEffect(() => {
+    if (!open) return;
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setLiveHistory(historyItems.slice(0, 5));
+      setSearching(false);
+      return;
+    }
+    let cancelled = false;
+    setSearching(true);
+    const timer = setTimeout(() => {
+      void apiClient
+        .searchHistory({ q: trimmed, limit: 10 })
+        .then((res) => {
+          if (!cancelled) {
+            setLiveHistory(res.items);
+            setSearching(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setLiveHistory([]);
+            setSearching(false);
+          }
+        });
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [open, query, historyItems]);
 
   const actions = useMemo<PaletteAction[]>(
     () => [
@@ -46,6 +86,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       { id: "nav-publish", label: "Go to Publish & Live Check", category: "Navigate", shortcut: "⌘5", run: () => onNavigate("publish") },
       { id: "nav-tutorials", label: "Go to Model-Tagged Tutorials", category: "Navigate", shortcut: "⌘6", run: () => onNavigate("tutorials") },
       { id: "nav-settings", label: "Go to Settings & Keychain Security", category: "Navigate", shortcut: "⌘,", run: () => onNavigate("settings") },
+      { id: "preset-focus", label: "Layout Preset: Focus Writing (Editor Full Canvas)", category: "Preset", run: () => onApplyLayoutPreset("focus_writing") },
+      { id: "preset-diff", label: "Layout Preset: Diff Analysis (Synced Diff + Inspector)", category: "Preset", run: () => onApplyLayoutPreset("diff_analysis") },
+      { id: "preset-timeline", label: "Layout Preset: Timeline Fullscreen", category: "Preset", run: () => onApplyLayoutPreset("timeline_fullscreen") },
+      { id: "preset-default", label: "Layout Preset: Standard 4-Zone Workbench", category: "Preset", run: () => onApplyLayoutPreset("default") },
       { id: "act-blind", label: "Open Blind Pairwise Vote Modal (F-13)", category: "Action", run: onOpenBlindVote },
       { id: "act-rail", label: "Toggle Left Navigation Rail", category: "Layout", shortcut: "⌘\\", run: onToggleRail },
       { id: "act-explorer", label: "Toggle Secondary Explorer", category: "Layout", shortcut: "⌘B", run: onToggleExplorer },
@@ -55,6 +99,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     ],
     [
       onNavigate,
+      onApplyLayoutPreset,
       onOpenBlindVote,
       onToggleRail,
       onToggleExplorer,
@@ -75,15 +120,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       )
     : actions;
 
-  const matchedHistory = q
-    ? historyItems.filter(
-        (h) =>
-          (h.bText ?? "").toLowerCase().includes(q) ||
-          (h.aText ?? "").toLowerCase().includes(q) ||
-          h.file.toLowerCase().includes(q),
-      )
-    : historyItems.slice(0, 3);
-
   return (
     <div
       className="modal-backdrop"
@@ -98,7 +134,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             autoFocus
             type="text"
             className="input-control"
-            placeholder="Type a command, view, or sentence history query..."
+            placeholder="Type a command, layout preset, or sentence history query..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -117,7 +153,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         <div className="stage-scroll stack-md">
           <div>
             <div className="explorer-section-head">
-              <span>Commands</span>
+              <span>Commands &amp; Layout Presets (INF-13)</span>
               <span className="mono">{matchedActions.length}</span>
             </div>
             <div className="flat-list">
@@ -141,20 +177,28 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             </div>
           </div>
 
-          {matchedHistory.length > 0 && (
-            <div>
-              <div className="explorer-section-head">
-                <span>Sentence History (F-24)</span>
-                <span className="mono">{matchedHistory.length}</span>
-              </div>
+          <div>
+            <div className="explorer-section-head">
+              <span>Sentence History (F-24 · Live Search)</span>
+              <span className="mono">
+                {searching ? "searching..." : liveHistory.length}
+              </span>
+            </div>
+            {liveHistory.length === 0 ? (
+              <p className="type-micro muted">
+                {query.trim()
+                  ? "No matching sentence history hits on server."
+                  : "Type a word or sentence to search across past experiments."}
+              </p>
+            ) : (
               <div className="flat-list">
-                {matchedHistory.map((h) => (
+                {liveHistory.map((h, idx) => (
                   <button
-                    key={`${h.changeUnitSeq}-${h.file}`}
+                    key={`${h.experimentId ?? "na"}-${h.changeUnitSeq}-${h.file}-${idx}`}
                     type="button"
                     className="flat-row"
                     onClick={() => {
-                      onNavigate("timeline");
+                      onOpenHistoryHit(h);
                       onClose();
                     }}
                   >
@@ -167,8 +211,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   </button>
                 ))}
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       </div>
     </div>

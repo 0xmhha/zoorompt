@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	gosync "sync"
@@ -26,8 +27,9 @@ type PGXRemoteDB = PGXClient
 
 // PGXClient implements RLSInspector and RemoteDB over PostgreSQL using pure-Go github.com/jackc/pgx/v5 (CGO_ENABLED=0).
 type PGXClient struct {
-	mu   gosync.Mutex
-	conn *pgx.Conn
+	mu           gosync.Mutex
+	conn         *pgx.Conn
+	knownSecrets []secrets.Value
 }
 
 // NewPGXClient wraps an already-established *pgx.Conn.
@@ -40,10 +42,13 @@ func ConnectPGX(ctx context.Context, connString string) (*PGXClient, error) {
 	if strings.TrimSpace(connString) == "" {
 		return nil, errors.New("cloud postgres connection string is empty")
 	}
-	secretVal := secrets.NewValue([]byte(connString))
+	known := []secrets.Value{secrets.NewValue([]byte(connString))}
 	cfg, err := pgx.ParseConfig(connString)
 	if err != nil {
-		return nil, fmt.Errorf("parse cloud postgres config: %s", redactPGError(err, secretVal))
+		return nil, fmt.Errorf("parse cloud postgres config: %s", redactPGError(err, known...))
+	}
+	if cfg.Password != "" {
+		known = append(known, secrets.NewValue([]byte(cfg.Password)))
 	}
 	// SEC-04: enforce TLS on all non-loopback cloud Postgres connections (never downgrade to plaintext).
 	if !isLoopbackHost(cfg.Host) && cfg.TLSConfig == nil {
@@ -51,9 +56,9 @@ func ConnectPGX(ctx context.Context, connString string) (*PGXClient, error) {
 	}
 	conn, err := pgx.ConnectConfig(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("connect cloud postgres: %s", redactPGError(err, secretVal))
+		return nil, fmt.Errorf("connect cloud postgres: %s", redactPGError(err, known...))
 	}
-	return &PGXClient{conn: conn}, nil
+	return &PGXClient{conn: conn, knownSecrets: known}, nil
 }
 
 // ConnectPGXFromSecrets retrieves secrets.CloudPostgresURL from the OS keychain and dials PostgreSQL (N-08).
@@ -68,22 +73,29 @@ func ConnectPGXFromSecrets(ctx context.Context, sec *secrets.Store) (*PGXClient,
 	return ConnectPGX(ctx, val.RevealString())
 }
 
+var (
+	reURIUserinfo    = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://)([^/\s@]+)@`)
+	reDSNPassword    = regexp.MustCompile(`(?i)\b(password|passwd|pwd)\s*=\s*('[^']*'|"[^"]*"|\S+)`)
+	reBearerToken    = regexp.MustCompile(`(?i)\b(Bearer\s+)([^\s,;]+)`)
+	reSigV4Cred      = regexp.MustCompile(`(?i)(Credential=)([^,\s]+)`)
+	reSigV4Signature = regexp.MustCompile(`(?i)(Signature=)([0-9a-fA-F]+)`)
+)
+
+func redactSyncText(msg string, known ...secrets.Value) string {
+	out := secrets.RedactText(msg, known)
+	out = reURIUserinfo.ReplaceAllString(out, "${1}[REDACTED]@")
+	out = reDSNPassword.ReplaceAllString(out, "${1}=[REDACTED]")
+	out = reBearerToken.ReplaceAllString(out, "${1}[REDACTED]")
+	out = reSigV4Cred.ReplaceAllString(out, "${1}[REDACTED]")
+	out = reSigV4Signature.ReplaceAllString(out, "${1}[REDACTED]")
+	return out
+}
+
 func redactPGError(err error, known ...secrets.Value) string {
-	msg := secrets.RedactText(err.Error(), known)
-	// Also scrub embedded password in Postgres URI (user:<redacted>@host) if pgx formatted a partial URI.
-	if idx := strings.Index(msg, "postgres"); idx >= 0 {
-		// Replace any user:pass@ pattern defensively.
-		parts := strings.Split(msg, "@")
-		if len(parts) > 1 {
-			for i := 0; i < len(parts)-1; i++ {
-				if schemeIdx := strings.LastIndex(parts[i], "://"); schemeIdx >= 0 {
-					parts[i] = parts[i][:schemeIdx+3] + "[REDACTED]"
-				}
-			}
-			msg = strings.Join(parts, "@")
-		}
+	if err == nil {
+		return ""
 	}
-	return msg
+	return redactSyncText(err.Error(), known...)
 }
 
 // Close closes the underlying PostgreSQL connection.
@@ -116,20 +128,20 @@ func (c *PGXClient) InspectRLS(ctx context.Context) (map[string]RLSStatus, bool,
 		  AND c.relname = ANY($1)
 	`, SyncedTables)
 	if err != nil {
-		return nil, true, fmt.Errorf("query pg_class RLS status: %w", err)
+		return nil, true, fmt.Errorf("query pg_class RLS status: %s", redactPGError(err, c.knownSecrets...))
 	}
 	statuses := make(map[string]RLSStatus, len(SyncedTables))
 	for rows.Next() {
 		var st RLSStatus
 		if err := rows.Scan(&st.TableName, &st.RowSecurity, &st.ForceRowSecurity); err != nil {
 			rows.Close()
-			return nil, true, fmt.Errorf("scan pg_class RLS row: %w", err)
+			return nil, true, fmt.Errorf("scan pg_class RLS row: %s", redactPGError(err, c.knownSecrets...))
 		}
 		statuses[st.TableName] = st
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return nil, true, fmt.Errorf("iterate pg_class RLS rows: %w", err)
+		return nil, true, fmt.Errorf("iterate pg_class RLS rows: %s", redactPGError(err, c.knownSecrets...))
 	}
 	rows.Close()
 
@@ -140,7 +152,7 @@ func (c *PGXClient) InspectRLS(ctx context.Context) (map[string]RLSStatus, bool,
 		WHERE rolname = current_user
 	`).Scan(&roleBypassRLS)
 	if err != nil {
-		return nil, true, fmt.Errorf("query pg_roles bypassrls for current_user: %w", err)
+		return nil, true, fmt.Errorf("query pg_roles bypassrls for current_user: %s", redactPGError(err, c.knownSecrets...))
 	}
 
 	return statuses, roleBypassRLS, nil
@@ -166,7 +178,7 @@ func (c *PGXClient) ListIDs(ctx context.Context, table string) (map[string]bool,
 
 	rows, err := c.conn.Query(ctx, query)
 	if err != nil {
-		return nil, fmt.Errorf("list remote IDs for %s: %w", sp.Name, err)
+		return nil, fmt.Errorf("list remote IDs for %s: %s", sp.Name, redactPGError(err, c.knownSecrets...))
 	}
 	defer rows.Close()
 
@@ -208,7 +220,7 @@ func (c *PGXClient) InsertRow(ctx context.Context, table string, row map[string]
 		return errors.New("pgx connection is closed")
 	}
 	if _, err := c.conn.Exec(ctx, query, args...); err != nil {
-		return fmt.Errorf("insert remote row into %s: %w", sp.Name, err)
+		return fmt.Errorf("insert remote row into %s: %s", sp.Name, redactPGError(err, c.knownSecrets...))
 	}
 	return nil
 }
@@ -280,7 +292,7 @@ func (c *PGXClient) FetchMissingRows(ctx context.Context, table string, localIDs
 
 	rows, err := c.conn.Query(ctx, query)
 	if err != nil {
-		return nil, fmt.Errorf("fetch remote rows for %s: %w", sp.Name, err)
+		return nil, fmt.Errorf("fetch remote rows for %s: %s", sp.Name, redactPGError(err, c.knownSecrets...))
 	}
 	defer rows.Close()
 

@@ -74,9 +74,10 @@ type ReviewRequest struct {
 	GuideSetID  string `json:"guideSetId,omitempty"`  // optional pre-composed guide_set ID
 
 	// Reviewer model metadata recorded in review and per-project cache key (F-19).
-	Provider    string  `json:"provider,omitempty"`
-	Model       string  `json:"model"`
-	Effort      string  `json:"effort,omitempty"`
+	Provider      string  `json:"provider,omitempty"`
+	Model         string  `json:"model,omitempty"`
+	ReviewerModel string  `json:"reviewerModel,omitempty"` // API contract alias (05-api-contract.md §4.6)
+	Effort        string  `json:"effort,omitempty"`
 	LensVersion string  `json:"lensVersion,omitempty"` // defaults to DefaultLensVersion
 	MaxTokens   int     `json:"maxTokens,omitempty"`
 	MaxCostUSD  float64 `json:"maxCostUsd,omitempty"`
@@ -234,6 +235,10 @@ func RunReview(
 	req.ProjectID = strings.TrimSpace(req.ProjectID)
 	req.VersionID = strings.TrimSpace(req.VersionID)
 	req.Model = strings.TrimSpace(req.Model)
+	req.ReviewerModel = strings.TrimSpace(req.ReviewerModel)
+	if req.Model == "" && req.ReviewerModel != "" {
+		req.Model = req.ReviewerModel
+	}
 	req.Effort = strings.TrimSpace(req.Effort)
 	req.GuideSetID = strings.TrimSpace(req.GuideSetID)
 	req.TargetModel = strings.TrimSpace(req.TargetModel)

@@ -1211,3 +1211,103 @@ func TestThreeClassMixedStoreBidirectionalAndVersionFloor(t *testing.T) {
 		t.Fatalf("Store A local unredacted v2 mutated: %q err=%v", gotLocalV2, err)
 	}
 }
+
+func TestSyncConfigAndRedactedRunSyncErrors(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. SyncConfig.Validate catches bad schemes, embedded credentials, invalid buckets, and PushOnly+PullOnly.
+	validCfg := SyncConfig{
+		S3Endpoint: "https://storage.example.com/s3",
+		S3Bucket:   "zoorompt-blobs",
+		S3Region:   "us-east-1",
+	}
+	if err := validCfg.Validate(); err != nil {
+		t.Fatalf("expected valid SyncConfig, got %v", err)
+	}
+
+	embeddedSecret := "s3-pass-" + "never-leak-777"
+	badConfigs := []SyncConfig{
+		{S3Endpoint: "", S3Bucket: "b"},
+		{S3Endpoint: "http://storage.example.com/s3", S3Bucket: "b"},
+		{S3Endpoint: "https://user:" + embeddedSecret + "@storage.example.com/s3", S3Bucket: "b"},
+		{S3Endpoint: "https://storage.example.com/s3", S3Bucket: "../evil"},
+		{S3Endpoint: "https://storage.example.com/s3", S3Bucket: "b", PushOnly: true, PullOnly: true},
+	}
+	for i, bc := range badConfigs {
+		err := bc.Validate()
+		if err == nil {
+			t.Errorf("badConfigs[%d] expected validation error", i)
+			continue
+		}
+		if strings.Contains(err.Error(), embeddedSecret) {
+			t.Fatalf("N-08 VIOLATION: embedded credential leaked in SyncConfig.Validate error: %v", err)
+		}
+	}
+
+	// 2. NewHTTPObjectStore rejects embedded credentials in Endpoint without leaking them.
+	st := openIsolatedStore(t)
+	gate := egress.NewGate(st, nil, nil)
+	_, err := NewHTTPObjectStore(HTTPObjectStoreConfig{
+		Endpoint: "https://key:" + embeddedSecret + "@storage.example.com/s3",
+		Bucket:   "zoorompt-blobs",
+		Gate:     gate,
+	})
+	if err == nil {
+		t.Fatalf("expected error on embedded credentials in S3 endpoint")
+	}
+	if strings.Contains(err.Error(), embeddedSecret) {
+		t.Fatalf("N-08 VIOLATION: embedded credential leaked in NewHTTPObjectStore error: %v", err)
+	}
+
+	// 3. ConnectPGX with keyword/value DSN redacts password on connection failure.
+	dsnPass := "kw-pg-pass-" + "redact-991"
+	_, err = ConnectPGX(ctx, "host=127.0.0.1 port=1 user=zoorompt password="+dsnPass+" dbname=zoorompt sslmode=disable connect_timeout=1")
+	if err == nil {
+		t.Fatalf("expected connection failure to port 1")
+	}
+	if strings.Contains(err.Error(), dsnPass) {
+		t.Fatalf("N-08 VIOLATION: keyword/value Postgres password leaked in error: %v", err)
+	}
+
+	// 4. RunSync redacts URI userinfo, DSN password, Bearer tokens, and SigV4 credentials while preserving ErrRLSDisabled!
+	remote := NewMemoryRemoteDB()
+	uriSecret := "pg-uri-" + "secret-441"
+	bearerSecret := "tok-bearer-" + "secret-442"
+	sigv4Secret := "AKIA" + "SYNTHETIC443/20261223/us-east-1/s3/aws4_request"
+	pgURISample := "postgresql://" + "zoorompt:" + uriSecret + "@db.example.com/app"
+	remote.SetInspectError(fmt.Errorf(
+		"dial failed for %s password=%s Authorization=Bearer %s AWS4-HMAC-SHA256 Credential=%s, Signature=abcdef0123456789",
+		pgURISample, dsnPass, bearerSecret, sigv4Secret,
+	))
+
+	_, err = RunSync(ctx, SyncRequest{
+		Store:   st,
+		Gate:    gate,
+		Remote:  remote,
+		Objects: NewMemoryObjectStore(),
+	})
+	if err == nil {
+		t.Fatalf("expected RunSync to fail on inspect error")
+	}
+	if !errors.Is(err, ErrRLSDisabled) || !errors.Is(err, egress.ErrEgressDenied) {
+		t.Fatalf("expected ErrRLSDisabled & egress.ErrEgressDenied preserved after redaction, got %v", err)
+	}
+	for _, secret := range []string{uriSecret, dsnPass, bearerSecret, sigv4Secret, "abcdef0123456789"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("N-08 VIOLATION: RunSync error leaked credential %q: %v", secret, err)
+		}
+	}
+
+	// 5. RunSync refuses PushOnly && PullOnly clearly.
+	_, err = RunSync(ctx, SyncRequest{
+		Store:    st,
+		Gate:     gate,
+		Remote:   NewMemoryRemoteDB(),
+		Objects:  NewMemoryObjectStore(),
+		PushOnly: true,
+		PullOnly: true,
+	})
+	if err == nil || !strings.Contains(err.Error(), "pushOnly and pullOnly") {
+		t.Fatalf("expected clear PushOnly+PullOnly validation error, got %v", err)
+	}
+}

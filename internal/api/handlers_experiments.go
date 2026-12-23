@@ -50,9 +50,10 @@ func (s *Server) handleListCases(w http.ResponseWriter, r *http.Request) {
 	for _, c := range cases {
 		items = append(items, s.caseToDTO(c))
 	}
+	page, nextCursor := paginateSlice(items, func(c CaseDTO) string { return c.ID }, r, 50, 100)
 	writeJSON(w, http.StatusOK, PaginatedResponse[CaseDTO]{
-		Items:      items,
-		NextCursor: nil,
+		Items:      page,
+		NextCursor: nextCursor,
 	})
 }
 
@@ -74,6 +75,7 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 		Message    *string            `json:"message"`
 		ScenarioID *string            `json:"scenarioId"`
 		Graders    []grade.GraderSpec `json:"graders"`
+		Files      json.RawMessage    `json:"files"`
 		EvalFolder string             `json:"evalFolder"`
 	}
 	if err := decodeJSON(r, &req, false); err != nil {
@@ -138,14 +140,59 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 		mapDomainError(w, r, err)
 		return
 	}
-	emptyManifestBlob, _, err := s.deps.Store.Blobs().Put([]byte(""))
+
+	// Optional attached case input files stored as CAS blobs and serialized into inputs_manifest (F-04, N-12).
+	var manifestBytes []byte
+	trimmedFiles := strings.TrimSpace(string(req.Files))
+	if trimmedFiles != "" && trimmedFiles != "null" && trimmedFiles != "{}" && trimmedFiles != "[]" {
+		filesMap, parseErr := parseFlexibleFiles(req.Files)
+		if parseErr != nil {
+			writeError(w, r, http.StatusBadRequest, CodeValidationError, "invalid case files: "+parseErr.Error(), nil)
+			return
+		}
+		entries := make([]grade.InputManifestEntry, 0, len(filesMap))
+		seen := make(map[string]bool, len(filesMap))
+		for rawPath, data := range filesMap {
+			cleanRel, pathErr := validateArtifactRelPath(strings.TrimSpace(rawPath))
+			if pathErr != nil || cleanRel == "" {
+				if pathErr != nil && strings.Contains(pathErr.Error(), "private") {
+					writeError(w, r, http.StatusBadRequest, CodePrivatePathRefused, pathErr.Error(), nil)
+				} else {
+					msgErr := "invalid case file path"
+					if pathErr != nil {
+						msgErr = pathErr.Error()
+					}
+					writeError(w, r, http.StatusBadRequest, CodeValidationError, msgErr, nil)
+				}
+				return
+			}
+			if seen[cleanRel] {
+				writeError(w, r, http.StatusBadRequest, CodeValidationError, "duplicate case input file path: "+cleanRel, nil)
+				return
+			}
+			seen[cleanRel] = true
+			blobHash, _, putErr := s.deps.Store.Blobs().Put(data)
+			if putErr != nil {
+				mapDomainError(w, r, putErr)
+				return
+			}
+			entries = append(entries, grade.InputManifestEntry{
+				Path:     cleanRel,
+				Mode:     "0644",
+				BlobHash: blobHash,
+				Size:     int64(len(data)),
+			})
+		}
+		manifestBytes = grade.FormatInputsManifest(entries)
+	}
+	inputsManifestBlob, _, err := s.deps.Store.Blobs().Put(manifestBytes)
 	if err != nil {
 		mapDomainError(w, r, err)
 		return
 	}
 
 	// Deterministic content-addressed case ID (64-hex SHA-256).
-	h := sha256.Sum256([]byte(suite + "\x00" + msgBlob + "\x00" + scID + "\x00" + emptyManifestBlob + "\x00" + gradersBlob))
+	h := sha256.Sum256([]byte(suite + "\x00" + msgBlob + "\x00" + scID + "\x00" + inputsManifestBlob + "\x00" + gradersBlob))
 	caseID := hex.EncodeToString(h[:])
 
 	c := store.Case{
@@ -153,7 +200,7 @@ func (s *Server) handleCreateCase(w http.ResponseWriter, r *http.Request) {
 		Suite:          suite,
 		MessageBlob:    msgBlob,
 		ScenarioID:     scID,
-		InputsManifest: emptyManifestBlob,
+		InputsManifest: inputsManifestBlob,
 		GradersBlob:    gradersBlob,
 	}
 	if err := s.deps.Store.PutCase(r.Context(), c, projectID); err != nil {
@@ -204,9 +251,10 @@ func (s *Server) handleListScenarios(w http.ResponseWriter, r *http.Request) {
 	for _, sc := range scenarios {
 		items = append(items, s.scenarioToDTO(sc))
 	}
+	page, nextCursor := paginateSlice(items, func(sc ScenarioDTO) string { return sc.ID }, r, 50, 100)
 	writeJSON(w, http.StatusOK, PaginatedResponse[ScenarioDTO]{
-		Items:      items,
-		NextCursor: nil,
+		Items:      page,
+		NextCursor: nextCursor,
 	})
 }
 
@@ -349,6 +397,10 @@ func (s *Server) handlePlaygroundRun(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, CodeValidationError, "invalid playground request: "+err.Error(), nil)
 		return
 	}
+	if !req.ConfirmProvider {
+		writeError(w, r, http.StatusBadRequest, CodeValidationError, "confirmProvider=true is required before launching a playground run (F-38, N-05)", nil)
+		return
+	}
 
 	envSpec := engine.EnvironmentSpec{}
 	if req.Environment != nil {
@@ -426,7 +478,7 @@ func (s *Server) handleEstimateExperiment(w http.ResponseWriter, r *http.Request
 		mapDomainError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, res)
+	writeJSON(w, http.StatusOK, toEstimateResultDTO(res))
 }
 
 // GET /api/projects/{projectId}/experiments
@@ -449,9 +501,10 @@ func (s *Server) handleListExperiments(w http.ResponseWriter, r *http.Request) {
 	for _, sm := range summaries {
 		items = append(items, s.experimentSummaryToDTO(r.Context(), sm))
 	}
+	page, nextCursor := paginateSlice(items, func(e ExperimentSummaryDTO) string { return e.ID }, r, 50, 100)
 	writeJSON(w, http.StatusOK, PaginatedResponse[ExperimentSummaryDTO]{
-		Items:      items,
-		NextCursor: nil,
+		Items:      page,
+		NextCursor: nextCursor,
 	})
 }
 
@@ -590,7 +643,17 @@ func (s *Server) handleCreateExperiment(w http.ResponseWriter, r *http.Request) 
 		CaseCount:      len(expCases),
 		Verdicts:       []store.Verdict{},
 	}
-	writeJSON(w, http.StatusCreated, s.experimentSummaryToDTO(r.Context(), sm))
+	expDTO := s.experimentSummaryToDTO(r.Context(), sm)
+	s.hub.Publish("experiment.status", WSExperimentStatusPayload{
+		ExperimentID:  expDTO.ID,
+		Status:        expDTO.Status,
+		Reason:        "created",
+		CompletedRuns: expDTO.CompletedRuns,
+		TotalRuns:     expDTO.TotalRuns,
+		SpentUSD:      expDTO.SpentUSD,
+		CostCap:       expDTO.CostCap,
+	})
+	writeJSON(w, http.StatusCreated, expDTO)
 }
 
 // POST /api/experiments/{expId}/start
@@ -720,15 +783,15 @@ func (s *Server) handleGetExperiment(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"experiment":       summaryDTO,
-		"effectiveClass":   string(effClass),
-		"envFailures":      envFailures,
-		"cases":            expCases,
-		"events":           events,
-		"runs":             runs,
-		"verdicts":         summaryDTO.Verdicts,
-		"confoundWarnings": confoundWarnings,
+	writeJSON(w, http.StatusOK, ExperimentDetailDTO{
+		Experiment:       summaryDTO,
+		EffectiveClass:   string(effClass),
+		EnvFailures:      envFailures,
+		Cases:            toExperimentCaseDTOs(expCases),
+		Events:           toExperimentEventDTOs(events),
+		Runs:             toRunSummaryDTOs(runs),
+		Verdicts:         summaryDTO.Verdicts,
+		ConfoundWarnings: confoundWarnings,
 	})
 }
 
@@ -903,6 +966,28 @@ func renderExperimentJSON(
 	runs []store.Run,
 	verdicts []store.Verdict,
 ) ([]byte, error) {
+	targetSet := make(map[string]bool, len(cases))
+	for _, ec := range cases {
+		if ec.IsTarget {
+			targetSet[ec.CaseID] = true
+		}
+	}
+	adoption := computeAdoptionAllowed(verdicts, targetSet)
+	verdictDTOs := make([]VerdictDTO, 0, len(verdicts))
+	for _, v := range verdicts {
+		verdictDTOs = append(verdictDTOs, VerdictDTO{
+			CaseID:          v.CaseID,
+			GraderID:        v.GraderID,
+			KA:              v.KA,
+			NA:              v.NA,
+			KB:              v.KB,
+			NB:              v.NB,
+			EnvFailures:     v.EnvFailures,
+			Result:          v.Result,
+			FisherP:         v.FisherP,
+			AdoptionAllowed: adoption,
+		})
+	}
 	doc := map[string]any{
 		"experiment": map[string]any{
 			"id":            exp.ID,
@@ -915,9 +1000,9 @@ func renderExperimentJSON(
 			"dataClass":     string(effClass),
 			"createdAt":     exp.CreatedAt,
 		},
-		"cases":    cases,
-		"runs":     runs,
-		"verdicts": verdicts,
+		"cases":    toExperimentCaseDTOs(cases),
+		"runs":     toRunSummaryDTOs(runs),
+		"verdicts": verdictDTOs,
 	}
 	return json.MarshalIndent(doc, "", "  ")
 }
@@ -1021,34 +1106,34 @@ func (s *Server) handleGetRun(w http.ResponseWriter, r *http.Request) {
 		answeredModels = []string{}
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"id":                   bundle.Run.ID,
-		"runKind":              bundle.Run.RunKind,
-		"experimentId":         strPtrOrNil(bundle.Run.ExperimentID),
-		"projectId":            strPtrOrNil(bundle.Run.ProjectID),
-		"versionId":            strPtrOrNil(bundle.Run.VersionID),
-		"environmentId":        strPtrOrNil(bundle.Run.EnvironmentID),
-		"caseId":               strPtrOrNil(bundle.Run.CaseID),
-		"scenarioId":           strPtrOrNil(bundle.Run.ScenarioID),
-		"arm":                  strPtrOrNil(bundle.Run.Arm),
-		"repeat":               bundle.Run.Repeat,
-		"slot":                 bundle.Run.Slot,
-		"order":                bundle.Run.Order,
-		"status":               bundle.Run.Status,
-		"envFailureReason":     bundle.Run.EnvFailureReason,
-		"contextCaptureStatus": bundle.Run.ContextCaptureStatus,
-		"systemPromptHash":     bundle.Run.SystemPromptHash,
-		"toolsHash":            bundle.Run.ToolsHash,
-		"answeredModels":       answeredModels,
-		"costUsd":              bundle.Run.CostUSD,
-		"costSource":           bundle.Run.CostSource,
-		"tokensIn":             bundle.Run.TokensIn,
-		"tokensOut":            bundle.Run.TokensOut,
-		"durationMs":           bundle.Run.DurationMS,
-		"startedAt":            bundle.Run.StartedAt,
-		"graderResults":        nonNilSlice(bundle.GraderResults),
-		"behaviourEvents":      nonNilSlice(bundle.BehaviourEvents),
-		"artifacts":            s.describeArtifacts(bundle.Artifacts),
+	writeJSON(w, http.StatusOK, RunDetailDTO{
+		ID:                   bundle.Run.ID,
+		RunKind:              bundle.Run.RunKind,
+		ExperimentID:         strPtrOrNil(bundle.Run.ExperimentID),
+		ProjectID:            strPtrOrNil(bundle.Run.ProjectID),
+		VersionID:            strPtrOrNil(bundle.Run.VersionID),
+		EnvironmentID:        strPtrOrNil(bundle.Run.EnvironmentID),
+		CaseID:               strPtrOrNil(bundle.Run.CaseID),
+		ScenarioID:           strPtrOrNil(bundle.Run.ScenarioID),
+		Arm:                  strPtrOrNil(bundle.Run.Arm),
+		Repeat:               bundle.Run.Repeat,
+		Slot:                 bundle.Run.Slot,
+		Order:                bundle.Run.Order,
+		Status:               bundle.Run.Status,
+		EnvFailureReason:     bundle.Run.EnvFailureReason,
+		ContextCaptureStatus: bundle.Run.ContextCaptureStatus,
+		SystemPromptHash:     bundle.Run.SystemPromptHash,
+		ToolsHash:            bundle.Run.ToolsHash,
+		AnsweredModels:       answeredModels,
+		CostUSD:              bundle.Run.CostUSD,
+		CostSource:           bundle.Run.CostSource,
+		TokensIn:             bundle.Run.TokensIn,
+		TokensOut:            bundle.Run.TokensOut,
+		DurationMS:           bundle.Run.DurationMS,
+		StartedAt:            bundle.Run.StartedAt,
+		GraderResults:        toGraderResultDTOs(bundle.GraderResults),
+		BehaviourEvents:      toBehaviourEventDTOs(bundle.BehaviourEvents),
+		Artifacts:            s.describeArtifactDTOs(bundle.Artifacts),
 	})
 }
 
@@ -1160,7 +1245,7 @@ func (s *Server) handleGetRunDivergence(w http.ResponseWriter, r *http.Request) 
 		storeUnits,
 		unitTexts,
 	)
-	writeJSON(w, http.StatusOK, report)
+	writeJSON(w, http.StatusOK, toDivergenceReportDTO(report))
 }
 
 // GET /api/runs/{runId}/artifacts
@@ -1177,7 +1262,7 @@ func (s *Server) handleListRunArtifacts(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"runId":     bundle.Run.ID,
-		"artifacts": s.describeArtifacts(bundle.Artifacts),
+		"artifacts": s.describeArtifactDTOs(bundle.Artifacts),
 	})
 }
 
@@ -1629,8 +1714,8 @@ func (s *Server) readReplyFromArtifacts(artifacts []store.RunArtifact) string {
 	return ""
 }
 
-func (s *Server) describeArtifacts(artifacts []store.RunArtifact) []map[string]any {
-	out := make([]map[string]any, 0, len(artifacts))
+func (s *Server) describeArtifactDTOs(artifacts []store.RunArtifact) []RunArtifactDTO {
+	out := make([]RunArtifactDTO, 0, len(artifacts))
 	for _, art := range artifacts {
 		var size int64
 		ct := "application/octet-stream"
@@ -1640,12 +1725,12 @@ func (s *Server) describeArtifacts(artifacts []store.RunArtifact) []map[string]a
 				ct = detectArtifactContentType(art.Path, raw)
 			}
 		}
-		out = append(out, map[string]any{
-			"kind":        art.Kind,
-			"path":        art.Path,
-			"blob":        art.Blob,
-			"sizeBytes":   size,
-			"contentType": ct,
+		out = append(out, RunArtifactDTO{
+			Kind:        art.Kind,
+			Path:        art.Path,
+			Blob:        art.Blob,
+			SizeBytes:   size,
+			ContentType: ct,
 		})
 	}
 	return out

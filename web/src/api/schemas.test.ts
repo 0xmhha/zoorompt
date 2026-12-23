@@ -9,14 +9,20 @@ import {
   ErrorEnvelopeSchema,
   HealthResponseSchema,
   PluginScanReportDTOSchema,
+  ProjectsVersionsFixtureSchema,
+  ReviewAndClaimsFixtureSchema,
   RuleEvidenceSummaryDTOSchema,
   SyncedDiffBundleDTOSchema,
+  SystemAndPluginsFixtureSchema,
   TimelineAndContextFixtureSchema,
   UICardDTOSchema,
   ULIDSchema,
+  WSClientMessagesFixtureSchema,
   WSEventEnvelopeSchema,
 } from "./schemas";
 import { ZooromptWSClient } from "./ws";
+import { getCSPNonce } from "../utils/cspNonce";
+import { applyLSPTextEdits, parsePromptRef } from "../utils/textEdits";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FIXTURES_DIR = path.resolve(__dirname, "../../../api/schema/fixtures");
@@ -27,7 +33,7 @@ function loadFixture(name: string): unknown {
 }
 
 describe("Shared Wire Contract Golden Fixtures (api/schema/fixtures/*.json)", () => {
-  it("covers all 9 golden fixture files in api/schema/fixtures/", () => {
+  it("covers all 13 golden fixture files in api/schema/fixtures/", () => {
     const files = readdirSync(FIXTURES_DIR)
       .filter((f) => f.endsWith(".json"))
       .sort();
@@ -37,9 +43,13 @@ describe("Shared Wire Contract Golden Fixtures (api/schema/fixtures/*.json)", ()
       "error_envelope.json",
       "health.json",
       "plugin_scan_report.json",
+      "projects_versions.json",
+      "review_and_claims.json",
       "rule_evidence.json",
       "synced_diff_bundle.json",
+      "system_and_plugins.json",
       "timeline_and_context.json",
+      "ws_client_messages.json",
       "ws_events.json",
     ]);
   });
@@ -102,6 +112,51 @@ describe("Shared Wire Contract Golden Fixtures (api/schema/fixtures/*.json)", ()
     expect(parsed.hasContradictions).toBe(true);
   });
 
+  it("validates projects_versions.json with strict camelCase DTOs", () => {
+    const parsed = ProjectsVersionsFixtureSchema.parse(
+      loadFixture("projects_versions.json"),
+    );
+    expect(parsed.projects.items).toHaveLength(2);
+    expect(parsed.projects.nextCursor).toBe("01JF9Z0001PRJ0000000000002");
+    expect(parsed.versionDetail.files).toHaveLength(1);
+    expect(parsed.experimentDetail.runs).toHaveLength(1);
+    expect(parsed.runDetail.graderResults).toHaveLength(1);
+    expect(parsed.runDetail.behaviourEvents).toHaveLength(1);
+    expect(parsed.runDetail.artifacts).toHaveLength(1);
+  });
+
+  it("validates review_and_claims.json with strict camelCase DTOs", () => {
+    const parsed = ReviewAndClaimsFixtureSchema.parse(
+      loadFixture("review_and_claims.json"),
+    );
+    expect(parsed.guides.items).toHaveLength(2);
+    expect(parsed.review.findings).toHaveLength(2);
+    expect(parsed.review.findings[1].uncited).toBe(true);
+    expect(parsed.claims.items[0].events).toHaveLength(2);
+    expect(parsed.analysis.suggestedEdits).toHaveLength(1);
+  });
+
+  it("validates system_and_plugins.json with strict camelCase DTOs", () => {
+    const parsed = SystemAndPluginsFixtureSchema.parse(
+      loadFixture("system_and_plugins.json"),
+    );
+    expect(parsed.runners.items).toHaveLength(2);
+    expect(parsed.catalogPlugins.items[0].localPath).toBe(
+      "examples/plugins/linter-python",
+    );
+    expect(parsed.liveClientPlan.clientName).toBe("claude");
+    expect(parsed.backupRun.summary.manifest.version).toBe(1);
+  });
+
+  it("validates ws_client_messages.json", () => {
+    const parsed = WSClientMessagesFixtureSchema.parse(
+      loadFixture("ws_client_messages.json"),
+    );
+    expect(parsed).toHaveLength(2);
+    expect(parsed[0].type).toBe("auth");
+    expect(parsed[1].type).toBe("resume");
+  });
+
   it("validates all 12 server->client events in ws_events.json", () => {
     const raw = loadFixture("ws_events.json");
     expect(Array.isArray(raw)).toBe(true);
@@ -124,10 +179,8 @@ describe("Strict Negative & Security Contract Assertions (F-13, RT-01, RT-03)", 
     const validFiles = validLeft.files as Record<string, unknown>[];
     const validTimeline = validLeft.timeline as Record<string, unknown>[];
 
-    // Root-level leakage
     expect(BlindPairDTOSchema.safeParse({ ...valid, shownFirst: "A" }).success).toBe(false);
     expect(BlindPairDTOSchema.safeParse({ ...valid, arm: "A" }).success).toBe(false);
-    // Arm-level leakage
     expect(
       BlindPairDTOSchema.safeParse({
         ...valid,
@@ -146,7 +199,6 @@ describe("Strict Negative & Security Contract Assertions (F-13, RT-01, RT-03)", 
         left: { ...validLeft, label: "v1 baseline" },
       }).success,
     ).toBe(false);
-    // File-level runId leakage
     expect(
       BlindPairDTOSchema.safeParse({
         ...valid,
@@ -156,7 +208,6 @@ describe("Strict Negative & Security Contract Assertions (F-13, RT-01, RT-03)", 
         },
       }).success,
     ).toBe(false);
-    // Timeline-step extra key leakage
     expect(
       BlindPairDTOSchema.safeParse({
         ...valid,
@@ -227,6 +278,40 @@ describe("Strict Negative & Security Contract Assertions (F-13, RT-01, RT-03)", 
   });
 });
 
+describe("CSP Nonce & LSP TextEdit Utilities (N-03, F-33)", () => {
+  it("reads <meta name='csp-nonce'> cleanly and returns undefined when absent", () => {
+    const fakeDoc = {
+      querySelector: (sel: string) =>
+        sel === 'meta[name="csp-nonce"]'
+          ? ({ content: "  YWJjZGVmMDEyMzQ1Njc4OQ==  " } as HTMLMetaElement)
+          : null,
+    } as unknown as Document;
+    expect(getCSPNonce(fakeDoc)).toBe("YWJjZGVmMDEyMzQ1Njc4OQ==");
+    expect(getCSPNonce(null)).toBeUndefined();
+  });
+
+  it("applies multi-edit LSP ranges accurately without hardcoded string replacement", () => {
+    const src = "line0\n- 가능하면 표준 라이브러리만 사용합니다.\nline2\n";
+    const patched = applyLSPTextEdits(src, [
+      {
+        file: "SKILL.md",
+        range: {
+          start: { line: 1, character: 2 },
+          end: { line: 1, character: 6 },
+        },
+        newText: "반드시",
+      },
+    ]);
+    expect(patched).toBe("line0\n- 반드시 표준 라이브러리만 사용합니다.\nline2\n");
+  });
+
+  it("parses promptRef strings into file and 1-indexed line number", () => {
+    expect(parsePromptRef("SKILL.md:L10")).toEqual({ file: "SKILL.md", line: 10 });
+    expect(parsePromptRef("SKILL.md:6:2-6:24")).toEqual({ file: "SKILL.md", line: 6 });
+    expect(parsePromptRef("L7:C3-L7:C24")).toEqual({ line: 7 });
+  });
+});
+
 describe("REST Client & WebSocket Handshake/Resume Protocol (D-18)", () => {
   it("ZooromptClient sends credentials: same-origin, parses valid DTOs, and surfaces typed 403/409 ApiError", async () => {
     const mockFetch = vi.fn<typeof fetch>();
@@ -255,6 +340,43 @@ describe("REST Client & WebSocket Handshake/Resume Protocol (D-18)", () => {
         cache: "no-store",
       }),
     );
+  });
+
+  it("ZooromptClient passes confirmProvider: true on runPlayground and exact archivePath on verifyBackup", async () => {
+    const mockFetch = vi.fn<typeof fetch>();
+    mockFetch.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ok: true,
+          runId: "01JF9Z0005RNA0000000000001",
+          runKind: "exploratory",
+          status: "passed",
+          envFailureReason: "",
+          finalReply: "Done",
+          costUsd: 0.001,
+          tokensIn: 100,
+          tokensOut: 20,
+          durationMs: 120,
+          contextCaptureStatus: "full",
+          steps: [],
+        }),
+        { status: 201, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+
+    const client = new ZooromptClient("", mockFetch);
+    const res = await client.runPlayground({
+      projectId: "01JF9Z0001PRJ0000000000001",
+      versionId: "a".repeat(64),
+      runner: "claudecode",
+      model: "claude-sonnet-4-6",
+      message: "Hello",
+      costCap: 0.1,
+      confirmProvider: true,
+    });
+    expect(res.finalReply).toBe("Done");
+    const sentBody = JSON.parse(String(mockFetch.mock.calls[0][1]?.body));
+    expect(sentBody.confirmProvider).toBe(true);
   });
 
   it("ZooromptWSClient sends auth immediately on open, tracks seq, and resumes on reconnect", async () => {
@@ -288,16 +410,14 @@ describe("REST Client & WebSocket Handshake/Resume Protocol (D-18)", () => {
 
     client.connect("01JF9Z0002WST0000000000001-initial-ticket");
     expect(instances).toHaveLength(1);
-    expect(instances[0].url).toBe("ws://127.0.0.1:41234/ws"); // Zero ticket in URL!
+    expect(instances[0].url).toBe("ws://127.0.0.1:41234/ws");
 
-    // Open -> immediate auth frame
     instances[0].onopen?.();
     expect(JSON.parse(sentFrames[0])).toEqual({
       type: "auth",
       ticket: "01JF9Z0002WST0000000000001-initial-ticket",
     });
 
-    // auth_ok + seq 1004 event
     instances[0].onmessage?.({
       data: JSON.stringify({
         type: "auth_ok",
@@ -324,7 +444,6 @@ describe("REST Client & WebSocket Handshake/Resume Protocol (D-18)", () => {
     });
     expect(client.currentLastSeq).toBe(42);
 
-    // Drop socket -> triggers backoff reconnect with fresh ticket + resume(42)
     instances[0].onclose?.({ code: 1006 });
     await vi.advanceTimersByTimeAsync(600);
     expect(instances).toHaveLength(2);

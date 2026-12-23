@@ -73,6 +73,7 @@ var (
 	ErrRateLimitExceeded         = errors.New("reverse-RPC rate limit exceeded (-32009)")
 	ErrFramingViolation          = errors.New("stdio JSON-RPC framing violation")
 	ErrUnknownEvent              = errors.New("unknown plugin event name")
+	ErrGitCloneFailed            = errors.New("commit-pinned git plugin clone failed")
 )
 
 // RPCError models a JSON-RPC 2.0 error object with typed error matching via errors.Is.
@@ -225,14 +226,21 @@ type ScanReport struct {
 type CatalogEntry struct {
 	ID                   string           `json:"id"`
 	Name                 string           `json:"name"`
+	Version              string           `json:"version,omitempty"`
 	Description          string           `json:"description"`
 	RepoURL              string           `json:"repoUrl"`
 	CommitSHA            string           `json:"commitSha"`
+	LocalPath            string           `json:"localPath,omitempty"`
 	APIVersion           int              `json:"apiVersion"`
 	ExtensionPoints      []string         `json:"extensionPoints"`
 	RequestedPermissions Permissions      `json:"requestedPermissions"`
 	Publisher            *string          `json:"publisher"`
 	Signature            *PluginSignature `json:"signature"`
+}
+
+// GitCloner clones a commit-pinned git repository at an exact 40-hex commit SHA into destDir (F-28, D-06).
+type GitCloner interface {
+	CloneAtCommit(ctx context.Context, repoURL, commitSHA, destDir string) error
 }
 
 // --- LSP Diagnostic, Candidate Fix & Declarative UI Card Types ---
@@ -467,6 +475,7 @@ type GuidePackEntry struct {
 	FetchedAt string `json:"fetchedAt"`
 	Quote     string `json:"quote"`
 	Text      string `json:"text"`
+	Hash      string `json:"hash,omitempty"`
 }
 
 type GuidePackExportResult struct {

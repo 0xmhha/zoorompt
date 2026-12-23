@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,6 +40,7 @@ type ctxKey int
 const (
 	ctxKeyRequestID ctxKey = iota + 1
 	ctxKeyAuthKind
+	ctxKeyCSPNonce
 )
 
 type authKind int
@@ -55,21 +58,43 @@ func requestIDFromContext(ctx context.Context) string {
 	return store.NewULID()
 }
 
-// buildDefaultCSP returns the strict local-only Content-Security-Policy header for port (N-10, RT-03).
-func buildDefaultCSP(port int) string {
+func cspNonceFromContext(ctx context.Context) string {
+	if v, ok := ctx.Value(ctxKeyCSPNonce).(string); ok {
+		return v
+	}
+	return ""
+}
+
+// generateCSPNonce creates a fresh cryptographic 128-bit base64 nonce for per-request CSP style-src (N-03, N-10).
+func generateCSPNonce() string {
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		// Fall back to ULID entropy if crypto/rand ever errors (unreachable on modern OSes).
+		return base64.StdEncoding.EncodeToString([]byte(store.NewULID()[:16]))
+	}
+	return base64.StdEncoding.EncodeToString(buf[:])
+}
+
+// buildDefaultCSP returns the strict local-only Content-Security-Policy header with per-request style nonce (N-03, N-10, RT-03).
+func buildDefaultCSP(port int, nonce string) string {
+	styleSrc := "'self'"
+	if nonce != "" {
+		styleSrc = fmt.Sprintf("'self' 'nonce-%s'", nonce)
+	}
 	return fmt.Sprintf(
-		"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws://127.0.0.1:%d; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+		"default-src 'self'; script-src 'self'; style-src %s; img-src 'self' data:; font-src 'self'; connect-src 'self' ws://127.0.0.1:%d; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+		styleSrc,
 		port,
 	)
 }
 
 // applySecurityHeaders attaches mandatory security headers on every HTTP response with ZERO CORS headers (N-03, N-10).
-func applySecurityHeaders(w http.ResponseWriter, port int) {
+func applySecurityHeaders(w http.ResponseWriter, port int, nonce string) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("Content-Security-Policy", buildDefaultCSP(port))
+	h.Set("Content-Security-Policy", buildDefaultCSP(port, nonce))
 	// Guarantee zero CORS headers can ever be emitted.
 	h.Del("Access-Control-Allow-Origin")
 	h.Del("Access-Control-Allow-Credentials")
@@ -139,14 +164,17 @@ func (l *slidingWindowLimiter) Reset() {
 // wrapSecurityMiddleware builds the strict fail-closed middleware chain (03-protocols-and-dataflow.md §2, M-10, RT-01..RT-03).
 func (s *Server) wrapSecurityMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// 1. Request ID + Mandatory Security Headers on EVERY response (including 401/403/429).
+		// 1. Request ID + per-request cryptographic 128-bit CSP nonce + Mandatory Security Headers on EVERY response (including 401/403/429).
 		reqID := store.NewULID()
-		r = r.WithContext(context.WithValue(r.Context(), ctxKeyRequestID, reqID))
+		cspNonce := generateCSPNonce()
+		ctx := context.WithValue(r.Context(), ctxKeyRequestID, reqID)
+		ctx = context.WithValue(ctx, ctxKeyCSPNonce, cspNonce)
+		r = r.WithContext(ctx)
 
 		port := s.Port()
 		expectedHost := fmt.Sprintf("127.0.0.1:%d", port)
 		expectedOrigin := "http://" + expectedHost
-		applySecurityHeaders(w, port)
+		applySecurityHeaders(w, port, cspNonce)
 
 		// 2. Host & Origin validation (DNS rebinding & cross-origin defense, RT-02).
 		if r.Host != expectedHost {
@@ -344,7 +372,7 @@ func mapDomainError(w http.ResponseWriter, r *http.Request, err error, extraDeta
 		writeError(w, r, http.StatusForbidden, CodeRLSDisabled, err.Error(), details)
 	case errors.Is(err, egress.ErrShareableOnlyRequired):
 		writeError(w, r, http.StatusForbidden, CodeShareableOnlyRequired, err.Error(), details)
-	case errors.Is(err, egress.ErrRedactionFailed), errors.Is(err, plugins.ErrRedactionFailed):
+	case errors.Is(err, egress.ErrRedactionFailed), errors.Is(err, plugins.ErrRedactionFailed), errors.Is(err, zsync.ErrRedactionFailed):
 		writeError(w, r, http.StatusForbidden, CodeRedactionFailed, err.Error(), details)
 	case errors.Is(err, egress.ErrSecretDetected):
 		writeError(w, r, http.StatusForbidden, CodeSecretDetected, err.Error(), details)
@@ -365,7 +393,8 @@ func mapDomainError(w http.ResponseWriter, r *http.Request, err error, extraDeta
 	// 404 Not Found
 	case errors.Is(err, store.ErrNotFound), errors.Is(err, engine.ErrExperimentNotFound),
 		errors.Is(err, osx.ErrSecretNotFound), errors.Is(err, tutorial.ErrWorkshopNotFound),
-		errors.Is(err, tutorial.ErrStepNotFound), errors.Is(err, runners.ErrRunnerNotFound):
+		errors.Is(err, tutorial.ErrStepNotFound), errors.Is(err, runners.ErrRunnerNotFound),
+		errors.Is(err, backup.ErrIdentityNotFound):
 		writeError(w, r, http.StatusNotFound, CodeNotFound, err.Error(), details)
 
 	// 400 Bad Request / Validation / Containment
@@ -391,8 +420,16 @@ func mapDomainError(w http.ResponseWriter, r *http.Request, err error, extraDeta
 		errors.Is(err, publish.ErrConfirmationRequired), errors.Is(err, publish.ErrUnsupportedClient),
 		errors.Is(err, tutorial.ErrMCPServersForbidden), errors.Is(err, tutorial.ErrUninstalledPluginGrader),
 		errors.Is(err, tutorial.ErrInvalidWorkshop), errors.Is(err, tutorial.ErrInvalidCostCap),
+		errors.Is(err, plugins.ErrGitCloneFailed),
 		errors.Is(err, backup.ErrInvalidBackupRequest), errors.Is(err, backup.ErrUnsupportedTarType),
-		errors.Is(err, backup.ErrDuplicateTarEntry), errors.Is(err, backup.ErrRestoreLimitExceeded):
+		errors.Is(err, backup.ErrDuplicateTarEntry), errors.Is(err, backup.ErrRestoreLimitExceeded),
+		errors.Is(err, backup.ErrInvalidRecoveryCode), errors.Is(err, backup.ErrInvalidRestoreRequest),
+		errors.Is(err, backup.ErrTargetInsideGitRepo), errors.Is(err, backup.ErrTargetDirNotEmpty),
+		errors.Is(err, backup.ErrMissingManifest), errors.Is(err, backup.ErrMissingSnapshotDB),
+		errors.Is(err, backup.ErrInvalidManifest), errors.Is(err, backup.ErrTableCountMismatch),
+		errors.Is(err, backup.ErrBlobHashMismatch), errors.Is(err, backup.ErrMissingRestoredBlob),
+		errors.Is(err, backup.ErrDBIntegrityFailed),
+		errors.Is(err, zsync.ErrInvalidBlobKey), errors.Is(err, zsync.ErrUnsyncedTable):
 		writeError(w, r, http.StatusBadRequest, CodeValidationError, err.Error(), details)
 
 	// 429 Rate limit

@@ -101,6 +101,70 @@ func (r *OllamaRunner) Version(ctx context.Context) (string, error) {
 	return "ollama-local", nil
 }
 
+// ListLocalModels queries GET /api/tags strictly through egress.Gate.DoLoopbackHTTP (D-10d)
+// and returns the deduplicated list of locally installed Ollama model names (e.g., gemma3:latest,
+// phi4:14b, custom Modelfiles) so callers can route arbitrary local models without hardcoded prefixes.
+func (r *OllamaRunner) ListLocalModels(ctx context.Context) ([]string, error) {
+	if r.cfg.Gate == nil {
+		return nil, fmt.Errorf("%w: egress gate is required", ErrInvalidSpec)
+	}
+	endpoint := r.cfg.BaseURL + "/api/tags"
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build ollama tags request: %w", err)
+	}
+	resp, err := r.cfg.Gate.DoLoopbackHTTP(ctx, egress.Request{
+		Actor:       "host",
+		Target:      "ollama:tags",
+		Destination: endpoint,
+		DestKind:    egress.DestLoopbackModel,
+		Purpose:     egress.PurposeRun,
+		DataClass:   store.ClassShareable,
+	}, httpReq)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	raw, err := readLimitedResponseBody(resp.Body, 4<<20)
+	if err != nil {
+		return nil, fmt.Errorf("read ollama /api/tags response: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("ollama /api/tags http %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	return parseOllamaTagsResponse(raw)
+}
+
+func parseOllamaTagsResponse(raw []byte) ([]string, error) {
+	var payload struct {
+		Models []struct {
+			Name  string `json:"name"`
+			Model string `json:"model"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, fmt.Errorf("decode ollama /api/tags response: %w", err)
+	}
+	seen := make(map[string]struct{}, len(payload.Models))
+	models := make([]string, 0, len(payload.Models))
+	for _, m := range payload.Models {
+		name := strings.TrimSpace(m.Name)
+		if name == "" {
+			name = strings.TrimSpace(m.Model)
+		}
+		if name == "" {
+			continue
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		models = append(models, name)
+	}
+	return models, nil
+}
+
 // Prepare validates the controlled local-loopback spec and computes the environment fingerprint.
 func (r *OllamaRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared, error) {
 	mode := strings.ToLower(strings.TrimSpace(spec.Mode))

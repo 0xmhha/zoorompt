@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -91,30 +90,7 @@ var (
 // ValidateGitSourcePinned validates that rawURL is a git repository URL strictly pinned
 // to an exact 40-character hexadecimal commit SHA via `#<40-hex-sha>` (F-28, D-06, RT-08).
 func ValidateGitSourcePinned(rawURL string) (repoURL, commitSHA string, err error) {
-	trimmed := strings.TrimSpace(rawURL)
-	if trimmed == "" {
-		return "", "", fmt.Errorf("%w: empty git URL", ErrUnpinnedGitURL)
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil {
-		return "", "", fmt.Errorf("%w: invalid URL: %v", ErrUnpinnedGitURL, err)
-	}
-	scheme := strings.ToLower(u.Scheme)
-	if scheme != "https" && scheme != "ssh" && scheme != "git+ssh" {
-		return "", "", fmt.Errorf("%w: unsupported git scheme %q (use https or ssh)", ErrUnpinnedGitURL, u.Scheme)
-	}
-	if strings.TrimSpace(u.Host) == "" {
-		return "", "", fmt.Errorf("%w: missing repository host", ErrUnpinnedGitURL)
-	}
-	if strings.Trim(u.Path, "/") == "" {
-		return "", "", fmt.Errorf("%w: missing repository path", ErrUnpinnedGitURL)
-	}
-	frag := strings.TrimSpace(u.Fragment)
-	if !reHex40.MatchString(frag) {
-		return "", "", fmt.Errorf("%w: ref %q is not a full 40-hex commit SHA", ErrUnpinnedGitURL, frag)
-	}
-	u.Fragment = ""
-	return u.String(), strings.ToLower(frag), nil
+	return ValidateGitSourcePinnedWithOptions(rawURL, false)
 }
 
 // ComputeTreeSHA256 deterministically hashes all regular files under dir (sorted relative paths +
@@ -521,7 +497,7 @@ func ScanPluginSource(sourceDir, gitURL, homeDir string) (ScanReport, error) {
 	}
 	report.Findings = append(report.Findings, sourceFindings...)
 
-	// Unsigned local plugin advisory warning (trust tier reviewed-local).
+	// Signature & trust-tier advisory findings (F-49, D-06).
 	if manifest.Publisher == nil || manifest.Signature == nil {
 		report.Findings = append(report.Findings, ScanFinding{
 			Severity: "warn",
@@ -529,6 +505,15 @@ func ScanPluginSource(sourceDir, gitURL, homeDir string) (ScanReport, error) {
 			File:     "zoorompt-plugin.json",
 			Line:     0,
 			Message:  "Plugin manifest has no publisher signature; requires author review checklist (trust tier: reviewed-local).",
+		})
+	}
+	if manifest.Signature != nil {
+		report.Findings = append(report.Findings, ScanFinding{
+			Severity: "warn",
+			Rule:     "signature_unverified_registry_deferred",
+			File:     "zoorompt-plugin.json",
+			Line:     0,
+			Message:  "Cryptographic Ed25519 signature verification against a trusted registry is deferred (D-06); signed manifests are capped at reviewed-local after author review and never granted verified trust.",
 		})
 	}
 

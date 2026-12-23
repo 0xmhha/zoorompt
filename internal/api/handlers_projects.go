@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/0xmhha/zoorompt/internal/analyse"
 	"github.com/0xmhha/zoorompt/internal/diff"
 	"github.com/0xmhha/zoorompt/internal/grade"
 	"github.com/0xmhha/zoorompt/internal/plugins"
@@ -36,9 +39,10 @@ func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: p.CreatedAt,
 		})
 	}
+	page, nextCursor := paginateSlice(items, func(p ProjectDTO) string { return p.ID }, r, 50, 100)
 	writeJSON(w, http.StatusOK, PaginatedResponse[ProjectDTO]{
-		Items:      items,
-		NextCursor: nil,
+		Items:      page,
+		NextCursor: nextCursor,
 	})
 }
 
@@ -73,7 +77,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// D-10b: Creating a local-only project while a remote backup target is active requires explicit consent.
-	if store.DataClass(req.DataClass) == store.ClassLocalOnly && s.deps.RemoteBackupActive && !req.ConfirmRemoteBackup {
+	if store.DataClass(req.DataClass) == store.ClassLocalOnly && s.isRemoteBackupActive() && !req.ConfirmRemoteBackup {
 		writeError(w, r, http.StatusConflict, CodeRemoteBackupConsentReq, "remote backup target is active; confirmRemoteBackup=true is required to create a local-only project (D-10b)", map[string]any{
 			"dataClass":          req.DataClass,
 			"remoteBackupActive": true,
@@ -195,22 +199,24 @@ func (s *Server) handleSaveVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	projectID := r.PathValue("projectId")
-	if _, err := s.deps.Store.GetProject(r.Context(), projectID); err != nil {
+	proj, err := s.deps.Store.GetProject(r.Context(), projectID)
+	if err != nil {
 		mapDomainError(w, r, err)
 		return
 	}
 
 	var req struct {
-		Kind             string          `json:"kind"`
-		ParentVersionID  *string         `json:"parentVersionId"`
-		Label            string          `json:"label"`
-		OriginKind       string          `json:"originKind"`
-		OriginID         string          `json:"originId"`
-		Files            json.RawMessage `json:"files"`
-		ConfirmElevation bool            `json:"confirmElevation"`
-		FloorSourceKind  string          `json:"floorSourceKind"`
-		FloorSourceID    string          `json:"floorSourceId"`
-		FloorDataClass   string          `json:"floorDataClass"`
+		Kind                        string          `json:"kind"`
+		ParentVersionID             *string         `json:"parentVersionId"`
+		Label                       string          `json:"label"`
+		OriginKind                  string          `json:"originKind"`
+		OriginID                    string          `json:"originId"`
+		Files                       json.RawMessage `json:"files"`
+		ConfirmElevation            bool            `json:"confirmElevation"`
+		AcknowledgeSecurityFindings bool            `json:"acknowledgeSecurityFindings"`
+		FloorSourceKind             string          `json:"floorSourceKind"`
+		FloorSourceID               string          `json:"floorSourceId"`
+		FloorDataClass              string          `json:"floorDataClass"`
 	}
 	if err := decodeJSON(r, &req, false); err != nil {
 		writeError(w, r, http.StatusBadRequest, CodeValidationError, "invalid version payload: "+err.Error(), nil)
@@ -228,6 +234,66 @@ func (s *Server) handleSaveVersion(w http.ResponseWriter, r *http.Request) {
 	parentID := ""
 	if req.ParentVersionID != nil {
 		parentID = strings.TrimSpace(*req.ParentVersionID)
+	}
+
+	// N-11 / RT-07: Statically scan candidate suggestion/fix edits BEFORE mutating storage.
+	var scannedFindings []FixSecurityFindingDTO
+	if originKind == diff.OriginSuggestion || originKind == diff.OriginFix {
+		paths := make([]string, 0, len(filesMap))
+		for p := range filesMap {
+			paths = append(paths, p)
+		}
+		sort.Strings(paths)
+		edits := make([]plugins.TextEdit, 0, len(paths))
+		for _, p := range paths {
+			edits = append(edits, plugins.TextEdit{
+				File: p,
+				Range: plugins.LSPRange{
+					Start: plugins.LSPPosition{Line: 1, Character: 0},
+					End:   plugins.LSPPosition{Line: 1, Character: 0},
+				},
+				NewText: string(filesMap[p]),
+			})
+		}
+		rawFindings := plugins.ScanCandidateFixes(edits)
+		if len(rawFindings) > 0 {
+			scannedFindings = toFixSecurityFindingDTOs(rawFindings)
+			hasHigh := false
+			for _, sf := range rawFindings {
+				if strings.EqualFold(sf.Severity, "high") {
+					hasHigh = true
+					break
+				}
+			}
+			outcome := "allow:acknowledged_security_findings"
+			if hasHigh && !req.AcknowledgeSecurityFindings {
+				outcome = "deny:SUSPICIOUS_CANDIDATE_FIX"
+			}
+			var auditSeq int64
+			if auditRow, aErr := s.deps.Store.AppendAudit(r.Context(), store.AuditEntry{
+				Actor:       "author",
+				Action:      "security.candidate_fix_scan",
+				Target:      projectID,
+				Destination: "local",
+				DataClass:   string(proj.DataClass),
+				Outcome:     outcome,
+			}); aErr == nil {
+				auditSeq = auditRow.Seq
+			}
+			s.PublishSecurityAlert(
+				"SUSPICIOUS_CANDIDATE_FIX",
+				"",
+				fmt.Sprintf("Candidate %s edit triggered %d static security finding(s) (N-11).", originKind, len(rawFindings)),
+				auditSeq,
+			)
+			if hasHigh && !req.AcknowledgeSecurityFindings {
+				mapDomainError(w, r, analyse.ErrSecurityScanFlagged, map[string]any{
+					"securityFindings": scannedFindings,
+					"auditSeq":         auditSeq,
+				})
+				return
+			}
+		}
 	}
 
 	report, err := diff.ImportInlineFiles(
@@ -309,9 +375,145 @@ func (s *Server) handleSaveVersion(w http.ResponseWriter, r *http.Request) {
 		mapDomainError(w, r, err)
 		return
 	}
+	if len(scannedFindings) > 0 {
+		verDTO.SecurityFindings = scannedFindings
+	}
 
 	s.broadcastPromptSaved(r.Context(), projectID, verDTO)
 	writeJSON(w, http.StatusCreated, verDTO)
+}
+
+// POST /api/projects/{projectId}/prompt-changed (F-29, F-31: deterministic linters only + WS plugin.diagnostics)
+func (s *Server) handlePromptChanged(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Store == nil {
+		writeError(w, r, http.StatusInternalServerError, CodeInternalError, "store is not configured", nil)
+		return
+	}
+	projectID := r.PathValue("projectId")
+	proj, err := s.deps.Store.GetProject(r.Context(), projectID)
+	if err != nil {
+		mapDomainError(w, r, err)
+		return
+	}
+
+	var req struct {
+		File          string `json:"file"`
+		Content       string `json:"content"`
+		BaseVersionID string `json:"baseVersionId"`
+		TargetModel   string `json:"targetModel"`
+	}
+	if err := decodeJSON(r, &req, false); err != nil {
+		writeError(w, r, http.StatusBadRequest, CodeValidationError, "invalid prompt-changed payload: "+err.Error(), nil)
+		return
+	}
+	cleanFile, pathErr := validateArtifactRelPath(strings.TrimSpace(req.File))
+	if pathErr != nil || cleanFile == "" {
+		if pathErr != nil && strings.Contains(pathErr.Error(), "private") {
+			writeError(w, r, http.StatusBadRequest, CodePrivatePathRefused, pathErr.Error(), nil)
+		} else {
+			msg := "file is required"
+			if pathErr != nil {
+				msg = pathErr.Error()
+			}
+			writeError(w, r, http.StatusBadRequest, CodeValidationError, msg, nil)
+		}
+		return
+	}
+
+	effClass := proj.DataClass
+	if baseID := strings.TrimSpace(req.BaseVersionID); baseID != "" {
+		if vc, vErr := s.deps.Store.EffectiveVersionClass(r.Context(), baseID); vErr == nil {
+			effClass = store.MaxClass(effClass, vc)
+		}
+	}
+
+	allDiags := []DiagnosticDTO{}
+	allCards := []UICardDTO{}
+
+	if inv := s.pluginInvoker(); inv != nil {
+		// 1. Broadcast F-31 prompt.changed event (Host strictly restricts delivery to deterministic plugins: network=false & llmCalls=false).
+		_, _ = inv.BroadcastEvent(r.Context(), plugins.EventPromptChanged, effClass, plugins.PromptChangedEventPayload{
+			ProjectID:     projectID,
+			BaseVersionID: strings.TrimSpace(req.BaseVersionID),
+			File:          cleanFile,
+			Text:          req.Content,
+		})
+
+		// 2. Invoke active deterministic linter plugins to collect live LSP diagnostics and declarative UI cards.
+		if installed, lErr := s.deps.Store.ListPluginsWithState(r.Context()); lErr == nil {
+			for _, pws := range installed {
+				if pws.Action != "approved" && pws.Action != "reenabled" && pws.Action != "upgraded" {
+					continue
+				}
+				var manifest plugins.Manifest
+				if pws.Install.ManifestBlob != "" {
+					if raw, rErr := s.deps.Store.Blobs().Get(pws.Install.ManifestBlob); rErr == nil {
+						_ = json.Unmarshal(raw, &manifest)
+					}
+				}
+				hasLinter := false
+				for _, ep := range manifest.ExtensionPoints {
+					if ep == "linter" {
+						hasLinter = true
+						break
+					}
+				}
+				if !hasLinter {
+					continue
+				}
+				var granted plugins.Permissions
+				if pws.GrantedPermissions != "" {
+					_ = json.Unmarshal([]byte(pws.GrantedPermissions), &granted)
+				} else {
+					granted = manifest.Permissions
+				}
+				// F-31 strict deterministic linter rule: NEVER invoke networked or LLM plugins on keystroke edits.
+				if granted.Network.Allowed || granted.LLMCalls.Allowed {
+					continue
+				}
+				allowedClass := false
+				for _, dc := range granted.DataClasses {
+					if dc == string(effClass) {
+						allowedClass = true
+						break
+					}
+				}
+				if !allowedClass {
+					continue
+				}
+
+				res, iErr := inv.InvokeLinter(r.Context(), pws.Install.InstallID, effClass, plugins.LinterCheckParams{
+					ProjectID:   projectID,
+					VersionID:   strings.TrimSpace(req.BaseVersionID),
+					TargetModel: strings.TrimSpace(req.TargetModel),
+					Files: []plugins.PromptFile{
+						{Path: cleanFile, Text: req.Content},
+					},
+				})
+				if iErr != nil {
+					continue
+				}
+				allDiags = append(allDiags, toDiagnosticDTOs(res.Diagnostics)...)
+				allCards = append(allCards, toUICardDTOs(res.UICards)...)
+			}
+		}
+
+		// 3. Publish aggregated live diagnostics over WebSocket.
+		s.hub.Publish("plugin.diagnostics", WSPluginDiagnosticsPayload{
+			ProjectID:   projectID,
+			File:        cleanFile,
+			Diagnostics: allDiags,
+			UICards:     allCards,
+		})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"projectId":   projectID,
+		"file":        cleanFile,
+		"diagnostics": allDiags,
+		"uiCards":     allCards,
+	})
 }
 
 // GET /api/projects/{projectId}/versions
@@ -335,9 +537,10 @@ func (s *Server) handleListVersions(w http.ResponseWriter, r *http.Request) {
 		dto := s.versionWithLineageToDTO(vwl, true)
 		items = append(items, dto)
 	}
+	page, nextCursor := paginateSlice(items, func(v VersionDTO) string { return v.ID }, r, 50, 100)
 	writeJSON(w, http.StatusOK, PaginatedResponse[VersionDTO]{
-		Items:      items,
-		NextCursor: nil,
+		Items:      page,
+		NextCursor: nextCursor,
 	})
 }
 

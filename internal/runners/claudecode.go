@@ -20,16 +20,65 @@ import (
 	"github.com/0xmhha/zoorompt/internal/trace"
 )
 
+// ClaudeBuiltinBaseline holds the Spike A empirically verified Claude Code CLI bundled skills
+// and plugins baseline (docs/specs/02-design.md §5.2, checked 2026-12-22 on Claude Code 2.1.354).
+type ClaudeBuiltinBaseline struct {
+	CLIVersion string   `json:"cliVersion"`
+	Skills     []string `json:"skills"`
+	Plugins    []string `json:"plugins"`
+}
+
+// DefaultClaudeBuiltinBaseline returns fresh slice copies of the Spike A Claude Code 2.1.354
+// built-in bundled skills (18) and built-in cc-plugin-* entries (7) so real isolated Claude Code
+// runs do not false-positive isolation_unexpected_skill/plugin while rogue user skills still fail
+// as env_failed (F-05, 02-design.md §5.2).
+func DefaultClaudeBuiltinBaseline() ClaudeBuiltinBaseline {
+	return ClaudeBuiltinBaseline{
+		CLIVersion: "2.1.354",
+		Skills: []string{
+			"batch",
+			"claude-api",
+			"code-review",
+			"dataviz",
+			"debug",
+			"deep-research",
+			"init",
+			"keybindings-help",
+			"loop",
+			"pr-comments",
+			"release-notes",
+			"remember",
+			"review",
+			"schedule",
+			"security-review",
+			"simplify",
+			"skillify",
+			"update-config",
+		},
+		Plugins: []string{
+			"cc-plugin-builtin",
+			"cc-plugin-claude-api",
+			"cc-plugin-code-review",
+			"cc-plugin-dataviz",
+			"cc-plugin-deep-research",
+			"cc-plugin-pr-review",
+			"cc-plugin-security-review",
+		},
+	}
+}
+
 // ClaudeCodeConfig configures ClaudeCodeRunner (F-05..F-08, F-35, D-09, D-18, RT-04).
 type ClaudeCodeConfig struct {
-	BinaryPath      string         // defaults to "claude"; tests inject controlled mock scripts
-	Store           *store.Store   // optional; persists CAS blobs when non-nil
-	Gate            *egress.Gate   // required; enforces Row 1/2 egress & audit before spawn
-	Secrets         *secrets.Store // required for controlled mode API key check (D-09)
-	Proxy           *capture.Proxy // optional; registers 127.0.0.1 per-run route & D-18 key swap
-	UpstreamBaseURL string         // defaults to capture.AnthropicUpstreamBaseURL; overridable in tests
-	DefaultTimeout  time.Duration  // defaults to 5m
-	OSVersion       string         // defaults to CurrentOSVersion()
+	BinaryPath      string                 // defaults to "claude"; tests inject controlled mock scripts
+	APIKeyHelper    string                 // optional default apiKeyHelper command/path for auth_mode=api_key_helper (D-09)
+	BuiltinBaseline *ClaudeBuiltinBaseline // optional Spike A baseline override; defaults to DefaultClaudeBuiltinBaseline()
+	Store           *store.Store           // optional; persists CAS blobs when non-nil
+	Gate            *egress.Gate           // required; enforces Row 1/2 egress & audit before spawn
+	Secrets         *secrets.Store         // required for controlled mode api_key check (D-09)
+	Proxy           *capture.Proxy         // optional; registers 127.0.0.1 per-run route & D-18 key swap
+	UpstreamBaseURL string                 // defaults to capture.AnthropicUpstreamBaseURL; overridable in tests
+	DefaultTimeout  time.Duration          // defaults to 5m
+	OSVersion       string                 // defaults to CurrentOSVersion()
 }
 
 // ClaudeCodeRunner executes Claude Code CLI (`claude -p`) inside an isolated slot with
@@ -91,18 +140,25 @@ func (r *ClaudeCodeRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared,
 	spec.Mode = mode
 
 	authMode := strings.ToLower(strings.TrimSpace(spec.AuthMode))
+	apiKeyHelper := r.resolveAPIKeyHelper(spec)
 	switch mode {
 	case ModeControlled:
-		// D-09: controlled mode (--bare) MUST have api_key or api_key_helper with a configured key.
-		// NEVER silently drop --bare!
+		// D-09: controlled mode (--bare) MUST have api_key (with configured Keychain key)
+		// or api_key_helper (with configured non-empty helper path/command). NEVER silently drop --bare!
 		if authMode == "" {
 			authMode = AuthModeAPIKey
 		}
-		if authMode != AuthModeAPIKey && authMode != AuthModeAPIKeyHelper {
+		switch authMode {
+		case AuthModeAPIKey:
+			if !r.hasConfiguredAPIKey(ctx) {
+				return Prepared{}, ErrAPIKeyRequiredForControlled
+			}
+		case AuthModeAPIKeyHelper:
+			if apiKeyHelper == "" {
+				return Prepared{}, fmt.Errorf("%w: apiKeyHelper is required when auth_mode is %q", ErrAPIKeyRequiredForControlled, AuthModeAPIKeyHelper)
+			}
+		default:
 			return Prepared{}, fmt.Errorf("%w: auth_mode %q is not permitted in controlled mode", ErrAPIKeyRequiredForControlled, authMode)
-		}
-		if !r.hasConfiguredAPIKey(ctx) {
-			return Prepared{}, ErrAPIKeyRequiredForControlled
 		}
 
 	case ModeHarness:
@@ -111,7 +167,7 @@ func (r *ClaudeCodeRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared,
 		}
 		switch authMode {
 		case AuthModeOAuth, AuthModeAPIKeyHelper:
-			// OAuth uses subscription auth; api_key_helper provides its own header.
+			// OAuth uses subscription auth; api_key_helper provides its own header via settings.json.
 		case AuthModeAPIKey:
 			if !r.hasConfiguredAPIKey(ctx) {
 				return Prepared{}, fmt.Errorf("%w: %s", ErrProviderKeyMissing, secrets.AnthropicAPIKey)
@@ -121,6 +177,12 @@ func (r *ClaudeCodeRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared,
 		}
 	}
 	spec.AuthMode = authMode
+
+	if authMode == AuthModeAPIKeyHelper && apiKeyHelper != "" {
+		if err := validateAPIKeyHelper(apiKeyHelper); err != nil {
+			return Prepared{}, err
+		}
+	}
 
 	if strings.TrimSpace(spec.RunID) == "" {
 		spec.RunID = store.NewULID()
@@ -132,6 +194,21 @@ func (r *ClaudeCodeRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared,
 	}
 
 	excluded := append([]string(nil), slot.ExcludedPrivate...)
+
+	// Materialize minimal isolated settings.json inside slot-k/home/.claude/settings.json when api_key_helper is configured (D-09).
+	var settingsFile string
+	if authMode == AuthModeAPIKeyHelper && apiKeyHelper != "" {
+		settingsBytes, err := json.Marshal(struct {
+			APIKeyHelper string `json:"apiKeyHelper"`
+		}{APIKeyHelper: apiKeyHelper})
+		if err != nil {
+			return Prepared{}, fmt.Errorf("marshal apiKeyHelper settings: %w", err)
+		}
+		settingsFile = filepath.Join(slot.HomeDir, ".claude", "settings.json")
+		if err := osx.WriteFileAtomic0600(settingsFile, append(settingsBytes, '\n')); err != nil {
+			return Prepared{}, fmt.Errorf("write apiKeyHelper settings.json: %w", err)
+		}
+	}
 
 	// Materialize plugin/prompt directory if provided inline.
 	pluginDir := strings.TrimSpace(spec.PromptDir)
@@ -167,8 +244,16 @@ func (r *ClaudeCodeRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared,
 		return Prepared{}, fmt.Errorf("write mcp-config file: %w", err)
 	}
 
-	// Build isolation allow-list (F-05, Spike A).
-	allowList := buildClaudeAllowList(spec.AllowList, slot.WorkDir, spec.DeclaredMCPs)
+	// Build isolation allow-list (F-05, Spike A built-in baseline).
+	allowList := buildClaudeCodeAllowList(
+		spec.AllowList,
+		slot.WorkDir,
+		spec.DeclaredMCPs,
+		r.builtinBaseline(),
+		spec.ExcludeBuiltinBaseline,
+		spec.PromptFiles,
+		pluginDir,
+	)
 
 	runnerVer, err := r.Version(ctx)
 	if err != nil {
@@ -179,10 +264,12 @@ func (r *ClaudeCodeRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared,
 		"mcp_config_hash":    store.HashBytes(mcpBytes),
 		"disable_slash_cmds": spec.DisableSlashCmds,
 		"permission_mode":    "dontAsk",
+		"permission_prompts": "none",
 		"setting_sources":    "",
 		"strict_mcp_config":  true,
 		"no_chrome":          true,
 		"no_persistence":     true,
+		"has_api_key_helper": settingsFile != "",
 	}, false)
 
 	env := store.Environment{
@@ -210,6 +297,7 @@ func (r *ClaudeCodeRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared,
 		PluginDir:        pluginDir,
 		SystemPromptFile: sysPromptFile,
 		MCPConfigFile:    mcpConfigFile,
+		SettingsFile:     settingsFile,
 		Spec:             spec,
 		ExcludedPrivate:  dedupSortedStrings(excluded),
 		AllowList:        allowList,
@@ -251,7 +339,11 @@ func (r *ClaudeCodeRunner) BuildArgs(p Prepared) []string {
 		"--no-session-persistence",
 		"--no-chrome",
 		"--permission-mode", "dontAsk",
+		"--permission-prompts", "none",
 	)
+	if strings.TrimSpace(p.SettingsFile) != "" {
+		args = append(args, "--settings", p.SettingsFile)
+	}
 
 	if len(p.Spec.AllowedTools) > 0 {
 		args = append(args, "--allowedTools", strings.Join(p.Spec.AllowedTools, ","))
@@ -302,7 +394,16 @@ func (r *ClaudeCodeRunner) Run(ctx context.Context, p Prepared, sink EventSink) 
 	}
 	// Defense-in-depth D-09 re-check on Run in case a caller constructed Prepared directly.
 	if p.Spec.Mode == ModeControlled {
-		if (p.Spec.AuthMode != AuthModeAPIKey && p.Spec.AuthMode != AuthModeAPIKeyHelper) || !r.hasConfiguredAPIKey(ctx) {
+		switch p.Spec.AuthMode {
+		case AuthModeAPIKey:
+			if !r.hasConfiguredAPIKey(ctx) {
+				return RunResult{}, ErrAPIKeyRequiredForControlled
+			}
+		case AuthModeAPIKeyHelper:
+			if r.resolveAPIKeyHelper(p.Spec) == "" && strings.TrimSpace(p.SettingsFile) == "" {
+				return RunResult{}, fmt.Errorf("%w: apiKeyHelper is required when auth_mode is %q", ErrAPIKeyRequiredForControlled, AuthModeAPIKeyHelper)
+			}
+		default:
 			return RunResult{}, ErrAPIKeyRequiredForControlled
 		}
 	}
@@ -336,12 +437,16 @@ func (r *ClaudeCodeRunner) Run(ctx context.Context, p Prepared, sink EventSink) 
 	var proxyBaseURL string
 	proxyRegistered := false
 	if r.cfg.Proxy != nil {
+		var apiKeySlot secrets.Key
+		if p.Spec.AuthMode == AuthModeAPIKey {
+			apiKeySlot = secrets.AnthropicAPIKey
+		}
 		baseURL, err := r.cfg.Proxy.RegisterRun(capture.RunProxyRegistration{
 			RunID:           p.RunID,
 			Provider:        capture.ProviderAnthropic,
 			UpstreamBaseURL: r.cfg.UpstreamBaseURL,
 			AuthMode:        p.Spec.AuthMode,
-			APIKeySlot:      secrets.AnthropicAPIKey,
+			APIKeySlot:      apiKeySlot,
 			DataClass:       dataClass,
 			ExcludedPrivate: p.ExcludedPrivate,
 			Sink:            sink.OnContextTurn,
@@ -504,6 +609,34 @@ func (r *ClaudeCodeRunner) hasConfiguredAPIKey(ctx context.Context) bool {
 	return err == nil && len(val.Reveal()) > 0
 }
 
+func (r *ClaudeCodeRunner) resolveAPIKeyHelper(spec RunSpec) string {
+	if h := strings.TrimSpace(spec.APIKeyHelper); h != "" {
+		return h
+	}
+	return strings.TrimSpace(r.cfg.APIKeyHelper)
+}
+
+func (r *ClaudeCodeRunner) builtinBaseline() ClaudeBuiltinBaseline {
+	if r.cfg.BuiltinBaseline != nil {
+		return ClaudeBuiltinBaseline{
+			CLIVersion: r.cfg.BuiltinBaseline.CLIVersion,
+			Skills:     append([]string(nil), r.cfg.BuiltinBaseline.Skills...),
+			Plugins:    append([]string(nil), r.cfg.BuiltinBaseline.Plugins...),
+		}
+	}
+	return DefaultClaudeBuiltinBaseline()
+}
+
+func validateAPIKeyHelper(helper string) error {
+	if strings.ContainsAny(helper, "\r\n\x00") {
+		return fmt.Errorf("%w: apiKeyHelper must not contain control or newline characters", ErrInvalidSpec)
+	}
+	if findings := egress.ScanSecrets([]byte(helper)); len(findings) > 0 {
+		return fmt.Errorf("%w: apiKeyHelper must be an executable path/command, never a raw secret (N-08)", egress.ErrSecretDetected)
+	}
+	return nil
+}
+
 // --- Shared Subprocess & Helper Functions for CLI Runners ---
 
 type execOutput struct {
@@ -618,26 +751,26 @@ func buildClaudeAllowList(override *trace.AllowListCheck, workDir string, declar
 	var al trace.AllowListCheck
 	if override != nil {
 		al = *override
-		if len(override.AllowedSkills) > 0 {
-			al.AllowedSkills = append([]string(nil), override.AllowedSkills...)
+		if override.AllowedSkills != nil {
+			al.AllowedSkills = append([]string{}, override.AllowedSkills...)
 		}
-		if len(override.AllowedPlugins) > 0 {
-			al.AllowedPlugins = append([]string(nil), override.AllowedPlugins...)
+		if override.AllowedPlugins != nil {
+			al.AllowedPlugins = append([]string{}, override.AllowedPlugins...)
 		}
-		if len(override.AllowedTools) > 0 {
-			al.AllowedTools = append([]string(nil), override.AllowedTools...)
+		if override.AllowedTools != nil {
+			al.AllowedTools = append([]string{}, override.AllowedTools...)
 		}
-		if len(override.AllowedMCPServers) > 0 {
-			al.AllowedMCPServers = append([]string(nil), override.AllowedMCPServers...)
+		if override.AllowedMCPServers != nil {
+			al.AllowedMCPServers = append([]string{}, override.AllowedMCPServers...)
 		}
-		if len(override.AllowedMemoryPaths) > 0 {
-			al.AllowedMemoryPaths = append([]string(nil), override.AllowedMemoryPaths...)
+		if override.AllowedMemoryPaths != nil {
+			al.AllowedMemoryPaths = append([]string{}, override.AllowedMemoryPaths...)
 		}
-		if len(override.BuiltinSkills) > 0 {
-			al.BuiltinSkills = append([]string(nil), override.BuiltinSkills...)
+		if override.BuiltinSkills != nil {
+			al.BuiltinSkills = append([]string{}, override.BuiltinSkills...)
 		}
-		if len(override.BuiltinPlugins) > 0 {
-			al.BuiltinPlugins = append([]string(nil), override.BuiltinPlugins...)
+		if override.BuiltinPlugins != nil {
+			al.BuiltinPlugins = append([]string{}, override.BuiltinPlugins...)
 		}
 	}
 	if al.ExpectedCWD == "" {
@@ -647,6 +780,123 @@ func buildClaudeAllowList(override *trace.AllowListCheck, workDir string, declar
 		al.AllowedMCPServers = append([]string(nil), declaredMCPs...)
 	}
 	return &al
+}
+
+func buildClaudeCodeAllowList(
+	override *trace.AllowListCheck,
+	workDir string,
+	declaredMCPs []string,
+	baseline ClaudeBuiltinBaseline,
+	excludeBaseline bool,
+	promptFiles map[string][]byte,
+	pluginDir string,
+) *trace.AllowListCheck {
+	al := buildClaudeAllowList(override, workDir, declaredMCPs)
+	hasExplicitBuiltinSkills := override != nil && override.BuiltinSkills != nil
+	hasExplicitBuiltinPlugins := override != nil && override.BuiltinPlugins != nil
+	hasExplicitAllowedSkills := override != nil && override.AllowedSkills != nil
+	hasExplicitAllowedPlugins := override != nil && override.AllowedPlugins != nil
+
+	// Auto-populate Spike A built-in baseline skills & plugins unless explicitly excluded or overridden (F-05, 02-design.md §5.2).
+	if !excludeBaseline {
+		if !hasExplicitBuiltinSkills && len(baseline.Skills) > 0 {
+			al.BuiltinSkills = append([]string{}, baseline.Skills...)
+		}
+		if !hasExplicitBuiltinPlugins && len(baseline.Plugins) > 0 {
+			al.BuiltinPlugins = append([]string{}, baseline.Plugins...)
+		}
+	}
+
+	// When AllowedSkills/AllowedPlugins were not explicitly constrained by caller, also allow
+	// skills/plugins explicitly declared by the prompt/plugin under test so Spike A baseline checking
+	// does not reject the test subject itself.
+	if !hasExplicitAllowedSkills || !hasExplicitAllowedPlugins {
+		declaredSkills, declaredPlugins := extractDeclaredClaudeSkillsAndPlugins(promptFiles, pluginDir)
+		if !hasExplicitAllowedSkills && len(declaredSkills) > 0 {
+			al.AllowedSkills = declaredSkills
+		}
+		if !hasExplicitAllowedPlugins && len(declaredPlugins) > 0 {
+			al.AllowedPlugins = declaredPlugins
+		}
+	}
+
+	return al
+}
+
+func extractDeclaredClaudeSkillsAndPlugins(promptFiles map[string][]byte, pluginDir string) (skills []string, plugins []string) {
+	skillSet := make(map[string]struct{})
+	pluginSet := make(map[string]struct{})
+
+	inspectFile := func(relPath string, data []byte) {
+		norm := filepath.ToSlash(relPath)
+		base := filepath.Base(norm)
+		switch {
+		case base == "SKILL.md":
+			if name := parseFrontmatterName(data); name != "" {
+				skillSet[name] = struct{}{}
+				pluginSet[name] = struct{}{}
+			}
+		case norm == ".claude-plugin/plugin.json" || norm == "plugin.json":
+			var meta struct {
+				Name string `json:"name"`
+			}
+			if json.Unmarshal(data, &meta) == nil && strings.TrimSpace(meta.Name) != "" {
+				pluginSet[strings.TrimSpace(meta.Name)] = struct{}{}
+			}
+		}
+	}
+
+	if len(promptFiles) > 0 {
+		for rel, data := range promptFiles {
+			inspectFile(rel, data)
+		}
+	} else if strings.TrimSpace(pluginDir) != "" {
+		for _, candidate := range []string{"SKILL.md", ".claude-plugin/plugin.json", "plugin.json"} {
+			p := filepath.Join(pluginDir, filepath.FromSlash(candidate))
+			if raw, err := os.ReadFile(p); err == nil {
+				inspectFile(candidate, raw)
+			}
+		}
+		if entries, err := os.ReadDir(filepath.Join(pluginDir, "skills")); err == nil {
+			for _, ent := range entries {
+				if !ent.IsDir() {
+					continue
+				}
+				p := filepath.Join(pluginDir, "skills", ent.Name(), "SKILL.md")
+				if raw, err := os.ReadFile(p); err == nil {
+					inspectFile("skills/"+ent.Name()+"/SKILL.md", raw)
+				}
+			}
+		}
+	}
+
+	for s := range skillSet {
+		skills = append(skills, s)
+	}
+	for p := range pluginSet {
+		plugins = append(plugins, p)
+	}
+	return dedupSortedStrings(skills), dedupSortedStrings(plugins)
+}
+
+func parseFrontmatterName(raw []byte) string {
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	if len(lines) < 3 || strings.TrimSpace(lines[0]) != "---" {
+		return ""
+	}
+	for i := 1; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed == "---" || trimmed == "..." {
+			break
+		}
+		if strings.HasPrefix(trimmed, "name:") {
+			val := strings.TrimSpace(strings.TrimPrefix(trimmed, "name:"))
+			val = strings.Trim(val, `"'`)
+			return strings.TrimSpace(val)
+		}
+	}
+	return ""
 }
 
 func isMultiTurnScenario(spec RunSpec) bool {

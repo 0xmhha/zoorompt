@@ -1,9 +1,9 @@
 import type {
-  AnalysisClaimDTO,
   AuditEntryDTO,
   BlindPairDTO,
   CaseDTO,
   CatalogPluginDTO,
+  ClaimDTO,
   DiagnosticDTO,
   DoctorCheckDTO,
   ExperimentSummaryDTO,
@@ -847,53 +847,53 @@ export const DEMO_UI_CARDS: UICardDTO[] = [
 
 export const DEMO_REVIEW_FINDINGS: ReviewFindingDTO[] = [
   {
-    id: "01JF9Z0007RVW0000000000001",
-    layer: "common",
+    reviewId: "01JF9Z0006REV0000000000001",
+    seq: 1,
+    file: "SKILL.md",
+    range: "6:2-6:24",
     severity: "warning",
-    lineRef: "SKILL.md:L7",
+    entryHash: "4444444444444444444444444444444444444444444444444444444444444444",
+    layer: "common",
+    sourceUrl: "https://docs.anthropic.com/en/docs/build-with-claude/prompt-engineering/be-clear-and-direct",
+    quotedSpan: "State hard constraints explicitly instead of soft hedging.",
+    uncited: false,
     message:
       "Hedging language ('가능하면') leaves external dependency installation ambiguous.",
-    citation: "common/clarity-v1: State hard constraints imperatively.",
-    candidateFix: "- 반드시 표준 라이브러리만 사용합니다.",
-  },
-  {
-    id: "01JF9Z0007RVW0000000000002",
-    layer: "vendor",
-    severity: "info",
-    lineRef: "SKILL.md:L10",
-    message:
-      "Placing output format constraints before detailed tool rules reduces premature verbose chatter on Anthropic models.",
-    citation: "vendor/anthropic-v2: Place output contract near the top.",
-  },
-  {
-    id: "01JF9Z0007RVW0000000000003",
-    layer: "model",
-    severity: "info",
-    lineRef: "SKILL.md:L8",
-    message:
-      "claude-sonnet-4-6 responds reliably to explicit fail-fast error behavior for missing CSV columns.",
-    citation: "model/claude-sonnet-4-6: Specify explicit failure modes.",
+    fixVersionId: null,
+    candidateFixes: [
+      {
+        title: "Replace hedging with explicit requirement",
+        rationale: "Eliminates ambiguity on standard-library-only rule.",
+        edits: [
+          {
+            file: "SKILL.md",
+            range: {
+              start: { line: 6, character: 2 },
+              end: { line: 6, character: 6 },
+            },
+            newText: "반드시",
+          },
+        ],
+        securityFindings: [],
+      },
+    ],
   },
 ];
 
-export const DEMO_CLAIMS: AnalysisClaimDTO[] = [
+export const DEMO_CLAIMS: ClaimDTO[] = [
   {
     id: "01JF9Z0007CM00000000000001",
-    statement:
-      "Replacing '가능하면' with '반드시' eliminates unauthorized pip install attempts across 3/3 interleaved runs.",
-    lens: "causal-divergence-v1",
-    model: "claude-sonnet-4-6",
+    analysisId: "01JF9Z0007ANA0000000000001",
+    experimentId: "01JF9Z0004EXP0000000000001",
+    text: "Replacing '가능하면' with '반드시' eliminates unauthorized pip install attempts across 3/3 interleaved runs.",
+    citedRuns: ["01JF9Z0005RNA0000000000001"],
     status: "verified",
-    linkedExperimentId: "01JF9Z0004EXP0000000000001",
-  },
-  {
-    id: "01JF9Z0007CM00000000000002",
-    statement:
-      "Adding explicit missing-column fail-fast wording prevents silent zero-imputation on malformed CSV files.",
-    lens: "edge-case-lens-v1",
-    model: "llama3.2:latest",
-    status: "hypothesis",
-    linkedExperimentId: null,
+    followupExperimentId: "01JF9Z0004EXP0000000000002",
+    effectiveClass: "shareable",
+    lensId: "word-replaced",
+    model: "claude-sonnet-4-6",
+    events: [],
+    createdAt: "2026-12-22T14:10:00Z",
   },
 ];
 

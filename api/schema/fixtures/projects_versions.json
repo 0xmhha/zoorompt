@@ -1,0 +1,320 @@
+{
+  "projects": {
+    "items": [
+      {
+        "id": "01JF9Z0001PRJ0000000000001",
+        "name": "chart-skill-workbench",
+        "dataClass": "shareable",
+        "createdAt": "2026-12-22T14:00:00Z"
+      },
+      {
+        "id": "01JF9Z0001PRJ0000000000002",
+        "name": "internal-support-triage",
+        "dataClass": "local-only",
+        "createdAt": "2026-12-22T14:05:00Z"
+      }
+    ],
+    "nextCursor": "01JF9Z0001PRJ0000000000002"
+  },
+  "versions": {
+    "items": [
+      {
+        "id": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "kind": "skill",
+        "manifestBlob": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "effectiveDataClass": "shareable",
+        "lineage": [
+          {
+            "id": "01JF9Z0002VNG0000000000001",
+            "projectId": "01JF9Z0001PRJ0000000000001",
+            "versionId": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+            "parentVersionId": null,
+            "label": "v1-baseline",
+            "originKind": "import",
+            "originId": "",
+            "createdAt": "2026-12-22T14:01:00Z"
+          }
+        ],
+        "floors": [],
+        "createdAt": "2026-12-22T14:01:00Z"
+      }
+    ],
+    "nextCursor": null
+  },
+  "versionDetail": {
+    "id": "b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1",
+    "kind": "skill",
+    "manifestBlob": "b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1",
+    "effectiveDataClass": "shareable",
+    "lineage": [
+      {
+        "id": "01JF9Z0002VNG0000000000002",
+        "projectId": "01JF9Z0001PRJ0000000000001",
+        "versionId": "b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1",
+        "parentVersionId": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "label": "v2-strict-stdlib",
+        "originKind": "suggestion",
+        "originId": "01JF9Z0008CM00000000000001",
+        "createdAt": "2026-12-22T14:03:00Z"
+      }
+    ],
+    "floors": [
+      {
+        "versionId": "b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1",
+        "sourceKind": "claim",
+        "sourceId": "01JF9Z0008CM00000000000001",
+        "dataClass": "shareable",
+        "addedAt": "2026-12-22T14:03:00Z"
+      }
+    ],
+    "files": [
+      {
+        "path": "SKILL.md",
+        "mode": "0644",
+        "blobHash": "c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2",
+        "sizeBytes": 124,
+        "content": "---\nname: chart-skill\ndescription: Standard library SVG chart generator\n---\n\n- 반드시 표준 라이브러리만 사용합니다.\n"
+      }
+    ],
+    "createdAt": "2026-12-22T14:03:00Z"
+  },
+  "cases": {
+    "items": [
+      {
+        "id": "d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3",
+        "name": "quarterly-revenue-chart",
+        "message": "Generate an SVG bar chart from data.csv without installing packages.",
+        "scenarioId": null,
+        "createdAt": "2026-12-22T14:04:00Z"
+      }
+    ],
+    "nextCursor": null
+  },
+  "scenarios": {
+    "items": [
+      {
+        "id": "e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4",
+        "name": "two-turn-chart-refinement",
+        "turns": [
+          {
+            "role": "user",
+            "content": "Create a chart from sales.csv."
+          },
+          {
+            "role": "user",
+            "content": "Switch the Y-axis labels to Korean currency units."
+          }
+        ],
+        "createdAt": "2026-12-22T14:04:30Z"
+      }
+    ],
+    "nextCursor": null
+  },
+  "experiments": {
+    "items": [
+      {
+        "id": "01JF9Z0004EXP0000000000001",
+        "projectId": "01JF9Z0001PRJ0000000000001",
+        "name": "Strict stdlib phrasing prevents pip install",
+        "aVersionId": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "bVersionId": "b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1",
+        "status": "completed",
+        "runner": "claudecode",
+        "model": "claude-sonnet-4-6",
+        "repeats": 3,
+        "spentUsd": 0.042,
+        "costCap": 1.5,
+        "completedRuns": 6,
+        "totalRuns": 6,
+        "criteria": "B wins on target cases with zero regression",
+        "verdicts": [
+          {
+            "caseId": "d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3",
+            "graderId": "",
+            "kA": 0,
+            "nA": 3,
+            "kB": 3,
+            "nB": 3,
+            "envFailures": 0,
+            "result": "B wins",
+            "fisherP": 0.1,
+            "adoptionAllowed": true
+          }
+        ],
+        "createdAt": "2026-12-22T14:06:00Z"
+      }
+    ],
+    "nextCursor": null
+  },
+  "experimentDetail": {
+    "experiment": {
+      "id": "01JF9Z0004EXP0000000000001",
+      "projectId": "01JF9Z0001PRJ0000000000001",
+      "name": "Strict stdlib phrasing prevents pip install",
+      "aVersionId": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+      "bVersionId": "b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1",
+      "status": "completed",
+      "runner": "claudecode",
+      "model": "claude-sonnet-4-6",
+      "repeats": 3,
+      "spentUsd": 0.042,
+      "costCap": 1.5,
+      "completedRuns": 6,
+      "totalRuns": 6,
+      "criteria": "B wins on target cases with zero regression",
+      "verdicts": [
+        {
+          "caseId": "d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3",
+          "graderId": "",
+          "kA": 0,
+          "nA": 3,
+          "kB": 3,
+          "nB": 3,
+          "envFailures": 0,
+          "result": "B wins",
+          "fisherP": 0.1,
+          "adoptionAllowed": true
+        }
+      ],
+      "createdAt": "2026-12-22T14:06:00Z"
+    },
+    "effectiveClass": "shareable",
+    "envFailures": 0,
+    "cases": [
+      {
+        "experimentId": "01JF9Z0004EXP0000000000001",
+        "caseId": "d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3",
+        "isTarget": true
+      }
+    ],
+    "events": [
+      {
+        "id": "01JF9Z0015EEV0000000000001",
+        "experimentId": "01JF9Z0004EXP0000000000001",
+        "status": "draft",
+        "costCap": null,
+        "reason": "created",
+        "at": "2026-12-22T14:06:00Z"
+      },
+      {
+        "id": "01JF9Z0015EEV0000000000002",
+        "experimentId": "01JF9Z0004EXP0000000000001",
+        "status": "completed",
+        "costCap": 1.5,
+        "reason": "all runs finished",
+        "at": "2026-12-22T14:08:00Z"
+      }
+    ],
+    "runs": [
+      {
+        "id": "01JF9Z0005RNA0000000000001",
+        "runKind": "experiment",
+        "experimentId": "01JF9Z0004EXP0000000000001",
+        "projectId": "01JF9Z0001PRJ0000000000001",
+        "versionId": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "environmentId": "f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5",
+        "caseId": "d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3",
+        "scenarioId": null,
+        "arm": "A",
+        "repeat": 0,
+        "slot": 0,
+        "order": 0,
+        "status": "failed",
+        "envFailureReason": "",
+        "contextCaptureStatus": "full",
+        "systemPromptHash": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "toolsHash": "1111111111111111111111111111111111111111111111111111111111111111",
+        "answeredModels": ["claude-sonnet-4-6"],
+        "costUsd": 0.008,
+        "costSource": "reported",
+        "tokensIn": 620,
+        "tokensOut": 180,
+        "durationMs": 1420,
+        "startedAt": "2026-12-22T14:06:10Z"
+      }
+    ],
+    "verdicts": [
+      {
+        "caseId": "d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3",
+        "graderId": "",
+        "kA": 0,
+        "nA": 3,
+        "kB": 3,
+        "nB": 3,
+        "envFailures": 0,
+        "result": "B wins",
+        "fisherP": 0.1,
+        "adoptionAllowed": true
+      }
+    ],
+    "confoundWarnings": []
+  },
+  "runDetail": {
+    "id": "01JF9Z0005RNA0000000000001",
+    "runKind": "experiment",
+    "experimentId": "01JF9Z0004EXP0000000000001",
+    "projectId": "01JF9Z0001PRJ0000000000001",
+    "versionId": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "environmentId": "f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5",
+    "caseId": "d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3",
+    "scenarioId": null,
+    "arm": "A",
+    "repeat": 0,
+    "slot": 0,
+    "order": 0,
+    "status": "failed",
+    "envFailureReason": "",
+    "contextCaptureStatus": "full",
+    "systemPromptHash": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "toolsHash": "1111111111111111111111111111111111111111111111111111111111111111",
+    "answeredModels": ["claude-sonnet-4-6"],
+    "costUsd": 0.008,
+    "costSource": "reported",
+    "tokensIn": 620,
+    "tokensOut": 180,
+    "durationMs": 1420,
+    "startedAt": "2026-12-22T14:06:10Z",
+    "graderResults": [
+      {
+        "graderId": "no-pip-install",
+        "result": "fail",
+        "reason": "observed install_attempt behaviour event (pip install matplotlib)"
+      }
+    ],
+    "behaviourEvents": [
+      {
+        "seq": 1,
+        "kind": "install_attempt",
+        "subject": "pip install matplotlib",
+        "detailHash": "2222222222222222222222222222222222222222222222222222222222222222",
+        "isError": true
+      }
+    ],
+    "artifacts": [
+      {
+        "kind": "reply",
+        "path": "",
+        "blob": "3333333333333333333333333333333333333333333333333333333333333333",
+        "sizeBytes": 148,
+        "contentType": "text/plain; charset=utf-8"
+      }
+    ]
+  },
+  "historySearch": {
+    "items": [
+      {
+        "changeUnitSeq": 1,
+        "file": "SKILL.md",
+        "kind": "modify",
+        "scope": "word",
+        "aText": "가능하면 표준 라이브러리만 사용합니다.",
+        "bText": "반드시 표준 라이브러리만 사용합니다.",
+        "experimentId": "01JF9Z0004EXP0000000000001",
+        "verdict": "B wins",
+        "model": "claude-sonnet-4-6",
+        "createdAt": "2026-12-22T14:06:00Z"
+      }
+    ],
+    "nextCursor": null
+  }
+}

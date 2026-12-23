@@ -11,11 +11,14 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/0xmhha/zoorompt/internal/diff"
 	"github.com/0xmhha/zoorompt/internal/egress"
@@ -58,6 +61,22 @@ type CLIValidator interface {
 	Validate(ctx context.Context, targetFormat, packageDir string) ([]PackageValidationIssue, error)
 }
 
+// CLIValidationReport holds structured details from an external CLI validator invocation,
+// including UsedCLI indicating whether an actual vendor CLI ran vs graceful built-in fallback (D-14).
+type CLIValidationReport struct {
+	UsedCLI bool                     `json:"usedCli"`
+	Command string                   `json:"command,omitempty"`
+	Output  string                   `json:"output,omitempty"`
+	Issues  []PackageValidationIssue `json:"issues"`
+}
+
+// RichCLIValidator is an optional extension of CLIValidator that exposes whether an external
+// vendor CLI actually executed (UsedCLI: true) or fell back gracefully to built-in schema checks (UsedCLI: false, D-14).
+type RichCLIValidator interface {
+	CLIValidator
+	ValidateDetailed(ctx context.Context, targetFormat, packageDir string) (CLIValidationReport, error)
+}
+
 // BuildPackageRequest configures cross-vendor release packaging from an immutable prompt_version (F-42, D-14).
 type BuildPackageRequest struct {
 	VersionID    string       `json:"versionId"`
@@ -94,6 +113,7 @@ type ValidationResult struct {
 	Valid        bool                     `json:"valid"`
 	TargetFormat string                   `json:"targetFormat"`
 	Validator    string                   `json:"validator"`
+	UsedCLI      bool                     `json:"usedCli"`
 	Issues       []PackageValidationIssue `json:"issues"`
 }
 
@@ -251,12 +271,29 @@ func BuildPackage(
 		return report, err
 	}
 
-	// Optional vendor CLI validator augmentation after writing output (F-42).
+	// Optional vendor CLI validator augmentation after writing output (F-42, D-14).
 	if req.CLIValidator != nil {
-		cliIssues, cliErr := req.CLIValidator.Validate(ctx, req.TargetFormat, req.OutDir)
+		var (
+			cliIssues []PackageValidationIssue
+			cliErr    error
+			usedCLI   bool
+		)
+		if rich, ok := req.CLIValidator.(RichCLIValidator); ok {
+			cliRep, err := rich.ValidateDetailed(ctx, req.TargetFormat, req.OutDir)
+			cliIssues = cliRep.Issues
+			usedCLI = cliRep.UsedCLI
+			cliErr = err
+		} else {
+			cliIssues, cliErr = req.CLIValidator.Validate(ctx, req.TargetFormat, req.OutDir)
+			usedCLI = true
+		}
+
 		if cliErr != nil {
 			report.Validation.Valid = false
-			report.Validation.Validator = "builtin+" + req.CLIValidator.Name()
+			report.Validation.UsedCLI = usedCLI
+			if usedCLI {
+				report.Validation.Validator = "builtin+" + req.CLIValidator.Name()
+			}
 			report.Validation.Issues = append(report.Validation.Issues, PackageValidationIssue{
 				Code:     "CLI_VALIDATOR_ERROR",
 				Severity: "error",
@@ -264,7 +301,10 @@ func BuildPackage(
 			})
 			return report, fmt.Errorf("%w: cli validator %s failed: %v", ErrInvalidPackage, req.CLIValidator.Name(), cliErr)
 		}
-		report.Validation.Validator = "builtin+" + req.CLIValidator.Name()
+		if usedCLI {
+			report.Validation.UsedCLI = true
+			report.Validation.Validator = "builtin+" + req.CLIValidator.Name()
+		}
 		report.Validation.Issues = append(report.Validation.Issues, cliIssues...)
 		for _, iss := range cliIssues {
 			if iss.Severity == "error" {
@@ -1312,4 +1352,297 @@ func summarizeValidationErrors(issues []PackageValidationIssue) string {
 		return "unknown validation error"
 	}
 	return strings.Join(parts, "; ")
+}
+
+// --- Real Vendor CLI Validator (F-42, D-14) ---
+
+const (
+	defaultCLIValidatorTimeout = 30 * time.Second
+	maxCLIOutputBytes          = 1 << 20 // 1 MiB cap for CLI stdout/stderr capture
+)
+
+// ExecCLIValidator implements CLIValidator and RichCLIValidator by probing for the configured
+// Claude Code CLI binary (via exec.LookPath or explicit path) and invoking
+// `claude plugin validate <dir>` with a bounded timeout and clean minimal environment.
+// When the target format has no verified CLI validator (`codex-skill`, `agy-plugin`) or when
+// the CLI binary is unavailable, it falls back gracefully (`UsedCLI: false`, nil error) so
+// built-in schema checks govern per D-14.
+type ExecCLIValidator struct {
+	ClaudeBinary string        // defaults to "claude"
+	Timeout      time.Duration // defaults to 30s
+	PATH         string        // optional clean PATH override for child env
+}
+
+// NewExecCLIValidator constructs an ExecCLIValidator with sensible defaults.
+func NewExecCLIValidator(claudeBinary string) *ExecCLIValidator {
+	return &ExecCLIValidator{
+		ClaudeBinary: strings.TrimSpace(claudeBinary),
+		Timeout:      defaultCLIValidatorTimeout,
+	}
+}
+
+func (v *ExecCLIValidator) Name() string { return "claude-cli" }
+
+// Validate implements CLIValidator by delegating to ValidateDetailed.
+func (v *ExecCLIValidator) Validate(ctx context.Context, targetFormat, packageDir string) ([]PackageValidationIssue, error) {
+	rep, err := v.ValidateDetailed(ctx, targetFormat, packageDir)
+	return rep.Issues, err
+}
+
+// ValidateDetailed executes `claude plugin validate <dir>` for Claude plugin bundles when the
+// `claude` binary is present, returning UsedCLI: false with nil error on graceful fallback (D-14).
+func (v *ExecCLIValidator) ValidateDetailed(ctx context.Context, targetFormat, packageDir string) (CLIValidationReport, error) {
+	switch strings.ToLower(strings.TrimSpace(targetFormat)) {
+	case TargetClaudePlugin, ClientClaude, "claude-code":
+		// Supported CLI validator target.
+	default:
+		// Codex and Antigravity have no verified CLI validator yet -> graceful fallback (D-14).
+		return CLIValidationReport{UsedCLI: false}, nil
+	}
+
+	binName := strings.TrimSpace(v.ClaudeBinary)
+	if binName == "" {
+		binName = "claude"
+	}
+	binPath, found := resolveExecutablePath(binName)
+	if !found {
+		return CLIValidationReport{UsedCLI: false}, nil
+	}
+
+	if strings.TrimSpace(packageDir) == "" {
+		return CLIValidationReport{UsedCLI: false}, errors.New("packageDir is required")
+	}
+	absDir, err := filepath.Abs(packageDir)
+	if err != nil {
+		return CLIValidationReport{UsedCLI: false}, fmt.Errorf("resolve packageDir: %w", err)
+	}
+	info, err := os.Stat(absDir)
+	if err != nil || !info.IsDir() {
+		return CLIValidationReport{UsedCLI: false}, fmt.Errorf("packageDir is not a readable directory: %s", absDir)
+	}
+
+	tmpHome, err := os.MkdirTemp("", "zoorompt-cli-val-*")
+	if err != nil {
+		return CLIValidationReport{UsedCLI: false}, fmt.Errorf("create isolated validator home: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpHome) }()
+
+	claudeCfgDir := filepath.Join(tmpHome, ".claude")
+	tmpDir := filepath.Join(tmpHome, "tmp")
+	_ = os.MkdirAll(claudeCfgDir, 0o700)
+	_ = os.MkdirAll(tmpDir, 0o700)
+
+	args := []string{"plugin", "validate", absDir}
+	cmdPreview := formatCommandPreview(binPath, args)
+	env := []string{
+		"PATH=" + publishSafePATH(v.PATH),
+		"HOME=" + tmpHome,
+		"CLAUDE_CONFIG_DIR=" + claudeCfgDir,
+		"TMPDIR=" + tmpDir,
+		"NO_COLOR=1",
+	}
+
+	timeout := v.Timeout
+	if timeout <= 0 {
+		timeout = defaultCLIValidatorTimeout
+	}
+
+	outStr, timedOut, cancelled, execErr := runBoundedCLI(ctx, timeout, binPath, args, env)
+	rep := CLIValidationReport{
+		UsedCLI: true,
+		Command: cmdPreview,
+		Output:  outStr,
+	}
+
+	if cancelled {
+		return rep, fmt.Errorf("claude plugin validate cancelled: %w", context.Canceled)
+	}
+	if timedOut {
+		return rep, fmt.Errorf("claude plugin validate timed out after %s: %w", timeout, context.DeadlineExceeded)
+	}
+	if execErr != nil {
+		msg := strings.TrimSpace(outStr)
+		if isShimMissingBinary(msg) {
+			return CLIValidationReport{UsedCLI: false}, nil
+		}
+		if msg == "" {
+			msg = execErr.Error()
+		}
+		rep.Issues = []PackageValidationIssue{{
+			Code:     "CLI_VALIDATION_FAILED",
+			Path:     absDir,
+			Severity: "error",
+			Message:  msg,
+		}}
+		return rep, nil
+	}
+
+	return rep, nil
+}
+
+// --- Shared Subprocess Helpers for ExecCLIValidator & ExecLiveInstaller ---
+
+func resolveExecutablePath(binary string) (string, bool) {
+	binary = strings.TrimSpace(binary)
+	if binary == "" {
+		return "", false
+	}
+	if strings.ContainsRune(binary, filepath.Separator) || strings.ContainsRune(binary, '/') {
+		abs, err := filepath.Abs(binary)
+		if err != nil {
+			return "", false
+		}
+		info, err := os.Stat(abs)
+		if err != nil || info.IsDir() {
+			return "", false
+		}
+		if info.Mode().Perm()&0o111 == 0 {
+			return "", false
+		}
+		return abs, true
+	}
+	// Prefer a non-shim executable if PATH starts with a terminal wrapper shim (e.g. cmux-cli-shims).
+	if pathEnv := os.Getenv("PATH"); pathEnv != "" {
+		var fallbackShim string
+		for _, dir := range filepath.SplitList(pathEnv) {
+			dir = strings.TrimSpace(dir)
+			if dir == "" {
+				continue
+			}
+			cand := filepath.Join(dir, binary)
+			info, statErr := os.Stat(cand)
+			if statErr != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+				continue
+			}
+			if strings.Contains(cand, "cmux-cli-shims") {
+				if fallbackShim == "" {
+					fallbackShim = cand
+				}
+				continue
+			}
+			return cand, true
+		}
+		if fallbackShim != "" {
+			return fallbackShim, true
+		}
+	}
+	found, err := exec.LookPath(binary)
+	if err != nil || strings.TrimSpace(found) == "" {
+		return "", false
+	}
+	return found, true
+}
+
+func isShimMissingBinary(output string) bool {
+	lower := strings.ToLower(output)
+	return strings.Contains(lower, "not found in path")
+}
+
+func publishSafePATH(override string) string {
+	if s := strings.TrimSpace(override); s != "" {
+		return s
+	}
+	defaults := []string{"/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"}
+	var out []string
+	seen := make(map[string]bool)
+	addDir := func(d string) {
+		d = strings.TrimSpace(d)
+		if d == "" || seen[d] {
+			return
+		}
+		seen[d] = true
+		out = append(out, d)
+	}
+	for _, d := range filepath.SplitList(os.Getenv("PATH")) {
+		addDir(d)
+	}
+	for _, d := range defaults {
+		addDir(d)
+	}
+	return strings.Join(out, string(os.PathListSeparator))
+}
+
+func formatCommandPreview(binPath string, args []string) string {
+	parts := make([]string, 0, len(args)+1)
+	parts = append(parts, shellQuote(binPath))
+	for _, a := range args {
+		parts = append(parts, shellQuote(a))
+	}
+	return strings.Join(parts, " ")
+}
+
+type boundedBuf struct {
+	mu    sync.Mutex
+	buf   bytes.Buffer
+	limit int
+}
+
+func (b *boundedBuf) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rem := b.limit - b.buf.Len()
+	if rem > 0 {
+		if len(p) > rem {
+			_, _ = b.buf.Write(p[:rem])
+		} else {
+			_, _ = b.buf.Write(p)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *boundedBuf) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func runBoundedCLI(
+	ctx context.Context,
+	timeout time.Duration,
+	binPath string,
+	args []string,
+	env []string,
+) (output string, timedOut bool, cancelled bool, err error) {
+	runCtx := ctx
+	var cancel context.CancelFunc
+	if timeout > 0 {
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	cmd := exec.Command(binPath, args...)
+	cmd.Env = env
+	outBuf := &boundedBuf{limit: maxCLIOutputBytes}
+	cmd.Stdout = outBuf
+	cmd.Stderr = outBuf
+
+	// INF-04: isolate child into its own process group so timeout/cancel kills the entire tree cleanly.
+	osx.ConfigureProcessGroup(cmd)
+
+	if startErr := cmd.Start(); startErr != nil {
+		return "", false, false, fmt.Errorf("start %s: %w", binPath, startErr)
+	}
+
+	pid := cmd.Process.Pid
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-runCtx.Done():
+			_ = osx.KillProcessGroup(pid)
+		case <-done:
+		}
+	}()
+
+	waitErr := cmd.Wait()
+	close(done)
+
+	outStr := strings.TrimSpace(outBuf.String())
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return outStr, false, true, context.Canceled
+	}
+	if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		return outStr, true, false, context.DeadlineExceeded
+	}
+	return outStr, false, false, waitErr
 }

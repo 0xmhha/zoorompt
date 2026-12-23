@@ -5,11 +5,95 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/0xmhha/zoorompt/internal/egress"
+	"github.com/0xmhha/zoorompt/internal/secrets"
 	"github.com/0xmhha/zoorompt/internal/store"
 )
+
+// SyncConfig captures persisted/user-supplied non-secret cloud sync parameters (F-27, N-08).
+// Credentials (Postgres URL, S3 access/secret keys) ALWAYS remain strictly in Keychain.
+type SyncConfig struct {
+	S3Endpoint string `json:"s3Endpoint"`
+	S3Bucket   string `json:"s3Bucket"`
+	S3Region   string `json:"s3Region,omitempty"`
+	PushOnly   bool   `json:"pushOnly,omitempty"`
+	PullOnly   bool   `json:"pullOnly,omitempty"`
+	Actor      string `json:"actor,omitempty"`
+}
+
+// Validate verifies non-secret SyncConfig fields without echoing sensitive URL components (N-08).
+func (c SyncConfig) Validate() error {
+	if c.PushOnly && c.PullOnly {
+		return errors.New("sync configuration invalid: pushOnly and pullOnly cannot both be true")
+	}
+	endpoint := strings.TrimSpace(c.S3Endpoint)
+	if endpoint == "" {
+		return errors.New("sync configuration invalid: s3Endpoint is required")
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Host == "" {
+		return errors.New("sync configuration invalid: malformed s3Endpoint URL")
+	}
+	if u.User != nil {
+		return errors.New("sync configuration invalid: s3Endpoint must not embed credentials (N-08)")
+	}
+	if strings.ToLower(u.Scheme) != "https" {
+		return fmt.Errorf("sync configuration invalid: s3Endpoint must use https (got %q)", u.Scheme)
+	}
+	bucket := strings.TrimSpace(c.S3Bucket)
+	if bucket == "" || strings.ContainsAny(bucket, "/\\?#@") {
+		return fmt.Errorf("sync configuration invalid: invalid s3Bucket %q", c.S3Bucket)
+	}
+	return nil
+}
+
+type redactedSyncError struct {
+	msg       string
+	sentinels []error
+}
+
+func (e *redactedSyncError) Error() string { return e.msg }
+func (e *redactedSyncError) Unwrap() []error {
+	return e.sentinels
+}
+
+var syncPreservedSentinels = []error{
+	ErrRLSDisabled,
+	ErrRedactionFailed,
+	ErrUnsyncedTable,
+	ErrInvalidBlobKey,
+	egress.ErrEgressDenied,
+	egress.ErrSecretDetected,
+	egress.ErrConsentRequired,
+	egress.ErrShareableOnlyRequired,
+	store.ErrBlobCorrupted,
+	store.ErrBlobNotFound,
+	context.Canceled,
+	context.DeadlineExceeded,
+}
+
+// RedactSyncError scrubs credentials (URIs with userinfo, DSN passwords, Bearer tokens, SigV4
+// credentials, and any supplied secrets.Value) from err while preserving safe sentinel matching
+// via errors.Is without retaining raw unredacted driver errors (N-08).
+func RedactSyncError(err error, known ...secrets.Value) error {
+	if err == nil {
+		return nil
+	}
+	redacted := redactSyncText(err.Error(), known...)
+	var matched []error
+	for _, s := range syncPreservedSentinels {
+		if errors.Is(err, s) {
+			matched = append(matched, s)
+		}
+	}
+	return &redactedSyncError{
+		msg:       redacted,
+		sentinels: matched,
+	}
+}
 
 // SyncRequest configures a bidirectional (or push/pull-only) cloud sync pass (F-27, D-07, D-12, ADR-003).
 type SyncRequest struct {
@@ -90,6 +174,9 @@ func RunSync(ctx context.Context, req SyncRequest) (SyncReport, error) {
 	if req.Objects == nil {
 		return report, errors.New("object store is required for sync")
 	}
+	if req.PushOnly && req.PullOnly {
+		return report, errors.New("sync request invalid: pushOnly and pullOnly cannot both be true")
+	}
 
 	actor := req.Actor
 	if actor == "" {
@@ -98,7 +185,7 @@ func RunSync(ctx context.Context, req SyncRequest) (SyncReport, error) {
 
 	// Step 1: Mandatory 39-table Postgres RLS & non-BYPASSRLS preflight routed through egress (RT-12, M-06).
 	if err := PreflightCheckRLS(ctx, req.Gate, req.Remote); err != nil {
-		return report, err
+		return report, RedactSyncError(err)
 	}
 	report.RLSVerified = true
 	report.TablesChecked = len(SyncedTables)
@@ -107,14 +194,14 @@ func RunSync(ctx context.Context, req SyncRequest) (SyncReport, error) {
 	// Step 2: Push local rows & blobs classified dynamically under D-10f.
 	if !req.PullOnly {
 		if err := pushLocal(ctx, req, actor, &report); err != nil {
-			return report, err
+			return report, RedactSyncError(err)
 		}
 	}
 
 	// Step 3: Pull remote shareable rows & blobs lacking locally (INSERT OR IGNORE, SHA-256 verified).
 	if !req.PushOnly {
 		if err := pullRemote(ctx, req, &report); err != nil {
-			return report, err
+			return report, RedactSyncError(err)
 		}
 	}
 
