@@ -1,0 +1,221 @@
+{
+  "aVersionId": "a111111111111111111111111111111111111111111111111111111111111111",
+  "bVersionId": "b222222222222222222222222222222222222222222222222222222222222222",
+  "experimentId": "01JF9Z0004EXP0000000000001",
+  "caseId": "c333333333333333333333333333333333333333333333333333333333333333",
+  "repeat": 1,
+  "fileDiffs": [
+    {
+      "path": "SKILL.md",
+      "status": "modified",
+      "aBlobHash": "d101010101010101010101010101010101010101010101010101010101010101",
+      "bBlobHash": "d202020202020202020202020202020202020202020202020202020202020202",
+      "aContent": "---\nname: sample-chart-skill\nversion: 1.0.0\n---\n\n## Safety Rules\n- 가능하면 표준 라이브러리만 사용합니다.\n- 임시 파일은 작업 폴더에 저장해요.\n\n## Output Format\nKeep response concise.\n",
+      "bContent": "---\nname: sample-chart-skill\nversion: 1.1.0\n---\n\n## Output Format\n  Keep response concise.\n\n## Safety Rules\n- 반드시 표준 라이브러리만 사용합니다.\n- Fail immediately with a clear error message if required CSV columns are missing instead of guessing values.\n",
+      "hunks": [
+        {
+          "aStart": 1,
+          "aLines": 11,
+          "bStart": 1,
+          "bLines": 11,
+          "lines": [
+            { "op": "context", "text": "---" },
+            { "op": "context", "text": "name: sample-chart-skill" },
+            { "op": "remove", "text": "version: 1.0.0" },
+            { "op": "add", "text": "version: 1.1.0" },
+            { "op": "context", "text": "---" },
+            { "op": "remove", "text": "- 가능하면 표준 라이브러리만 사용합니다." },
+            { "op": "add", "text": "- 반드시 표준 라이브러리만 사용합니다." },
+            { "op": "remove", "text": "- 임시 파일은 작업 폴더에 저장해요." },
+            { "op": "add", "text": "- Fail immediately with a clear error message if required CSV columns are missing instead of guessing values." }
+          ]
+        }
+      ]
+    }
+  ],
+  "changeUnits": [
+    {
+      "seq": 1,
+      "file": "SKILL.md",
+      "kind": "modify",
+      "scope": "word",
+      "blockKind": "frontmatter",
+      "lang": "en",
+      "changedWords": 1,
+      "aRange": "L3:C1-L3:C15",
+      "bRange": "L3:C1-L3:C15",
+      "aText": "version: 1.0.0",
+      "bText": "version: 1.1.0",
+      "aTextHash": "f101010101010101010101010101010101010101010101010101010101010101",
+      "bTextHash": "f102020202020202020202020202020202020202020202020202020202020202"
+    },
+    {
+      "seq": 2,
+      "file": "SKILL.md",
+      "kind": "reorder",
+      "scope": "structure",
+      "blockKind": "section",
+      "lang": "en",
+      "aRange": "L10:C1-L11:C22",
+      "bRange": "L6:C1-L7:C24",
+      "aText": "## Output Format",
+      "bText": "## Output Format",
+      "aTextHash": "f201010101010101010101010101010101010101010101010101010101010101",
+      "bTextHash": "f201010101010101010101010101010101010101010101010101010101010101"
+    },
+    {
+      "seq": 3,
+      "file": "SKILL.md",
+      "kind": "modify",
+      "scope": "word",
+      "blockKind": "list_item",
+      "lang": "ko",
+      "changedWords": 1,
+      "aRange": "L7:C3-L7:C24",
+      "bRange": "L10:C3-L10:C23",
+      "aText": "가능하면 표준 라이브러리만 사용합니다.",
+      "bText": "반드시 표준 라이브러리만 사용합니다.",
+      "aTextHash": "f301010101010101010101010101010101010101010101010101010101010101",
+      "bTextHash": "f302020202020202020202020202020202020202020202020202020202020202"
+    },
+    {
+      "seq": 4,
+      "file": "SKILL.md",
+      "kind": "remove",
+      "scope": "sentence",
+      "blockKind": "list_item",
+      "lang": "ko",
+      "aRange": "L8:C3-L8:C22",
+      "bRange": "",
+      "aText": "임시 파일은 작업 폴더에 저장해요.",
+      "bText": null,
+      "aTextHash": "f401010101010101010101010101010101010101010101010101010101010101",
+      "bTextHash": ""
+    },
+    {
+      "seq": 5,
+      "file": "SKILL.md",
+      "kind": "add",
+      "scope": "sentence",
+      "blockKind": "list_item",
+      "lang": "en",
+      "aRange": "",
+      "bRange": "L11:C3-L11:C106",
+      "aText": null,
+      "bText": "Fail immediately with a clear error message if required CSV columns are missing instead of guessing values.",
+      "aTextHash": "",
+      "bTextHash": "f502020202020202020202020202020202020202020202020202020202020202"
+    },
+    {
+      "seq": 6,
+      "file": "SKILL.md",
+      "kind": "format",
+      "scope": "structure",
+      "blockKind": "paragraph",
+      "lang": "en",
+      "aRange": "L11:C1-L11:C22",
+      "bRange": "L7:C1-L7:C24",
+      "aText": "Keep response concise.",
+      "bText": "  Keep response concise.",
+      "aTextHash": "f601010101010101010101010101010101010101010101010101010101010101",
+      "bTextHash": "f602020202020202020202020202020202020202020202020202020202020202"
+    }
+  ],
+  "replyDiff": {
+    "aRunId": "01JF9Z0005RNA0000000000001",
+    "bRunId": "01JF9Z0005RNB0000000000002",
+    "aText": "Generated report.html using Python standard library svg renderer.",
+    "bText": "Could not install matplotlib via pip due to permission denial; report.html not created.",
+    "hunks": [
+      {
+        "aStart": 1,
+        "aLines": 1,
+        "bStart": 1,
+        "bLines": 1,
+        "lines": [
+          { "op": "remove", "text": "Generated report.html using Python standard library svg renderer." },
+          { "op": "add", "text": "Could not install matplotlib via pip due to permission denial; report.html not created." }
+        ]
+      }
+    ]
+  },
+  "writtenFileDiffs": [
+    {
+      "path": "report.html",
+      "status": "removed",
+      "aBlobHash": "e303030303030303030303030303030303030303030303030303030303030303",
+      "bBlobHash": "",
+      "aContent": "<!doctype html><svg viewBox=\"0 0 100 40\"><rect width=\"80\" height=\"20\"/></svg>",
+      "bContent": null,
+      "hunks": [
+        {
+          "aStart": 1,
+          "aLines": 1,
+          "bStart": 0,
+          "bLines": 0,
+          "lines": [
+            { "op": "remove", "text": "<!doctype html><svg viewBox=\"0 0 100 40\"><rect width=\"80\" height=\"20\"/></svg>" }
+          ]
+        }
+      ]
+    }
+  ],
+  "contextDeltas": [
+    {
+      "turnSeq": 1,
+      "aTokensIn": 2410,
+      "bTokensIn": 2452,
+      "deltaTokensIn": 42,
+      "aTokensCached": 1420,
+      "bTokensCached": 1420,
+      "deltaTokensCached": 0,
+      "aTokensOut": 185,
+      "bTokensOut": 210,
+      "deltaTokensOut": 25,
+      "systemPromptChanged": true,
+      "toolsChanged": false,
+      "segmentDeltas": [
+        {
+          "kind": "author_prompt",
+          "aBytes": 420,
+          "bBytes": 546,
+          "deltaBytes": 126,
+          "aEstTokens": 110,
+          "bEstTokens": 152,
+          "deltaEstTokens": 42
+        },
+        {
+          "kind": "excluded_private",
+          "aBytes": 0,
+          "bBytes": 0,
+          "deltaBytes": 0,
+          "aEstTokens": 0,
+          "bEstTokens": 0,
+          "deltaEstTokens": 0
+        }
+      ]
+    }
+  ],
+  "firstDivergenceStep": 6,
+  "verdictDelta": {
+    "verdicts": [
+      {
+        "caseId": "c333333333333333333333333333333333333333333333333333333333333333",
+        "graderId": "",
+        "kA": 0,
+        "nA": 3,
+        "kB": 3,
+        "nB": 3,
+        "envFailures": 0,
+        "result": "B wins",
+        "fisherP": 0.1,
+        "adoptionAllowed": true
+      }
+    ],
+    "costDeltaUsd": -0.0042,
+    "durationDeltaMs": -1250,
+    "tokensInDelta": 42,
+    "tokensOutDelta": -25,
+    "confoundWarnings": []
+  }
+}

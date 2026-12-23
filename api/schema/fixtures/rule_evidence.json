@@ -1,0 +1,48 @@
+{
+  "pluginId": "com.example.ko-clarity-linter",
+  "ruleId": "ko-clarity/no-vague-hedging",
+  "level": "reproduced",
+  "stale": false,
+  "hasContradictions": true,
+  "links": [
+    {
+      "id": "01JF9Z0008REV0000000000001",
+      "pluginId": "com.example.ko-clarity-linter",
+      "pluginVersionRef": "5e0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "ruleId": "ko-clarity/no-vague-hedging",
+      "experimentId": "01JF9Z0004EXP0000000000001",
+      "claimId": "01JF9Z0007CM00000000000001",
+      "supportedArm": "B",
+      "direction": "supports",
+      "answeredModels": ["claude-sonnet-4-6"],
+      "stale": false,
+      "createdAt": "2026-12-22T14:10:00Z"
+    },
+    {
+      "id": "01JF9Z0008REV0000000000002",
+      "pluginId": "com.example.ko-clarity-linter",
+      "pluginVersionRef": "5e0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "ruleId": "ko-clarity/no-vague-hedging",
+      "experimentId": "01JF9Z0004EXP0000000000002",
+      "claimId": null,
+      "supportedArm": "B",
+      "direction": "supports",
+      "answeredModels": ["claude-opus-4-6"],
+      "stale": false,
+      "createdAt": "2026-12-22T14:25:00Z"
+    },
+    {
+      "id": "01JF9Z0008REV0000000000003",
+      "pluginId": "com.example.ko-clarity-linter",
+      "pluginVersionRef": "4d0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "ruleId": "ko-clarity/no-vague-hedging",
+      "experimentId": "01JF9Z0004EXP0000000000003",
+      "claimId": null,
+      "supportedArm": "A",
+      "direction": "contradicts",
+      "answeredModels": ["llama3.2:latest"],
+      "stale": true,
+      "createdAt": "2026-12-22T14:40:00Z"
+    }
+  ]
+}

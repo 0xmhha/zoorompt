@@ -19,5 +19,14 @@ exports/
 .env
 .env.*
 
+# Build / Dependencies
+node_modules/
+web/dist/
+__pycache__/
+*.pyc
+
 # OS
 .DS_Store
+
+# prompt
+prompt.md

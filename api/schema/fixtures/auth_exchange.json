@@ -1,0 +1,12 @@
+{
+  "authenticated": true,
+  "wsTicket": "01JF9Z0002WST0000000000001-9f8e7d6c5b4a39281716050403020100",
+  "wsTicketExpiresAt": "2026-12-22T14:00:30Z",
+  "serverVersion": "0.1.0",
+  "capabilities": {
+    "redactorInstalled": false,
+    "localModelsAvailable": true,
+    "keychainAvailable": true,
+    "offlineMode": false
+  }
+}

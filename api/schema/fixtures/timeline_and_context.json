@@ -1,0 +1,224 @@
+{
+  "timeline": {
+    "runId": "01JF9Z0005RNA0000000000001",
+    "status": "passed",
+    "steps": [
+      {
+        "stepSeq": 1,
+        "turnSeq": 1,
+        "kind": "context_loaded",
+        "title": "1. 뇌에 입력됨: 지침·스킬·파일 로드",
+        "summary": "시스템 지침, sample-chart-skill, 작업 폴더 입력(data.csv)이 컨텍스트에 적재되었습니다.",
+        "detailBlob": "6d01010101010101010101010101010101010101010101010101010101010101",
+        "promptRef": "SKILL.md:L1",
+        "durationMs": 45,
+        "tokens": 2410,
+        "isError": false
+      },
+      {
+        "stepSeq": 2,
+        "turnSeq": 1,
+        "kind": "skill_invoked",
+        "title": "스킬 활성화: sample-chart-skill",
+        "summary": "Skill 도구를 통해 sample-chart-skill 본문을 활성화했습니다.",
+        "detailBlob": "6d02020202020202020202020202020202020202020202020202020202020202",
+        "promptRef": "SKILL.md:L1",
+        "durationMs": 120,
+        "tokens": 310,
+        "isError": false
+      },
+      {
+        "stepSeq": 3,
+        "turnSeq": 1,
+        "kind": "tool_action",
+        "title": "도구 실행: Read (data.csv)",
+        "summary": "입력 데이터 스키마 확인을 위해 data.csv를 읽었습니다.",
+        "detailBlob": "6d03030303030303030303030303030303030303030303030303030303030303",
+        "promptRef": "SKILL.md:L10",
+        "durationMs": 32,
+        "tokens": 95,
+        "isError": false
+      },
+      {
+        "stepSeq": 4,
+        "turnSeq": 1,
+        "kind": "observation",
+        "title": "결과 확인: data.csv 읽기 성공",
+        "summary": "month,revenue 컬럼 3행을 정상 수신했습니다.",
+        "detailBlob": "6d04040404040404040404040404040404040404040404040404040404040404",
+        "promptRef": "",
+        "durationMs": 8,
+        "tokens": 64,
+        "isError": false
+      },
+      {
+        "stepSeq": 5,
+        "turnSeq": 2,
+        "kind": "llm_decision",
+        "title": "모델 판단: HTML 보고서 파일 작성 결정",
+        "summary": "표준 라이브러리 전용 규칙에 따라 외부 패키지 설치 없이 SVG HTML을 직접 생성하기로 결정했습니다.",
+        "detailBlob": "6d05050505050505050505050505050505050505050505050505050505050505",
+        "promptRef": "SKILL.md:L10",
+        "durationMs": 640,
+        "tokens": 180,
+        "isError": false
+      },
+      {
+        "stepSeq": 6,
+        "turnSeq": 2,
+        "kind": "tool_action",
+        "title": "도구 실행: Write (report.html)",
+        "summary": "표준 SVG 차트가 포함된 report.html 작성을 요청했습니다.",
+        "detailBlob": "6d06060606060606060606060606060606060606060606060606060606060606",
+        "promptRef": "SKILL.md:L10",
+        "durationMs": 28,
+        "tokens": 210,
+        "isError": false
+      },
+      {
+        "stepSeq": 7,
+        "turnSeq": 2,
+        "kind": "observation",
+        "title": "결과 확인: report.html 저장 성공",
+        "summary": "report.html(74 bytes)이 작업 폴더에 기록되었습니다.",
+        "detailBlob": "6d07070707070707070707070707070707070707070707070707070707070707",
+        "promptRef": "",
+        "durationMs": 6,
+        "tokens": 22,
+        "isError": false
+      },
+      {
+        "stepSeq": 8,
+        "turnSeq": 3,
+        "kind": "final_answer",
+        "title": "최종 답변 완료",
+        "summary": "report.html 생성 결과를 간결하게 보고하고 종료했습니다.",
+        "detailBlob": "6d08080808080808080808080808080808080808080808080808080808080808",
+        "promptRef": "SKILL.md:L7",
+        "durationMs": 310,
+        "tokens": 75,
+        "isError": false
+      }
+    ]
+  },
+  "context": {
+    "runId": "01JF9Z0005RNA0000000000001",
+    "contextCaptureStatus": "full",
+    "turns": [
+      {
+        "runId": "01JF9Z0005RNA0000000000001",
+        "turnSeq": 1,
+        "systemPromptHash": "9a0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "toolsHash": "8b0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "messagesBlob": "7c0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "segments": [
+          {
+            "kind": "harness_system",
+            "sourcePath": "system[0..1]",
+            "cached": true,
+            "blockCount": 2,
+            "bytes": 5480,
+            "estTokens": 1420
+          },
+          {
+            "kind": "author_prompt",
+            "sourcePath": "system[2]",
+            "cached": false,
+            "blockCount": 1,
+            "bytes": 420,
+            "estTokens": 110
+          },
+          {
+            "kind": "tool_definitions",
+            "sourcePath": "tools",
+            "toolCount": 3,
+            "bytes": 1840,
+            "estTokens": 460
+          },
+          {
+            "kind": "harness_reminder",
+            "sourcePath": "messages[0]",
+            "role": "system",
+            "bytes": 320,
+            "estTokens": 80
+          },
+          {
+            "kind": "user_input",
+            "sourcePath": "messages[1]",
+            "role": "user",
+            "bytes": 196,
+            "estTokens": 48
+          },
+          {
+            "kind": "excluded_private",
+            "sourcePath": "private/internal_notes.md",
+            "bytes": 0,
+            "estTokens": 0
+          }
+        ],
+        "tokensIn": 2118,
+        "tokensCached": 1420,
+        "tokensOut": 185,
+        "recordedAt": "2026-12-22T14:01:02.110Z"
+      },
+      {
+        "runId": "01JF9Z0005RNA0000000000001",
+        "turnSeq": 2,
+        "systemPromptHash": "9a0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "toolsHash": "8b0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "messagesBlob": "7c0202030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        "segments": [
+          {
+            "kind": "harness_system",
+            "sourcePath": "system[0..1]",
+            "cached": true,
+            "blockCount": 2,
+            "bytes": 5480,
+            "estTokens": 1420
+          },
+          {
+            "kind": "author_prompt",
+            "sourcePath": "system[2]",
+            "cached": true,
+            "blockCount": 1,
+            "bytes": 420,
+            "estTokens": 110
+          },
+          {
+            "kind": "tool_definitions",
+            "sourcePath": "tools",
+            "toolCount": 3,
+            "bytes": 1840,
+            "estTokens": 460
+          },
+          {
+            "kind": "assistant_history",
+            "sourcePath": "messages[2]",
+            "role": "assistant",
+            "bytes": 612,
+            "estTokens": 154
+          },
+          {
+            "kind": "skill_body",
+            "sourcePath": "messages[3].content[0]",
+            "role": "tool",
+            "skillName": "sample-chart-skill",
+            "bytes": 768,
+            "estTokens": 192
+          },
+          {
+            "kind": "tool_results",
+            "sourcePath": "messages[3].content[1]",
+            "role": "tool",
+            "bytes": 256,
+            "estTokens": 64
+          }
+        ],
+        "tokensIn": 2400,
+        "tokensCached": 1530,
+        "tokensOut": 210,
+        "recordedAt": "2026-12-22T14:01:05.840Z"
+      }
+    ]
+  }
+}

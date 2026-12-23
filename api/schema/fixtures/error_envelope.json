@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": "EGRESS_DENIED",
+    "message": "local-only project cannot be synced to cloud",
+    "details": {
+      "dataClass": "local-only",
+      "destination": "cloud",
+      "auditSeq": 412,
+      "rule": "D-10c"
+    },
+    "requestId": "01JF9Z0001REQ0000000000001"
+  }
+}

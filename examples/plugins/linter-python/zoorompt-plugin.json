@@ -1,0 +1,53 @@
+{
+  "$schema": "https://zoorompt.dev/schemas/plugin-manifest.v1.json",
+  "apiVersion": 1,
+  "id": "com.zoorompt.example.linter-python",
+  "name": "Korean Clarity, Token Budget & Cross-Harness Linter",
+  "version": "1.0.0",
+  "description": "Deterministic Python 3 linter flagging Korean hedging, token budget overruns, and cross-harness incompatibilities (F-29, F-37).",
+  "license": "MIT",
+  "homepage": "https://github.com/0xmhha/zoorompt",
+  "publisher": null,
+  "signature": null,
+  "entrypoint": {
+    "command": "python3",
+    "args": ["main.py"],
+    "runtimeCheck": ["python3", "--version"]
+  },
+  "extensionPoints": ["linter"],
+  "permissions": {
+    "network": {
+      "allowed": false
+    },
+    "files": {
+      "read": [],
+      "write": []
+    },
+    "llmCalls": {
+      "allowed": false,
+      "maxUsdPerCall": 0
+    },
+    "dataClasses": ["local-only", "redacted", "shareable"],
+    "events": ["prompt.changed", "prompt.saved"]
+  },
+  "rules": [
+    {
+      "id": "ko-clarity/no-vague-hedging",
+      "title": "Avoid vague Korean hedging in directives",
+      "defaultSeverity": "warning",
+      "defaultEvidenceLevel": "guide-only"
+    },
+    {
+      "id": "budget/token-limit",
+      "title": "Keep prompt section within recommended token budget",
+      "defaultSeverity": "warning",
+      "defaultEvidenceLevel": "guide-only"
+    },
+    {
+      "id": "compat/cross-harness",
+      "title": "Avoid harness-specific syntax when targeting another model/client",
+      "defaultSeverity": "info",
+      "defaultEvidenceLevel": "guide-only"
+    }
+  ]
+}

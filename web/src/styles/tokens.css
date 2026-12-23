@@ -1,0 +1,272 @@
+/* zoorompt Design Tokens — OKLCH Adaptive Light & Dark Workbench (DESIGN.md)
+ * Strict CSP default-src 'self': zero remote @import or external font URLs.
+ * 90/8/2 chromatic restraint, monochrome primary authority, APCA contrast.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Self-hosted & system-matched bilingual Hangul-Latin typography stack */
+  --font-sans: "Pretendard Variable", "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", "JetBrains Mono", "Pretendard Mono", "SF Mono", ui-monospace, Menlo, monospace;
+
+  /* Strict 6-Step Operational Type Scale (DESIGN.md §3) */
+  --type-title-size: 18px;
+  --type-title-lh: 1.3;
+  --type-title-weight: 600;
+  --type-title-track: -0.022em;
+
+  --type-heading-size: 14px;
+  --type-heading-lh: 1.35;
+  --type-heading-weight: 600;
+  --type-heading-track: -0.015em;
+
+  --type-body-size: 13px;
+  --type-body-lh: 1.55;
+  --type-body-weight: 400;
+  --type-body-track: -0.005em;
+
+  --type-ui-size: 12.5px;
+  --type-ui-lh: 1.4;
+  --type-ui-weight: 500;
+  --type-ui-track: -0.005em;
+
+  --type-code-size: 12.5px;
+  --type-code-lh: 1.6;
+  --type-code-weight: 400;
+  --type-code-track: 0;
+
+  --type-micro-size: 11px;
+  --type-micro-lh: 1.3;
+  --type-micro-weight: 500;
+  --type-micro-track: 0.01em;
+
+  /* Concentric Border Radii (R_inner = R_outer - padding) */
+  --radius-modal: 12px;
+  --radius-panel: 8px;
+  --radius-control: 6px;
+  --radius-micro: 4px;
+
+  /* Motion — ease-out-quart 150ms strictly on state transitions */
+  --ease-out-quart: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 150ms;
+
+  /* Chrome Proportions (DESIGN.md §4) */
+  --topbar-height: 40px;
+  --statusbar-height: 26px;
+  --rail-width-collapsed: 56px;
+  --rail-width-expanded: 212px;
+  --explorer-width: 232px;
+  --inspector-width: 328px;
+
+  /* Light Mode — Warm Archival Paper-Stone (OKLCH C <= 0.004) */
+  --bg-canvas: oklch(0.972 0.004 80);
+  --bg-rail: oklch(0.952 0.005 80);
+  --bg-surface: oklch(1 0 0);
+  --bg-elevated: oklch(1 0 0);
+  --bg-inspector: oklch(0.985 0.003 80);
+  --bg-subtle: oklch(0.949 0.004 80);
+  --bg-hover: oklch(0.945 0.004 80);
+  --bg-active: oklch(0.928 0.004 80);
+
+  --border-hairline: rgba(18, 18, 20, 0.08);
+  --border-strong: rgba(18, 18, 20, 0.18);
+
+  --text-primary: oklch(0.17 0.004 260);
+  --text-secondary: oklch(0.45 0.006 260);
+  --text-muted: oklch(0.57 0.006 260);
+
+  /* Monochrome Primary CTA Authority (zero Tailwind blue) */
+  --action-primary-bg: #141416;
+  --action-primary-fg: #FAFAFA;
+  --brand-mark-fg: #FFFFFF;
+  --action-primary-hover: #26262A;
+  --action-primary-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  /* Surgical 2% Semantic Palette (desaturated editorial OKLCH) */
+  --accent-focus: oklch(0.52 0.14 255);
+  --accent-focus-bg: rgba(37, 88, 184, 0.09);
+
+  --state-pass: oklch(0.48 0.12 155);
+  --state-pass-bg: rgba(22, 121, 75, 0.085);
+  --state-pass-line: rgba(22, 121, 75, 0.24);
+
+  --state-warn: oklch(0.56 0.14 60);
+  --state-warn-bg: rgba(184, 93, 20, 0.095);
+  --state-warn-line: rgba(184, 93, 20, 0.28);
+
+  --state-fail: oklch(0.49 0.16 25);
+  --state-fail-bg: rgba(184, 46, 40, 0.085);
+  --state-fail-line: rgba(184, 46, 40, 0.25);
+
+  --state-envfail: oklch(0.50 0.01 260);
+  --state-envfail-bg: rgba(99, 99, 107, 0.1);
+
+  --state-privacy-bg: #EFEDE8;
+  --state-privacy-fg: #141416;
+
+  /* Context Ledger 9-Segment Desaturated Data Palette (F-47, Light) */
+  --seg-harness-system: #64748B;
+  --seg-author-prompt: #2558B8;
+  --seg-skill-body: #5B52A3;
+  --seg-tool-definitions: #1F7A7A;
+  --seg-harness-reminder: #B85D14;
+  --seg-user-input: #16794B;
+  --seg-assistant-history: #2B6B8F;
+  --seg-tool-results: #7C4D8B;
+  --seg-excluded-private: #B82E28;
+
+  /* Diff & Cartographic Track Surfaces */
+  --diff-add-bg: rgba(22, 121, 75, 0.08);
+  --diff-add-word: rgba(22, 121, 75, 0.20);
+  --diff-del-bg: rgba(184, 46, 40, 0.08);
+  --diff-del-word: rgba(184, 46, 40, 0.20);
+  --diff-mod-bg: rgba(184, 93, 20, 0.08);
+  --diff-mod-word: rgba(184, 93, 20, 0.22);
+  --track-shared: #9A9AA3;
+
+  --shadow-elevated: 0 10px 30px rgba(18, 18, 20, 0.10), 0 1px 2px rgba(18, 18, 20, 0.06);
+  --backdrop-scrim: rgba(18, 18, 20, 0.36);
+}
+
+/* Automatic OS Dark Mode when data-theme is unset or auto */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg-canvas: oklch(0.135 0.003 260);
+    --bg-rail: oklch(0.115 0.003 260);
+    --bg-surface: oklch(0.168 0.004 260);
+    --bg-elevated: oklch(0.205 0.005 260);
+    --bg-inspector: oklch(0.150 0.003 260);
+    --bg-subtle: oklch(0.186 0.004 260);
+    --bg-hover: oklch(0.235 0.005 260);
+    --bg-active: oklch(0.260 0.005 260);
+
+    --border-hairline: rgba(255, 255, 255, 0.07);
+    --border-strong: rgba(255, 255, 255, 0.16);
+
+    --text-primary: oklch(0.935 0.003 260);
+    --text-secondary: oklch(0.69 0.005 260);
+    --text-muted: oklch(0.56 0.005 260);
+
+    --action-primary-bg: #F2F2F4;
+    --action-primary-fg: #0B0B0D;
+    --brand-mark-fg: #0B0B0D;
+    --action-primary-hover: #FFFFFF;
+    --action-primary-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+
+    --accent-focus: oklch(0.71 0.12 250);
+    --accent-focus-bg: rgba(110, 163, 242, 0.12);
+
+    --state-pass: oklch(0.72 0.13 152);
+    --state-pass-bg: rgba(76, 195, 138, 0.11);
+    --state-pass-line: rgba(76, 195, 138, 0.28);
+
+    --state-warn: oklch(0.76 0.13 70);
+    --state-warn-bg: rgba(224, 164, 75, 0.13);
+    --state-warn-line: rgba(224, 164, 75, 0.30);
+
+    --state-fail: oklch(0.67 0.16 24);
+    --state-fail-bg: rgba(236, 106, 99, 0.11);
+    --state-fail-line: rgba(236, 106, 99, 0.28);
+
+    --state-envfail: oklch(0.62 0.01 260);
+    --state-envfail-bg: rgba(139, 139, 148, 0.14);
+
+    --state-privacy-bg: #1A1A1F;
+    --state-privacy-fg: #EDEDEF;
+
+    /* Context Ledger 9-Segment Desaturated Data Palette (F-47, Dark) */
+    --seg-harness-system: #7C8EA6;
+    --seg-author-prompt: #6EA3F2;
+    --seg-skill-body: #9B94E3;
+    --seg-tool-definitions: #56B4B4;
+    --seg-harness-reminder: #E0A44B;
+    --seg-user-input: #4CC38A;
+    --seg-assistant-history: #6BB0D6;
+    --seg-tool-results: #B789C7;
+    --seg-excluded-private: #EC6A63;
+
+    --diff-add-bg: rgba(76, 195, 138, 0.09);
+    --diff-add-word: rgba(76, 195, 138, 0.24);
+    --diff-del-bg: rgba(236, 106, 99, 0.10);
+    --diff-del-word: rgba(236, 106, 99, 0.26);
+    --diff-mod-bg: rgba(224, 164, 75, 0.09);
+    --diff-mod-word: rgba(224, 164, 75, 0.25);
+    --track-shared: #5A5A64;
+
+    --shadow-elevated: 0 14px 36px rgba(0, 0, 0, 0.48), 0 1px 2px rgba(0, 0, 0, 0.35);
+    --backdrop-scrim: rgba(0, 0, 0, 0.62);
+  }
+}
+
+/* Explicit Dark Mode Override */
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: oklch(0.135 0.003 260);
+  --bg-rail: oklch(0.115 0.003 260);
+  --bg-surface: oklch(0.168 0.004 260);
+  --bg-elevated: oklch(0.205 0.005 260);
+  --bg-inspector: oklch(0.150 0.003 260);
+  --bg-subtle: oklch(0.186 0.004 260);
+  --bg-hover: oklch(0.235 0.005 260);
+  --bg-active: oklch(0.260 0.005 260);
+
+  --border-hairline: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  --text-primary: oklch(0.935 0.003 260);
+  --text-secondary: oklch(0.69 0.005 260);
+  --text-muted: oklch(0.56 0.005 260);
+
+  --action-primary-bg: #F2F2F4;
+  --action-primary-fg: #0B0B0D;
+  --brand-mark-fg: #0B0B0D;
+  --action-primary-hover: #FFFFFF;
+  --action-primary-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.5);
+
+  --accent-focus: oklch(0.71 0.12 250);
+  --accent-focus-bg: rgba(110, 163, 242, 0.12);
+
+  --state-pass: oklch(0.72 0.13 152);
+  --state-pass-bg: rgba(76, 195, 138, 0.11);
+  --state-pass-line: rgba(76, 195, 138, 0.28);
+
+  --state-warn: oklch(0.76 0.13 70);
+  --state-warn-bg: rgba(224, 164, 75, 0.13);
+  --state-warn-line: rgba(224, 164, 75, 0.30);
+
+  --state-fail: oklch(0.67 0.16 24);
+  --state-fail-bg: rgba(236, 106, 99, 0.11);
+  --state-fail-line: rgba(236, 106, 99, 0.28);
+
+  --state-envfail: oklch(0.62 0.01 260);
+  --state-envfail-bg: rgba(139, 139, 148, 0.14);
+
+  --state-privacy-bg: #1A1A1F;
+  --state-privacy-fg: #EDEDEF;
+
+  --seg-harness-system: #7C8EA6;
+  --seg-author-prompt: #6EA3F2;
+  --seg-skill-body: #9B94E3;
+  --seg-tool-definitions: #56B4B4;
+  --seg-harness-reminder: #E0A44B;
+  --seg-user-input: #4CC38A;
+  --seg-assistant-history: #6BB0D6;
+  --seg-tool-results: #B789C7;
+  --seg-excluded-private: #EC6A63;
+
+  --diff-add-bg: rgba(76, 195, 138, 0.09);
+  --diff-add-word: rgba(76, 195, 138, 0.24);
+  --diff-del-bg: rgba(236, 106, 99, 0.10);
+  --diff-del-word: rgba(236, 106, 99, 0.26);
+  --diff-mod-bg: rgba(224, 164, 75, 0.09);
+  --diff-mod-word: rgba(224, 164, 75, 0.25);
+  --track-shared: #5A5A64;
+
+  --shadow-elevated: 0 14px 36px rgba(0, 0, 0, 0.48), 0 1px 2px rgba(0, 0, 0, 0.35);
+  --backdrop-scrim: rgba(0, 0, 0, 0.62);
+}
+
+html[data-theme="light"] {
+  color-scheme: light;
+}

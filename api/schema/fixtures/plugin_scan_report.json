@@ -1,0 +1,76 @@
+{
+  "verdict": "warn",
+  "treeSha256": "5e0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "findings": [
+    {
+      "severity": "warn",
+      "rule": "unsigned_local_plugin",
+      "file": "zoorompt-plugin.json",
+      "line": 0,
+      "message": "Plugin manifest has no publisher signature; requires author review checklist (trust tier: reviewed-local)."
+    },
+    {
+      "severity": "info",
+      "rule": "deterministic_linter_verified",
+      "file": "main.py",
+      "line": 1,
+      "message": "Verified network.allowed=false and llmCalls.allowed=false for prompt.changed subscriber."
+    }
+  ],
+  "requestedPermissions": {
+    "network": {
+      "allowed": false
+    },
+    "files": {
+      "read": [],
+      "write": []
+    },
+    "llmCalls": {
+      "allowed": false,
+      "maxUsdPerCall": 0
+    },
+    "dataClasses": ["local-only", "redacted", "shareable"],
+    "events": ["prompt.changed", "prompt.saved"]
+  },
+  "manifest": {
+    "$schema": "https://zoorompt.dev/schemas/plugin-manifest.v1.json",
+    "apiVersion": 1,
+    "id": "com.example.ko-clarity-linter",
+    "name": "Korean Prompt Clarity Linter",
+    "version": "0.1.0",
+    "description": "Flags ambiguous Korean hedging expressions and proposes concrete candidate edits.",
+    "license": "MIT",
+    "homepage": "https://github.com/example/ko-clarity-linter",
+    "publisher": null,
+    "signature": null,
+    "entrypoint": {
+      "command": "python3",
+      "args": ["main.py"],
+      "runtimeCheck": ["python3", "--version"]
+    },
+    "extensionPoints": ["linter", "formatter"],
+    "permissions": {
+      "network": {
+        "allowed": false
+      },
+      "files": {
+        "read": [],
+        "write": []
+      },
+      "llmCalls": {
+        "allowed": false,
+        "maxUsdPerCall": 0
+      },
+      "dataClasses": ["local-only", "redacted", "shareable"],
+      "events": ["prompt.changed", "prompt.saved"]
+    },
+    "rules": [
+      {
+        "id": "ko-clarity/no-vague-hedging",
+        "title": "Avoid vague hedging in directives",
+        "defaultSeverity": "warning",
+        "defaultEvidenceLevel": "guide-only"
+      }
+    ]
+  }
+}
