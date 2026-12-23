@@ -1,0 +1,1619 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zoorompt.local/api/schema/contract.json",
+  "title": "zoorompt Local HTTP REST & WebSocket Wire Contract",
+  "description": "Single canonical wire schema (D-11, ADR-003) defining exact camelCase DTOs shared between Go (internal/api) and TypeScript Zod (web/src/api/schemas.ts). All objects default to strict unknown-field rejection (additionalProperties: false) to match Go DisallowUnknownFields() and Zod .strict().",
+  "$defs": {
+    "DataClass": {
+      "type": "string",
+      "enum": ["shareable", "redacted", "local-only"],
+      "description": "Unidirectional sensitivity lattice (D-10f, N-02): shareable < redacted < local-only."
+    },
+    "ULID": {
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$",
+      "description": "26-character Crockford Base32 monotonic ULID."
+    },
+    "SHA256Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "Bare 64-character lowercase hexadecimal SHA-256 content hash (normalized via store.NormalizeBlobHash)."
+    },
+    "BlobHashOrEmpty": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{64})?$",
+      "description": "Bare 64-hex SHA-256 hash or empty string when no blob is attached."
+    },
+    "RFC3339Timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC RFC 3339 timestamp string (e.g. 2026-12-22T14:00:30Z)."
+    },
+    "ErrorCode": {
+      "type": "string",
+      "enum": [
+        "VALIDATION_ERROR",
+        "CRITERIA_REQUIRED",
+        "PRIVATE_PATH_REFUSED",
+        "UNPINNED_GIT_URL",
+        "RESERVED_CONTENT_TYPE",
+        "AUTH_REQUIRED",
+        "AUTH_CODE_INVALID",
+        "AUTH_TOKEN_INVALID",
+        "FORBIDDEN_HOST",
+        "FORBIDDEN_ORIGIN",
+        "FORBIDDEN_FETCH_SITE",
+        "EGRESS_DENIED",
+        "REDACTION_FAILED",
+        "PLUGIN_INTEGRITY_FAILED",
+        "SHAREABLE_ONLY_REQUIRED",
+        "RLS_DISABLED",
+        "SECRET_DETECTED",
+        "LOOPBACK_BYPASS_DENIED",
+        "CAPTURE_PROXY_FORBIDDEN",
+        "NOT_FOUND",
+        "CLASS_ELEVATION_CONFIRM_REQUIRED",
+        "REMOTE_BACKUP_CONSENT_REQUIRED",
+        "API_KEY_REQUIRED_FOR_CONTROLLED",
+        "COST_CAP_PAUSED",
+        "CONSENT_REQUIRED",
+        "RATE_LIMIT_EXCEEDED",
+        "INTERNAL_ERROR"
+      ],
+      "description": "Canonical HTTP error codes from docs/specs/05-api-contract.md §3 and internal/egress."
+    },
+    "ErrorDetailDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "requestId"],
+      "properties": {
+        "code": { "$ref": "#/$defs/ErrorCode" },
+        "message": { "type": "string", "minLength": 1 },
+        "details": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Optional structured metadata (e.g. dataClass, destination, auditSeq, matchedRules)."
+        },
+        "requestId": { "$ref": "#/$defs/ULID" }
+      }
+    },
+    "ErrorEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error"],
+      "properties": {
+        "error": { "$ref": "#/$defs/ErrorDetailDTO" }
+      },
+      "description": "Standard non-2xx HTTP error response envelope (05-api-contract.md §3)."
+    },
+    "CapabilitiesDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "redactorInstalled",
+        "localModelsAvailable",
+        "keychainAvailable",
+        "offlineMode"
+      ],
+      "properties": {
+        "redactorInstalled": { "type": "boolean" },
+        "localModelsAvailable": { "type": "boolean" },
+        "keychainAvailable": { "type": "boolean" },
+        "offlineMode": { "type": "boolean" }
+      },
+      "description": "Runtime capability flags driving offline/keyless degradation (INF-14) and D-12 redactor readiness."
+    },
+    "AuthExchangeRequestDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code"],
+      "properties": {
+        "code": { "type": "string", "minLength": 16 }
+      },
+      "description": "POST /api/auth/exchange request payload carrying single-use 256-bit #code (D-18)."
+    },
+    "AuthExchangeResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "authenticated",
+        "wsTicket",
+        "wsTicketExpiresAt",
+        "serverVersion",
+        "capabilities"
+      ],
+      "properties": {
+        "authenticated": { "type": "boolean" },
+        "wsTicket": { "type": "string", "minLength": 16 },
+        "wsTicketExpiresAt": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "serverVersion": { "type": "string", "minLength": 1 },
+        "capabilities": { "$ref": "#/$defs/CapabilitiesDTO" }
+      },
+      "description": "POST /api/auth/exchange response (05-api-contract.md §2.1, D-18)."
+    },
+    "DoctorCheckStatus": {
+      "type": "string",
+      "enum": ["pass", "warn", "fail"]
+    },
+    "DoctorCheckDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "status", "message"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "status": { "$ref": "#/$defs/DoctorCheckStatus" },
+        "message": { "type": "string" },
+        "remediation": { "type": "string" }
+      },
+      "description": "Single environment readiness diagnostic emitted by zoorompt doctor & /api/health (INF-12)."
+    },
+    "HealthResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "version", "os", "arch", "capabilities", "doctorChecks"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "version": { "type": "string", "minLength": 1 },
+        "os": { "type": "string", "minLength": 1 },
+        "arch": { "type": "string", "minLength": 1 },
+        "capabilities": { "$ref": "#/$defs/CapabilitiesDTO" },
+        "doctorChecks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DoctorCheckDTO" }
+        }
+      },
+      "description": "GET /api/health response combining liveness, INF-12 doctor diagnostics, and INF-14 capabilities."
+    },
+    "ProjectDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "dataClass", "createdAt"],
+      "properties": {
+        "id": { "$ref": "#/$defs/ULID" },
+        "name": { "type": "string", "minLength": 1 },
+        "dataClass": { "$ref": "#/$defs/DataClass" },
+        "createdAt": { "$ref": "#/$defs/RFC3339Timestamp" }
+      }
+    },
+    "VersionKind": {
+      "type": "string",
+      "enum": ["file", "skill", "plugin"]
+    },
+    "VersionOriginKind": {
+      "type": "string",
+      "enum": ["import", "edit", "suggestion", "fix", "tutorial"]
+    },
+    "VersionFloorSourceKind": {
+      "type": "string",
+      "enum": ["claim", "review", "suggestion", "analysis"]
+    },
+    "VersionLineageDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "projectId",
+        "versionId",
+        "parentVersionId",
+        "label",
+        "originKind",
+        "originId",
+        "createdAt"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/ULID" },
+        "projectId": { "$ref": "#/$defs/ULID" },
+        "versionId": { "$ref": "#/$defs/SHA256Hex" },
+        "parentVersionId": {
+          "oneOf": [
+            { "$ref": "#/$defs/SHA256Hex" },
+            { "type": "null" }
+          ]
+        },
+        "label": { "type": "string" },
+        "originKind": { "$ref": "#/$defs/VersionOriginKind" },
+        "originId": { "type": "string" },
+        "createdAt": { "$ref": "#/$defs/RFC3339Timestamp" }
+      }
+    },
+    "VersionFloorDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["versionId", "sourceKind", "sourceId", "dataClass", "addedAt"],
+      "properties": {
+        "versionId": { "$ref": "#/$defs/SHA256Hex" },
+        "sourceKind": { "$ref": "#/$defs/VersionFloorSourceKind" },
+        "sourceId": { "type": "string", "minLength": 1 },
+        "dataClass": { "$ref": "#/$defs/DataClass" },
+        "addedAt": { "$ref": "#/$defs/RFC3339Timestamp" }
+      }
+    },
+    "VersionFileDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "mode", "blobHash", "sizeBytes"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "mode": { "type": "string", "minLength": 1 },
+        "blobHash": { "$ref": "#/$defs/SHA256Hex" },
+        "sizeBytes": { "type": "integer", "minimum": 0 },
+        "content": { "type": "string" }
+      }
+    },
+    "VersionDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "manifestBlob",
+        "effectiveDataClass",
+        "lineage",
+        "floors",
+        "createdAt"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/SHA256Hex" },
+        "kind": { "$ref": "#/$defs/VersionKind" },
+        "manifestBlob": { "$ref": "#/$defs/SHA256Hex" },
+        "effectiveDataClass": { "$ref": "#/$defs/DataClass" },
+        "lineage": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/VersionLineageDTO" }
+        },
+        "floors": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/VersionFloorDTO" }
+        },
+        "files": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/VersionFileDTO" }
+        },
+        "createdAt": { "$ref": "#/$defs/RFC3339Timestamp" }
+      }
+    },
+    "ChangeUnitKind": {
+      "type": "string",
+      "enum": ["add", "remove", "modify", "reorder", "format"]
+    },
+    "ChangeUnitScope": {
+      "type": "string",
+      "enum": ["word", "sentence", "structure"]
+    },
+    "ChangeUnitBlockKind": {
+      "type": "string",
+      "enum": [
+        "frontmatter",
+        "section",
+        "heading",
+        "list_item",
+        "paragraph",
+        "code_block",
+        "table_row",
+        "other"
+      ]
+    },
+    "ChangeUnitLang": {
+      "type": "string",
+      "enum": ["en", "ko", "mixed", "unknown"]
+    },
+    "ChangeUnitDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "file",
+        "kind",
+        "scope",
+        "aRange",
+        "bRange",
+        "aText",
+        "bText",
+        "aTextHash",
+        "bTextHash"
+      ],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 1 },
+        "file": { "type": "string", "minLength": 1 },
+        "kind": { "$ref": "#/$defs/ChangeUnitKind" },
+        "scope": { "$ref": "#/$defs/ChangeUnitScope" },
+        "blockKind": { "$ref": "#/$defs/ChangeUnitBlockKind" },
+        "lang": { "$ref": "#/$defs/ChangeUnitLang" },
+        "changedWords": { "type": "integer", "minimum": 0 },
+        "aRange": { "type": "string" },
+        "bRange": { "type": "string" },
+        "aText": { "type": ["string", "null"] },
+        "bText": { "type": ["string", "null"] },
+        "aTextHash": { "$ref": "#/$defs/BlobHashOrEmpty" },
+        "bTextHash": { "$ref": "#/$defs/BlobHashOrEmpty" }
+      }
+    },
+    "DiffLineOp": {
+      "type": "string",
+      "enum": ["context", "add", "remove"]
+    },
+    "DiffLineDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "text"],
+      "properties": {
+        "op": { "$ref": "#/$defs/DiffLineOp" },
+        "text": { "type": "string" }
+      }
+    },
+    "DiffHunkDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["aStart", "aLines", "bStart", "bLines", "lines"],
+      "properties": {
+        "aStart": { "type": "integer", "minimum": 0 },
+        "aLines": { "type": "integer", "minimum": 0 },
+        "bStart": { "type": "integer", "minimum": 0 },
+        "bLines": { "type": "integer", "minimum": 0 },
+        "lines": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DiffLineDTO" }
+        }
+      }
+    },
+    "FileDiffStatus": {
+      "type": "string",
+      "enum": ["added", "removed", "modified", "unchanged"]
+    },
+    "FileDiffDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "status",
+        "aBlobHash",
+        "bBlobHash",
+        "aContent",
+        "bContent",
+        "hunks"
+      ],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "status": { "$ref": "#/$defs/FileDiffStatus" },
+        "aBlobHash": { "$ref": "#/$defs/BlobHashOrEmpty" },
+        "bBlobHash": { "$ref": "#/$defs/BlobHashOrEmpty" },
+        "aContent": { "type": ["string", "null"] },
+        "bContent": { "type": ["string", "null"] },
+        "hunks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DiffHunkDTO" }
+        }
+      }
+    },
+    "TextDiffDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["aRunId", "bRunId", "aText", "bText", "hunks"],
+      "properties": {
+        "aRunId": { "$ref": "#/$defs/ULID" },
+        "bRunId": { "$ref": "#/$defs/ULID" },
+        "aText": { "type": "string" },
+        "bText": { "type": "string" },
+        "hunks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DiffHunkDTO" }
+        }
+      }
+    },
+    "ContextSegmentKind": {
+      "type": "string",
+      "enum": [
+        "harness_system",
+        "author_prompt",
+        "skill_body",
+        "tool_definitions",
+        "harness_reminder",
+        "user_input",
+        "assistant_history",
+        "tool_results",
+        "excluded_private"
+      ],
+      "description": "Canonical 9 context ledger segment kinds (F-47, 02-design.md §5.3 & §18.4, LE-07)."
+    },
+    "ContextSegmentRole": {
+      "type": "string",
+      "enum": ["system", "user", "assistant", "tool"]
+    },
+    "ContextSegmentDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "sourcePath", "bytes", "estTokens"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/ContextSegmentKind" },
+        "sourcePath": { "type": "string", "minLength": 1 },
+        "cached": { "type": "boolean" },
+        "blockCount": { "type": "integer", "minimum": 0 },
+        "toolCount": { "type": "integer", "minimum": 0 },
+        "role": { "$ref": "#/$defs/ContextSegmentRole" },
+        "skillName": { "type": "string", "minLength": 1 },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "estTokens": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ContextSegmentDeltaDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "aBytes",
+        "bBytes",
+        "deltaBytes",
+        "aEstTokens",
+        "bEstTokens",
+        "deltaEstTokens"
+      ],
+      "properties": {
+        "kind": { "$ref": "#/$defs/ContextSegmentKind" },
+        "aBytes": { "type": "integer", "minimum": 0 },
+        "bBytes": { "type": "integer", "minimum": 0 },
+        "deltaBytes": { "type": "integer" },
+        "aEstTokens": { "type": "integer", "minimum": 0 },
+        "bEstTokens": { "type": "integer", "minimum": 0 },
+        "deltaEstTokens": { "type": "integer" }
+      }
+    },
+    "ContextTurnDeltaDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "turnSeq",
+        "aTokensIn",
+        "bTokensIn",
+        "deltaTokensIn",
+        "aTokensCached",
+        "bTokensCached",
+        "deltaTokensCached",
+        "aTokensOut",
+        "bTokensOut",
+        "deltaTokensOut",
+        "systemPromptChanged",
+        "toolsChanged",
+        "segmentDeltas"
+      ],
+      "properties": {
+        "turnSeq": { "type": "integer", "minimum": 1 },
+        "aTokensIn": { "type": "integer", "minimum": 0 },
+        "bTokensIn": { "type": "integer", "minimum": 0 },
+        "deltaTokensIn": { "type": "integer" },
+        "aTokensCached": { "type": "integer", "minimum": 0 },
+        "bTokensCached": { "type": "integer", "minimum": 0 },
+        "deltaTokensCached": { "type": "integer" },
+        "aTokensOut": { "type": "integer", "minimum": 0 },
+        "bTokensOut": { "type": "integer", "minimum": 0 },
+        "deltaTokensOut": { "type": "integer" },
+        "systemPromptChanged": { "type": "boolean" },
+        "toolsChanged": { "type": "boolean" },
+        "segmentDeltas": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ContextSegmentDeltaDTO" }
+        }
+      }
+    },
+    "VerdictResult": {
+      "type": "string",
+      "enum": ["A wins", "B wins", "Tie", "Hold", "Tie, unstable"]
+    },
+    "VerdictDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "caseId",
+        "graderId",
+        "kA",
+        "nA",
+        "kB",
+        "nB",
+        "envFailures",
+        "result",
+        "fisherP",
+        "adoptionAllowed"
+      ],
+      "properties": {
+        "caseId": { "$ref": "#/$defs/SHA256Hex" },
+        "graderId": { "type": "string" },
+        "kA": { "type": "integer", "minimum": 0 },
+        "nA": { "type": "integer", "minimum": 0 },
+        "kB": { "type": "integer", "minimum": 0 },
+        "nB": { "type": "integer", "minimum": 0 },
+        "envFailures": { "type": "integer", "minimum": 0 },
+        "result": { "$ref": "#/$defs/VerdictResult" },
+        "fisherP": { "type": "number", "minimum": 0, "maximum": 1 },
+        "adoptionAllowed": { "type": "boolean" }
+      }
+    },
+    "VerdictDeltaDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdicts",
+        "costDeltaUsd",
+        "durationDeltaMs",
+        "tokensInDelta",
+        "tokensOutDelta",
+        "confoundWarnings"
+      ],
+      "properties": {
+        "verdicts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/VerdictDTO" }
+        },
+        "costDeltaUsd": { "type": "number" },
+        "durationDeltaMs": { "type": "integer" },
+        "tokensInDelta": { "type": "integer" },
+        "tokensOutDelta": { "type": "integer" },
+        "confoundWarnings": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "SyncedDiffBundleDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "aVersionId",
+        "bVersionId",
+        "fileDiffs",
+        "changeUnits",
+        "writtenFileDiffs",
+        "contextDeltas",
+        "firstDivergenceStep"
+      ],
+      "properties": {
+        "aVersionId": { "$ref": "#/$defs/SHA256Hex" },
+        "bVersionId": { "$ref": "#/$defs/SHA256Hex" },
+        "experimentId": { "$ref": "#/$defs/ULID" },
+        "caseId": { "$ref": "#/$defs/SHA256Hex" },
+        "repeat": { "type": "integer", "minimum": 0 },
+        "fileDiffs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/FileDiffDTO" }
+        },
+        "changeUnits": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ChangeUnitDTO" }
+        },
+        "replyDiff": {
+          "oneOf": [
+            { "$ref": "#/$defs/TextDiffDTO" },
+            { "type": "null" }
+          ]
+        },
+        "writtenFileDiffs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/FileDiffDTO" }
+        },
+        "contextDeltas": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ContextTurnDeltaDTO" }
+        },
+        "firstDivergenceStep": { "type": "integer", "minimum": 0 },
+        "verdictDelta": {
+          "oneOf": [
+            { "$ref": "#/$defs/VerdictDeltaDTO" },
+            { "type": "null" }
+          ]
+        }
+      },
+      "description": "GET /api/diffs/synchronized unified v1<->v2 prompt, change-unit, output, context, divergence, and verdict bundle (F-14, F-40, F-47)."
+    },
+    "TraceStepKind": {
+      "type": "string",
+      "enum": [
+        "context_loaded",
+        "llm_decision",
+        "skill_invoked",
+        "tool_action",
+        "observation",
+        "final_answer"
+      ],
+      "description": "Canonical 6 visual decision timeline step kinds (F-40)."
+    },
+    "RunStatus": {
+      "type": "string",
+      "enum": ["passed", "failed", "env_failed", "cancelled"]
+    },
+    "TraceStepDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stepSeq",
+        "turnSeq",
+        "kind",
+        "title",
+        "summary",
+        "detailBlob",
+        "promptRef",
+        "durationMs",
+        "tokens",
+        "isError"
+      ],
+      "properties": {
+        "stepSeq": { "type": "integer", "minimum": 1 },
+        "turnSeq": { "type": "integer", "minimum": 1 },
+        "kind": { "$ref": "#/$defs/TraceStepKind" },
+        "title": { "type": "string", "minLength": 1 },
+        "summary": { "type": "string" },
+        "detailBlob": { "$ref": "#/$defs/BlobHashOrEmpty" },
+        "promptRef": { "type": "string" },
+        "durationMs": { "type": "integer", "minimum": 0 },
+        "tokens": { "type": "integer", "minimum": 0 },
+        "isError": { "type": "boolean" }
+      }
+    },
+    "RunTimelineDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "status", "steps"],
+      "properties": {
+        "runId": { "$ref": "#/$defs/ULID" },
+        "status": { "$ref": "#/$defs/RunStatus" },
+        "steps": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/TraceStepDTO" }
+        }
+      },
+      "description": "GET /api/runs/{runId}/timeline response (F-40)."
+    },
+    "ContextCaptureStatus": {
+      "type": "string",
+      "enum": ["full", "partial", "unknown"]
+    },
+    "RunContextTurnDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runId",
+        "turnSeq",
+        "systemPromptHash",
+        "toolsHash",
+        "messagesBlob",
+        "segments",
+        "tokensIn",
+        "tokensCached",
+        "tokensOut",
+        "recordedAt"
+      ],
+      "properties": {
+        "runId": { "$ref": "#/$defs/ULID" },
+        "turnSeq": { "type": "integer", "minimum": 1 },
+        "systemPromptHash": { "$ref": "#/$defs/BlobHashOrEmpty" },
+        "toolsHash": { "$ref": "#/$defs/BlobHashOrEmpty" },
+        "messagesBlob": { "$ref": "#/$defs/SHA256Hex" },
+        "segments": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ContextSegmentDTO" }
+        },
+        "tokensIn": { "type": "integer", "minimum": 0 },
+        "tokensCached": { "type": "integer", "minimum": 0 },
+        "tokensOut": { "type": "integer", "minimum": 0 },
+        "recordedAt": { "$ref": "#/$defs/RFC3339Timestamp" }
+      }
+    },
+    "RunContextLedgerDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "contextCaptureStatus", "turns"],
+      "properties": {
+        "runId": { "$ref": "#/$defs/ULID" },
+        "contextCaptureStatus": { "$ref": "#/$defs/ContextCaptureStatus" },
+        "turns": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/RunContextTurnDTO" }
+        }
+      },
+      "description": "GET /api/runs/{runId}/context response (F-47)."
+    },
+    "TimelineAndContextFixture": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["timeline", "context"],
+      "properties": {
+        "timeline": { "$ref": "#/$defs/RunTimelineDTO" },
+        "context": { "$ref": "#/$defs/RunContextLedgerDTO" }
+      },
+      "description": "Composite golden fixture container pairing RunTimelineDTO and RunContextLedgerDTO for a single run."
+    },
+    "BlindFileDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "contentType", "sizeBytes", "content"],
+      "properties": {
+        "path": { "type": "string", "minLength": 1 },
+        "contentType": { "type": "string", "minLength": 1 },
+        "sizeBytes": { "type": "integer", "minimum": 0 },
+        "content": { "type": "string" }
+      },
+      "description": "Arm-masked artifact preview inside BlindPairDTO (strictly forbids runId/arm/versionId/label per F-13)."
+    },
+    "BlindArmViewDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reply", "files", "timeline"],
+      "properties": {
+        "reply": { "type": "string" },
+        "files": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/BlindFileDTO" }
+        },
+        "timeline": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/TraceStepDTO" }
+        }
+      },
+      "description": "Single blind arm view (left or right). additionalProperties: false prevents arm/versionId/label leakage."
+    },
+    "BlindPairDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pairId", "caseId", "left", "right"],
+      "properties": {
+        "pairId": { "$ref": "#/$defs/ULID" },
+        "caseId": { "$ref": "#/$defs/SHA256Hex" },
+        "left": { "$ref": "#/$defs/BlindArmViewDTO" },
+        "right": { "$ref": "#/$defs/BlindArmViewDTO" }
+      },
+      "description": "GET /api/experiments/{expId}/blind-pairs/next response (F-13). Strictly additionalProperties: false so arm/versionId/label/shownFirst can NEVER leak."
+    },
+    "BlindVoteRequestDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pairId", "choice"],
+      "properties": {
+        "pairId": { "$ref": "#/$defs/ULID" },
+        "choice": {
+          "type": "string",
+          "enum": ["left", "right", "tie"]
+        }
+      }
+    },
+    "PluginSignatureDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["algorithm", "publicKeyId", "value"],
+      "properties": {
+        "algorithm": { "type": "string", "minLength": 1 },
+        "publicKeyId": { "type": "string", "minLength": 1 },
+        "value": { "type": "string", "minLength": 1 }
+      }
+    },
+    "PluginEntrypointDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command", "args"],
+      "properties": {
+        "command": { "type": "string", "minLength": 1 },
+        "args": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "runtimeCheck": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "PluginExtensionPoint": {
+      "type": "string",
+      "enum": [
+        "linter",
+        "reviewer",
+        "formatter",
+        "snippet",
+        "guidePack",
+        "grader",
+        "lens",
+        "storage",
+        "redactor",
+        "tutorialPack"
+      ]
+    },
+    "PluginEventName": {
+      "type": "string",
+      "enum": [
+        "prompt.changed",
+        "prompt.saved",
+        "experiment.before",
+        "run.completed",
+        "experiment.completed",
+        "analysis.completed",
+        "backup.scheduled"
+      ]
+    },
+    "PluginNetworkPermissionDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed"],
+      "properties": {
+        "allowed": { "type": "boolean" }
+      }
+    },
+    "PluginFilesPermissionDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["read", "write"],
+      "properties": {
+        "read": { "type": "array", "items": { "type": "string" } },
+        "write": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "PluginLLMCallsPermissionDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["allowed", "maxUsdPerCall"],
+      "properties": {
+        "allowed": { "type": "boolean" },
+        "maxUsdPerCall": { "type": "number", "minimum": 0 }
+      }
+    },
+    "PluginPermissionsDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["network", "files", "llmCalls", "dataClasses", "events"],
+      "properties": {
+        "network": { "$ref": "#/$defs/PluginNetworkPermissionDTO" },
+        "files": { "$ref": "#/$defs/PluginFilesPermissionDTO" },
+        "llmCalls": { "$ref": "#/$defs/PluginLLMCallsPermissionDTO" },
+        "dataClasses": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/DataClass" }
+        },
+        "events": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/PluginEventName" }
+        }
+      }
+    },
+    "PluginRuleManifestDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "defaultSeverity", "defaultEvidenceLevel"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "defaultSeverity": {
+          "type": "string",
+          "enum": ["error", "warning", "info", "hint"]
+        },
+        "defaultEvidenceLevel": {
+          "type": "string",
+          "enum": ["guide-only"]
+        }
+      }
+    },
+    "PluginManifestDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "apiVersion",
+        "id",
+        "name",
+        "version",
+        "description",
+        "entrypoint",
+        "extensionPoints",
+        "permissions"
+      ],
+      "properties": {
+        "$schema": { "type": "string" },
+        "apiVersion": { "type": "integer", "const": 1 },
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "version": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "license": { "type": "string" },
+        "homepage": { "type": "string" },
+        "publisher": { "type": ["string", "null"] },
+        "signature": {
+          "oneOf": [
+            { "$ref": "#/$defs/PluginSignatureDTO" },
+            { "type": "null" }
+          ]
+        },
+        "entrypoint": { "$ref": "#/$defs/PluginEntrypointDTO" },
+        "extensionPoints": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/PluginExtensionPoint" }
+        },
+        "permissions": { "$ref": "#/$defs/PluginPermissionsDTO" },
+        "rules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PluginRuleManifestDTO" }
+        }
+      }
+    },
+    "PluginScanVerdict": {
+      "type": "string",
+      "enum": ["pass", "warn", "block"]
+    },
+    "PluginScanFindingSeverity": {
+      "type": "string",
+      "enum": ["block", "warn", "info"]
+    },
+    "PluginScanFindingDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["severity", "rule", "file", "line", "message"],
+      "properties": {
+        "severity": { "$ref": "#/$defs/PluginScanFindingSeverity" },
+        "rule": { "type": "string", "minLength": 1 },
+        "file": { "type": "string" },
+        "line": { "type": "integer", "minimum": 0 },
+        "message": { "type": "string", "minLength": 1 }
+      }
+    },
+    "PluginScanReportDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verdict",
+        "treeSha256",
+        "findings",
+        "requestedPermissions",
+        "manifest"
+      ],
+      "properties": {
+        "verdict": { "$ref": "#/$defs/PluginScanVerdict" },
+        "treeSha256": { "$ref": "#/$defs/SHA256Hex" },
+        "findings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PluginScanFindingDTO" }
+        },
+        "requestedPermissions": { "$ref": "#/$defs/PluginPermissionsDTO" },
+        "manifest": { "$ref": "#/$defs/PluginManifestDTO" }
+      },
+      "description": "POST /api/plugins/scan Install Guard report (F-49, D-17)."
+    },
+    "UICardKind": {
+      "type": "string",
+      "enum": ["callout", "metric-table", "key-value", "markdown-sanitized"]
+    },
+    "UICardSeverity": {
+      "type": "string",
+      "enum": ["info", "warn", "error", "success"]
+    },
+    "KVEntryDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "value"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "value": { "type": "string" }
+      }
+    },
+    "UICardDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "title"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/UICardKind" },
+        "title": { "type": "string", "minLength": 1 },
+        "severity": { "$ref": "#/$defs/UICardSeverity" },
+        "body": { "type": "string" },
+        "columns": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        },
+        "entries": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/KVEntryDTO" }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "callout" } } },
+          "then": { "required": ["body"] }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "metric-table" } } },
+          "then": { "required": ["columns", "rows"] }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "key-value" } } },
+          "then": { "required": ["entries"] }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "markdown-sanitized" } } },
+          "then": { "required": ["body"] }
+        }
+      ],
+      "description": "Script-free host-rendered declarative plugin UI card (F-41, N-10, RT-03)."
+    },
+    "RuleEvidenceLevel": {
+      "type": "string",
+      "enum": ["guide-only", "one-experiment", "reproduced"]
+    },
+    "RuleEvidenceDirection": {
+      "type": "string",
+      "enum": ["supports", "contradicts", "withdrawn"]
+    },
+    "RuleEvidenceLinkDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "pluginId",
+        "pluginVersionRef",
+        "ruleId",
+        "experimentId",
+        "claimId",
+        "supportedArm",
+        "direction",
+        "answeredModels",
+        "stale",
+        "createdAt"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/ULID" },
+        "pluginId": { "type": "string", "minLength": 1 },
+        "pluginVersionRef": { "type": "string", "minLength": 1 },
+        "ruleId": { "type": "string", "minLength": 1 },
+        "experimentId": { "$ref": "#/$defs/ULID" },
+        "claimId": {
+          "oneOf": [
+            { "$ref": "#/$defs/ULID" },
+            { "type": "null" }
+          ]
+        },
+        "supportedArm": {
+          "type": "string",
+          "enum": ["A", "B"]
+        },
+        "direction": { "$ref": "#/$defs/RuleEvidenceDirection" },
+        "answeredModels": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "stale": { "type": "boolean" },
+        "createdAt": { "$ref": "#/$defs/RFC3339Timestamp" }
+      }
+    },
+    "RuleEvidenceSummaryDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pluginId",
+        "ruleId",
+        "level",
+        "stale",
+        "hasContradictions",
+        "links"
+      ],
+      "properties": {
+        "pluginId": { "type": "string", "minLength": 1 },
+        "ruleId": { "type": "string", "minLength": 1 },
+        "level": { "$ref": "#/$defs/RuleEvidenceLevel" },
+        "stale": { "type": "boolean" },
+        "hasContradictions": { "type": "boolean" },
+        "links": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/RuleEvidenceLinkDTO" }
+        }
+      },
+      "description": "GET /api/rule-evidence?pluginId=...&ruleId=... host-computed rule evidence summary (F-34, Q-04, ADR-002)."
+    },
+    "LSPPositionDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["line", "character"],
+      "properties": {
+        "line": { "type": "integer", "minimum": 0 },
+        "character": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "LSPRangeDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end"],
+      "properties": {
+        "start": { "$ref": "#/$defs/LSPPositionDTO" },
+        "end": { "$ref": "#/$defs/LSPPositionDTO" }
+      }
+    },
+    "TextEditDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "range", "newText"],
+      "properties": {
+        "file": { "type": "string", "minLength": 1 },
+        "range": { "$ref": "#/$defs/LSPRangeDTO" },
+        "newText": { "type": "string" }
+      }
+    },
+    "FixSecurityFindingDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["severity", "rule", "file", "line", "detail"],
+      "properties": {
+        "severity": { "type": "string", "enum": ["high", "medium", "low"] },
+        "rule": { "type": "string", "minLength": 1 },
+        "file": { "type": "string", "minLength": 1 },
+        "line": { "type": "integer", "minimum": 0 },
+        "detail": { "type": "string", "minLength": 1 }
+      }
+    },
+    "CandidateFixDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "rationale", "edits"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1 },
+        "rationale": { "type": "string" },
+        "edits": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/TextEditDTO" }
+        },
+        "securityFindings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/FixSecurityFindingDTO" }
+        }
+      }
+    },
+    "DiagnosticCitationDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "uncited": { "type": "boolean" },
+        "entryHash": { "type": "string", "minLength": 1 },
+        "layer": { "type": "string", "minLength": 1 },
+        "sourceUrl": { "type": "string" },
+        "quotedSpan": { "type": "string" }
+      }
+    },
+    "DiagnosticEvidenceDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "experimentIds"],
+      "properties": {
+        "level": { "$ref": "#/$defs/RuleEvidenceLevel" },
+        "experimentIds": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ULID" }
+        }
+      }
+    },
+    "DiagnosticDataDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "citation": {
+          "oneOf": [
+            { "$ref": "#/$defs/DiagnosticCitationDTO" },
+            { "type": "null" }
+          ]
+        },
+        "evidence": { "$ref": "#/$defs/DiagnosticEvidenceDTO" },
+        "candidateFixes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/CandidateFixDTO" }
+        }
+      }
+    },
+    "DiagnosticDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "range", "severity", "code", "source", "message"],
+      "properties": {
+        "file": { "type": "string", "minLength": 1 },
+        "range": { "$ref": "#/$defs/LSPRangeDTO" },
+        "severity": { "type": "integer", "enum": [1, 2, 3, 4] },
+        "code": { "type": "string", "minLength": 1 },
+        "source": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1 },
+        "data": { "$ref": "#/$defs/DiagnosticDataDTO" }
+      },
+      "description": "LSP-shaped diagnostic with zoorompt citation, evidence, and security-scanned candidateFixes (04-plugin-api.md §7)."
+    },
+    "ExperimentStatus": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "ready",
+        "running",
+        "paused_cost_cap",
+        "completed",
+        "cancelled"
+      ]
+    },
+    "ContextSegmentSummaryDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "bytes", "estTokens"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/ContextSegmentKind" },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "estTokens": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "GraderSummaryDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["passed", "failed", "errored"],
+      "properties": {
+        "passed": { "type": "integer", "minimum": 0 },
+        "failed": { "type": "integer", "minimum": 0 },
+        "errored": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "BackupPhase": {
+      "type": "string",
+      "enum": [
+        "snapshot",
+        "archive",
+        "encrypt",
+        "transfer",
+        "verify",
+        "completed",
+        "failed"
+      ]
+    },
+    "SyncPhase": {
+      "type": "string",
+      "enum": [
+        "rls_check",
+        "redact",
+        "push_rows",
+        "push_blobs",
+        "pull_rows",
+        "pull_blobs",
+        "completed",
+        "failed"
+      ]
+    },
+    "WSAuthOkPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sessionId"],
+      "properties": {
+        "sessionId": { "$ref": "#/$defs/ULID" }
+      }
+    },
+    "WSResyncRequiredPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "oldestAvailableSeq", "latestSeq"],
+      "properties": {
+        "reason": { "type": "string", "minLength": 1 },
+        "oldestAvailableSeq": { "type": "integer", "minimum": 0 },
+        "latestSeq": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "WSExperimentStatusPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "experimentId",
+        "status",
+        "reason",
+        "completedRuns",
+        "totalRuns",
+        "spentUsd",
+        "costCap"
+      ],
+      "properties": {
+        "experimentId": { "$ref": "#/$defs/ULID" },
+        "status": { "$ref": "#/$defs/ExperimentStatus" },
+        "reason": { "type": "string" },
+        "completedRuns": { "type": "integer", "minimum": 0 },
+        "totalRuns": { "type": "integer", "minimum": 0 },
+        "spentUsd": { "type": "number", "minimum": 0 },
+        "costCap": { "type": "number", "minimum": 0 }
+      }
+    },
+    "WSRunContextTurnPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "runId",
+        "turnSeq",
+        "tokensIn",
+        "tokensCached",
+        "tokensOut",
+        "segmentSummary"
+      ],
+      "properties": {
+        "runId": { "$ref": "#/$defs/ULID" },
+        "turnSeq": { "type": "integer", "minimum": 1 },
+        "tokensIn": { "type": "integer", "minimum": 0 },
+        "tokensCached": { "type": "integer", "minimum": 0 },
+        "tokensOut": { "type": "integer", "minimum": 0 },
+        "segmentSummary": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ContextSegmentSummaryDTO" }
+        }
+      }
+    },
+    "WSRunTimelineStepPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "step"],
+      "properties": {
+        "runId": { "$ref": "#/$defs/ULID" },
+        "experimentId": {
+          "oneOf": [
+            { "$ref": "#/$defs/ULID" },
+            { "type": "null" }
+          ]
+        },
+        "step": { "$ref": "#/$defs/TraceStepDTO" }
+      }
+    },
+    "WSRunCompletedPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId", "status", "costUsd", "graderSummary"],
+      "properties": {
+        "runId": { "$ref": "#/$defs/ULID" },
+        "status": { "$ref": "#/$defs/RunStatus" },
+        "envFailureReason": { "type": "string" },
+        "costUsd": { "type": "number", "minimum": 0 },
+        "graderSummary": { "$ref": "#/$defs/GraderSummaryDTO" }
+      }
+    },
+    "WSVerdictUpdatedPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["experimentId", "verdicts"],
+      "properties": {
+        "experimentId": { "$ref": "#/$defs/ULID" },
+        "verdicts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/VerdictDTO" }
+        }
+      }
+    },
+    "WSPluginProgressPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pluginId", "token", "message"],
+      "properties": {
+        "pluginId": { "type": "string", "minLength": 1 },
+        "token": { "type": "string", "minLength": 1 },
+        "message": { "type": "string" },
+        "percentage": { "type": "number", "minimum": 0, "maximum": 100 },
+        "spentUsd": { "type": "number", "minimum": 0 }
+      }
+    },
+    "WSPluginDiagnosticsPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "file", "diagnostics", "uiCards"],
+      "properties": {
+        "projectId": { "$ref": "#/$defs/ULID" },
+        "file": { "type": "string", "minLength": 1 },
+        "diagnostics": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DiagnosticDTO" }
+        },
+        "uiCards": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/UICardDTO" }
+        }
+      }
+    },
+    "WSSecurityAlertPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message", "auditSeq"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "pluginId": { "type": "string", "minLength": 1 },
+        "message": { "type": "string", "minLength": 1 },
+        "auditSeq": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "WSBackupProgressPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jobId", "phase"],
+      "properties": {
+        "jobId": { "$ref": "#/$defs/ULID" },
+        "phase": { "$ref": "#/$defs/BackupPhase" },
+        "verified": { "type": "boolean" },
+        "error": { "type": "string" }
+      }
+    },
+    "WSSyncProgressPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jobId", "phase"],
+      "properties": {
+        "jobId": { "$ref": "#/$defs/ULID" },
+        "phase": { "$ref": "#/$defs/SyncPhase" },
+        "verified": { "type": "boolean" },
+        "error": { "type": "string" }
+      }
+    },
+    "WSAuthOkEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "at", "payload"],
+      "properties": {
+        "type": { "const": "auth_ok" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "at": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "payload": { "$ref": "#/$defs/WSAuthOkPayload" }
+      }
+    },
+    "WSResyncRequiredEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "at", "payload"],
+      "properties": {
+        "type": { "const": "resync_required" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "at": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "payload": { "$ref": "#/$defs/WSResyncRequiredPayload" }
+      }
+    },
+    "WSExperimentStatusEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "at", "payload"],
+      "properties": {
+        "type": { "const": "experiment.status" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "at": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "payload": { "$ref": "#/$defs/WSExperimentStatusPayload" }
+      }
+    },
+    "WSRunContextTurnEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "at", "payload"],
+      "properties": {
+        "type": { "const": "run.context_turn" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "at": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "payload": { "$ref": "#/$defs/WSRunContextTurnPayload" }
+      }
+    },
+    "WSRunTimelineStepEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "at", "payload"],
+      "properties": {
+        "type": { "const": "run.timeline_step" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "at": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "payload": { "$ref": "#/$defs/WSRunTimelineStepPayload" }
+      }
+    },
+    "WSRunCompletedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "at", "payload"],
+      "properties": {
+        "type": { "const": "run.completed" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "at": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "payload": { "$ref": "#/$defs/WSRunCompletedPayload" }
+      }
+    },
+    "WSVerdictUpdatedEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "at", "payload"],
+      "properties": {
+        "type": { "const": "verdict.updated" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "at": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "payload": { "$ref": "#/$defs/WSVerdictUpdatedPayload" }
+      }
+    },
+    "WSPluginProgressEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "at", "payload"],
+      "properties": {
+        "type": { "const": "plugin.progress" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "at": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "payload": { "$ref": "#/$defs/WSPluginProgressPayload" }
+      }
+    },
+    "WSPluginDiagnosticsEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "at", "payload"],
+      "properties": {
+        "type": { "const": "plugin.diagnostics" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "at": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "payload": { "$ref": "#/$defs/WSPluginDiagnosticsPayload" }
+      }
+    },
+    "WSSecurityAlertEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "at", "payload"],
+      "properties": {
+        "type": { "const": "security.alert" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "at": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "payload": { "$ref": "#/$defs/WSSecurityAlertPayload" }
+      }
+    },
+    "WSBackupProgressEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "at", "payload"],
+      "properties": {
+        "type": { "const": "backup.progress" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "at": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "payload": { "$ref": "#/$defs/WSBackupProgressPayload" }
+      }
+    },
+    "WSSyncProgressEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "seq", "at", "payload"],
+      "properties": {
+        "type": { "const": "sync.progress" },
+        "seq": { "type": "integer", "minimum": 0 },
+        "at": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "payload": { "$ref": "#/$defs/WSSyncProgressPayload" }
+      }
+    },
+    "WSEventEnvelope": {
+      "description": "UNIFIED discriminated envelope {type, seq, at, payload} for ALL 12 server->client WebSocket frames (03-protocols-and-dataflow.md §2, 05-api-contract.md §5).",
+      "oneOf": [
+        { "$ref": "#/$defs/WSAuthOkEvent" },
+        { "$ref": "#/$defs/WSResyncRequiredEvent" },
+        { "$ref": "#/$defs/WSExperimentStatusEvent" },
+        { "$ref": "#/$defs/WSRunContextTurnEvent" },
+        { "$ref": "#/$defs/WSRunTimelineStepEvent" },
+        { "$ref": "#/$defs/WSRunCompletedEvent" },
+        { "$ref": "#/$defs/WSVerdictUpdatedEvent" },
+        { "$ref": "#/$defs/WSPluginProgressEvent" },
+        { "$ref": "#/$defs/WSPluginDiagnosticsEvent" },
+        { "$ref": "#/$defs/WSSecurityAlertEvent" },
+        { "$ref": "#/$defs/WSBackupProgressEvent" },
+        { "$ref": "#/$defs/WSSyncProgressEvent" }
+      ]
+    },
+    "WSClientAuthMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "ticket"],
+      "properties": {
+        "type": { "const": "auth" },
+        "ticket": { "type": "string", "minLength": 16 }
+      }
+    },
+    "WSClientResumeMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "lastSeq"],
+      "properties": {
+        "type": { "const": "resume" },
+        "lastSeq": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "WSClientMessage": {
+      "description": "Client->server WebSocket control messages (auth within 2s, optional seq resume).",
+      "oneOf": [
+        { "$ref": "#/$defs/WSClientAuthMessage" },
+        { "$ref": "#/$defs/WSClientResumeMessage" }
+      ]
+    }
+  }
+}

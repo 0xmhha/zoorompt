@@ -1,0 +1,132 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  # Repository uses Git SHA-256 object format (64-hex commit IDs).
+  GIT_DEFAULT_HASH: sha256
+
+jobs:
+  go-macos:
+    name: Pure-Go macOS Build, Vet & Race Tests (N-06)
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Verify pure-Go CGO_ENABLED=0 build & zero non-system C linkage (N-06)
+        run: |
+          CGO_ENABLED=0 go build -o /tmp/zoorompt ./cmd/zoorompt
+          go version -m /tmp/zoorompt | grep -E 'CGO_ENABLED=0'
+          otool -L /tmp/zoorompt
+          non_sys=$(otool -L /tmp/zoorompt | tail -n +2 | awk '{print $1}' | grep -Ev '^(/usr/lib/libSystem\.B\.dylib|/usr/lib/libresolv\.9\.dylib|/System/Library/Frameworks/(CoreFoundation|Security)\.framework/)' || true)
+          if [ -n "$non_sys" ]; then
+            echo "ERROR: non-system dynamic libraries linked (violates N-06): $non_sys"
+            exit 1
+          fi
+          /tmp/zoorompt version
+          /tmp/zoorompt doctor --data-dir "$RUNNER_TEMP/zoorompt-ci-data"
+          rm -f /tmp/zoorompt
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go test with race detector
+        run: go test -race -v ./...
+
+  postgres-rls-parity:
+    name: Postgres 16 Dual-Migration & 39-Table RLS Verification (D-07, N-04)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: zoorompt
+          POSTGRES_PASSWORD: zoorompt_ci_test_only
+          POSTGRES_DB: zoorompt_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Apply Postgres migrations and verify 40 tables, 39 RLS tables, and 40 append-only triggers
+        env:
+          PGPASSWORD: zoorompt_ci_test_only
+        run: |
+          for f in migrations/postgres/*.sql; do
+            echo "Applying $f"
+            psql -h 127.0.0.1 -U zoorompt -d zoorompt_test -v ON_ERROR_STOP=1 -f "$f"
+          done
+
+          table_count=$(psql -h 127.0.0.1 -U zoorompt -d zoorompt_test -tAc \
+            "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r';")
+          echo "Postgres table count: $table_count"
+          test "$table_count" -eq 40
+
+          rls_count=$(psql -h 127.0.0.1 -U zoorompt -d zoorompt_test -tAc \
+            "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity = true;")
+          echo "Postgres RLS-enabled table count: $rls_count"
+          test "$rls_count" -eq 39
+
+          audit_rls=$(psql -h 127.0.0.1 -U zoorompt -d zoorompt_test -tAc \
+            "SELECT relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'audit';")
+          echo "Postgres audit RLS status (must be f): $audit_rls"
+          test "$audit_rls" = "f"
+
+          trigger_count=$(psql -h 127.0.0.1 -U zoorompt -d zoorompt_test -tAc \
+            "SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND NOT t.tgisinternal AND t.tgname LIKE 'trg_no_update_%';")
+          echo "Postgres append-only BEFORE UPDATE trigger count: $trigger_count"
+          test "$trigger_count" -eq 40
+
+          psql -h 127.0.0.1 -U zoorompt -d zoorompt_test -v ON_ERROR_STOP=1 -c \
+            "INSERT INTO project (id, name, data_class, created_at) VALUES ('01TEST00000000000000000001', 'ci', 'shareable', '2026-12-22T00:00:00Z');"
+          if psql -h 127.0.0.1 -U zoorompt -d zoorompt_test -c "UPDATE project SET name = 'mutated' WHERE id = '01TEST00000000000000000001';" 2>/dev/null; then
+            echo "ERROR: UPDATE on project unexpectedly succeeded (violates N-04)"
+            exit 1
+          fi
+          echo "Verified: UPDATE on project rejected by BEFORE UPDATE trigger (N-04)"
+
+  web-ci:
+    name: Web UI Typecheck, Zod Contract Tests & Embed Parity (D-11)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install dependencies (lockfile frozen, lifecycle scripts disabled)
+        working-directory: web
+        run: npm ci --ignore-scripts
+
+      - name: TypeScript typecheck
+        working-directory: web
+        run: npm run typecheck
+
+      - name: Zod contract & unit tests
+        working-directory: web
+        run: npm test
+
+      - name: Production build & embedded dist parity
+        run: |
+          npm --prefix web run build
+          diff -rq web/dist internal/webui/dist
+

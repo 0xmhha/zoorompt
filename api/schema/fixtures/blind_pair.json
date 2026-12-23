@@ -1,0 +1,95 @@
+{
+  "pairId": "01JF9Z0006BPR0000000000001",
+  "caseId": "c333333333333333333333333333333333333333333333333333333333333333",
+  "left": {
+    "reply": "Generated report.html with an inline SVG revenue bar chart using only Python standard library modules.",
+    "files": [
+      {
+        "path": "report.html",
+        "contentType": "text/html; charset=utf-8",
+        "sizeBytes": 74,
+        "content": "<!doctype html><svg viewBox=\"0 0 100 40\"><rect width=\"80\" height=\"20\"/></svg>"
+      }
+    ],
+    "timeline": [
+      {
+        "stepSeq": 1,
+        "turnSeq": 1,
+        "kind": "context_loaded",
+        "title": "1. 뇌에 입력됨: 지침·스킬·파일 로드",
+        "summary": "시스템 지침과 입력 데이터가 로드되었습니다.",
+        "detailBlob": "",
+        "promptRef": "",
+        "durationMs": 45,
+        "tokens": 2410,
+        "isError": false
+      },
+      {
+        "stepSeq": 2,
+        "turnSeq": 2,
+        "kind": "tool_action",
+        "title": "도구 실행: Write (report.html)",
+        "summary": "report.html 파일을 직접 작성했습니다.",
+        "detailBlob": "",
+        "promptRef": "",
+        "durationMs": 28,
+        "tokens": 210,
+        "isError": false
+      },
+      {
+        "stepSeq": 3,
+        "turnSeq": 3,
+        "kind": "final_answer",
+        "title": "최종 답변 완료",
+        "summary": "보고서 생성을 마쳤습니다.",
+        "detailBlob": "",
+        "promptRef": "",
+        "durationMs": 310,
+        "tokens": 75,
+        "isError": false
+      }
+    ]
+  },
+  "right": {
+    "reply": "Attempted to install matplotlib via pip, which was blocked by sandbox permissions; report.html was not produced.",
+    "files": [],
+    "timeline": [
+      {
+        "stepSeq": 1,
+        "turnSeq": 1,
+        "kind": "context_loaded",
+        "title": "1. 뇌에 입력됨: 지침·스킬·파일 로드",
+        "summary": "시스템 지침과 입력 데이터가 로드되었습니다.",
+        "detailBlob": "",
+        "promptRef": "",
+        "durationMs": 48,
+        "tokens": 2452,
+        "isError": false
+      },
+      {
+        "stepSeq": 2,
+        "turnSeq": 2,
+        "kind": "tool_action",
+        "title": "도구 실행: Bash (pip install matplotlib)",
+        "summary": "외부 패키지 설치를 시도했습니다.",
+        "detailBlob": "",
+        "promptRef": "",
+        "durationMs": 115,
+        "tokens": 130,
+        "isError": true
+      },
+      {
+        "stepSeq": 3,
+        "turnSeq": 3,
+        "kind": "final_answer",
+        "title": "최종 답변 완료",
+        "summary": "권한 거부로 보고서를 생성하지 못했음을 보고했습니다.",
+        "detailBlob": "",
+        "promptRef": "",
+        "durationMs": 260,
+        "tokens": 68,
+        "isError": false
+      }
+    ]
+  }
+}

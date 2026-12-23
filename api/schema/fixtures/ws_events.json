@@ -1,0 +1,239 @@
+[
+  {
+    "type": "auth_ok",
+    "seq": 0,
+    "at": "2026-12-22T14:00:01.000Z",
+    "payload": {
+      "sessionId": "01JF9Z0002SES0000000000001"
+    }
+  },
+  {
+    "type": "resync_required",
+    "seq": 1001,
+    "at": "2026-12-22T14:00:02.000Z",
+    "payload": {
+      "reason": "ring_buffer_overflow",
+      "oldestAvailableSeq": 2,
+      "latestSeq": 1001
+    }
+  },
+  {
+    "type": "experiment.status",
+    "seq": 1002,
+    "at": "2026-12-22T14:00:10.000Z",
+    "payload": {
+      "experimentId": "01JF9Z0004EXP0000000000001",
+      "status": "running",
+      "reason": "started",
+      "completedRuns": 2,
+      "totalRuns": 6,
+      "spentUsd": 0.042,
+      "costCap": 1.0
+    }
+  },
+  {
+    "type": "run.context_turn",
+    "seq": 1003,
+    "at": "2026-12-22T14:00:12.150Z",
+    "payload": {
+      "runId": "01JF9Z0005RNA0000000000001",
+      "turnSeq": 1,
+      "tokensIn": 2118,
+      "tokensCached": 1420,
+      "tokensOut": 185,
+      "segmentSummary": [
+        { "kind": "harness_system", "bytes": 5480, "estTokens": 1420 },
+        { "kind": "author_prompt", "bytes": 420, "estTokens": 110 },
+        { "kind": "tool_definitions", "bytes": 1840, "estTokens": 460 },
+        { "kind": "user_input", "bytes": 196, "estTokens": 48 },
+        { "kind": "excluded_private", "bytes": 0, "estTokens": 0 }
+      ]
+    }
+  },
+  {
+    "type": "run.timeline_step",
+    "seq": 1004,
+    "at": "2026-12-22T14:00:14.340Z",
+    "payload": {
+      "runId": "01JF9Z0005RNA0000000000001",
+      "experimentId": "01JF9Z0004EXP0000000000001",
+      "step": {
+        "stepSeq": 6,
+        "turnSeq": 2,
+        "kind": "tool_action",
+        "title": "도구 실행: Write (report.html)",
+        "summary": "표준 SVG 차트가 포함된 report.html 작성을 요청했습니다.",
+        "detailBlob": "6d06060606060606060606060606060606060606060606060606060606060606",
+        "promptRef": "SKILL.md:L10",
+        "durationMs": 28,
+        "tokens": 210,
+        "isError": false
+      }
+    }
+  },
+  {
+    "type": "run.completed",
+    "seq": 1005,
+    "at": "2026-12-22T14:00:18.900Z",
+    "payload": {
+      "runId": "01JF9Z0005RNA0000000000001",
+      "status": "passed",
+      "costUsd": 0.0195,
+      "graderSummary": {
+        "passed": 3,
+        "failed": 0,
+        "errored": 0
+      }
+    }
+  },
+  {
+    "type": "verdict.updated",
+    "seq": 1006,
+    "at": "2026-12-22T14:00:35.000Z",
+    "payload": {
+      "experimentId": "01JF9Z0004EXP0000000000001",
+      "verdicts": [
+        {
+          "caseId": "c333333333333333333333333333333333333333333333333333333333333333",
+          "graderId": "",
+          "kA": 0,
+          "nA": 3,
+          "kB": 3,
+          "nB": 3,
+          "envFailures": 0,
+          "result": "B wins",
+          "fisherP": 0.1,
+          "adoptionAllowed": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "plugin.progress",
+    "seq": 1007,
+    "at": "2026-12-22T14:00:40.000Z",
+    "payload": {
+      "pluginId": "com.example.ko-clarity-linter",
+      "token": "lint-req-001",
+      "message": "Scanning SKILL.md directives...",
+      "percentage": 50,
+      "spentUsd": 0
+    }
+  },
+  {
+    "type": "plugin.diagnostics",
+    "seq": 1008,
+    "at": "2026-12-22T14:00:40.420Z",
+    "payload": {
+      "projectId": "01JF9Z0003PRJ0000000000001",
+      "file": "SKILL.md",
+      "diagnostics": [
+        {
+          "file": "SKILL.md",
+          "range": {
+            "start": { "line": 6, "character": 2 },
+            "end": { "line": 6, "character": 6 }
+          },
+          "severity": 2,
+          "code": "ko-clarity/no-vague-hedging",
+          "source": "com.example.ko-clarity-linter",
+          "message": "Avoid ambiguous hedging ('가능하면'); specify an explicit MUST constraint.",
+          "data": {
+            "citation": {
+              "entryHash": "a90102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+              "layer": "common",
+              "sourceUrl": "https://docs.anthropic.com/en/docs/build-with-claude/prompt-engineering/be-clear-and-direct",
+              "quotedSpan": "Be explicit and direct about constraints."
+            },
+            "evidence": {
+              "level": "reproduced",
+              "experimentIds": [
+                "01JF9Z0004EXP0000000000001",
+                "01JF9Z0004EXP0000000000002"
+              ]
+            },
+            "candidateFixes": [
+              {
+                "title": "Replace '가능하면' with explicit '반드시' constraint",
+                "rationale": "Prevents unintended package installation attempts under sandboxed runners.",
+                "edits": [
+                  {
+                    "file": "SKILL.md",
+                    "range": {
+                      "start": { "line": 6, "character": 2 },
+                      "end": { "line": 6, "character": 6 }
+                    },
+                    "newText": "반드시"
+                  }
+                ],
+                "securityFindings": []
+              }
+            ]
+          }
+        }
+      ],
+      "uiCards": [
+        {
+          "kind": "callout",
+          "severity": "info",
+          "title": "First divergence at turn 2",
+          "body": "Arm B invoked Bash pip install after the explicit standard-library constraint was weakened."
+        },
+        {
+          "kind": "metric-table",
+          "title": "Prompt Constraint Coverage",
+          "columns": ["Rule", "Arm A", "Arm B", "Delta"],
+          "rows": [
+            ["No install attempts", "3/3", "0/3", "-3"],
+            ["Valid report.html output", "3/3", "0/3", "-3"]
+          ]
+        },
+        {
+          "kind": "key-value",
+          "title": "Section Token Budget",
+          "entries": [
+            { "key": "Frontmatter", "value": "18 tokens" },
+            { "key": "Safety Rules", "value": "92 tokens" },
+            { "key": "Output Format", "value": "14 tokens" }
+          ]
+        },
+        {
+          "kind": "markdown-sanitized",
+          "title": "Lint Summary",
+          "body": "**1 warning** detected in `SKILL.md` line 7. Accepting the candidate fix creates a new immutable version without mutating v1."
+        }
+      ]
+    }
+  },
+  {
+    "type": "security.alert",
+    "seq": 1009,
+    "at": "2026-12-22T14:01:00.000Z",
+    "payload": {
+      "code": "PLUGIN_INTEGRITY_FAILED",
+      "pluginId": "com.example.tampered-plugin",
+      "message": "Pre-spawn tree_sha256 mismatch (-32008); plugin quarantined and blocked from execution.",
+      "auditSeq": 518
+    }
+  },
+  {
+    "type": "backup.progress",
+    "seq": 1010,
+    "at": "2026-12-22T14:02:00.000Z",
+    "payload": {
+      "jobId": "01JF9Z0009BAK0000000000001",
+      "phase": "verify",
+      "verified": true
+    }
+  },
+  {
+    "type": "sync.progress",
+    "seq": 1011,
+    "at": "2026-12-22T14:03:00.000Z",
+    "payload": {
+      "jobId": "01JF9Z000ASNC0000000000001",
+      "phase": "rls_check",
+      "verified": true
+    }
+  }
+]

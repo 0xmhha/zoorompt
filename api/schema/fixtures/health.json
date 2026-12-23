@@ -1,0 +1,45 @@
+{
+  "ok": true,
+  "version": "0.1.0",
+  "os": "darwin",
+  "arch": "arm64",
+  "capabilities": {
+    "redactorInstalled": false,
+    "localModelsAvailable": true,
+    "keychainAvailable": true,
+    "offlineMode": false
+  },
+  "doctorChecks": [
+    {
+      "id": "data_dir_outside_git",
+      "name": "Data Directory Outside Git (N-07)",
+      "status": "pass",
+      "message": "Data directory is located outside any git repository with mode 0700."
+    },
+    {
+      "id": "keychain_access",
+      "name": "Local Non-Synced Keychain (N-08)",
+      "status": "pass",
+      "message": "login.keychain-db is unlocked and accessible via /usr/bin/security."
+    },
+    {
+      "id": "claude_cli",
+      "name": "Claude Code CLI Runner (F-35)",
+      "status": "pass",
+      "message": "Detected claude CLI 2.1.12 supporting --bare and stream-json."
+    },
+    {
+      "id": "ollama_loopback",
+      "name": "Local Loopback Ollama (F-48, D-10d)",
+      "status": "pass",
+      "message": "Verified loopback endpoint http://127.0.0.1:11434 with 2 local models."
+    },
+    {
+      "id": "redactor_plugin",
+      "name": "Local Redactor Plugin (D-12)",
+      "status": "warn",
+      "message": "No local redactor plugin installed; redacted-class data is restricted to local-only destinations.",
+      "remediation": "Install examples/plugins/redactor-python via Plugins -> Security Guard to enable redacted sharing."
+    }
+  ]
+}
