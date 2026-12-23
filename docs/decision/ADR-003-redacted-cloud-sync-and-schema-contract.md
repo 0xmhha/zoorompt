@@ -1,7 +1,7 @@
 # ADR-003: `redacted` Cloud Sync Mapping (`D-12`) & Single Wire Schema Contract (`D-11`)
 
 - **Date**: 2026-12-22
-- **Status**: Active (Autonomous Engineering Decision)
+- **Status**: Promoted to `D-20` in [`docs/specs/00-decisions.md`](../specs/00-decisions.md) (approved by author 2026-12-23)
 - **Context**:
   1. `D-12` noted that redacting a `redacted`-class blob produces new bytes and therefore a new SHA-256 content hash, so cloud sync (`F-27`) needs a deterministic strategy that never corrupts local unredacted content hashes.
   2. `D-11` mandated a single OpenAPI/JSON-Schema source + shared golden fixtures validated by both Go (`internal/api`) and TypeScript Zod (`web/src/api/schemas.ts`) in CI.

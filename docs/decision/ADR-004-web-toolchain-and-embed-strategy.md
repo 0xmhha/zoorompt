@@ -1,7 +1,7 @@
 # ADR-004: Web UI Toolchain, Self-Hosted CSP Bundle & `go:embed` Strategy
 
 - **Date**: 2026-12-22
-- **Status**: Active (Autonomous Engineering Decision)
+- **Status**: Promoted to `D-21` in [`docs/specs/00-decisions.md`](../specs/00-decisions.md) (approved by author 2026-12-23)
 - **Context**:
   - `D-03` & `D-11` specify Vite + React + CodeMirror 6 (`@codemirror/merge`) + discriminated-union typed reducers + Zod, served as static assets embedded into the single `CGO_ENABLED=0` Go binary (`N-06`) under strict `CSP: default-src 'self'` (`N-10`).
   - The local macOS environment provides Node `v24.21.0` and `npm` (while `pnpm` is not pre-installed globally).
