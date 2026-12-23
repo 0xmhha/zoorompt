@@ -1121,3 +1121,18 @@ func TestCLI_HelpUsageAndSyncCredentialRedaction(t *testing.T) {
 		t.Fatalf("expected analyse with missing flags to exit 2, got %d", code)
 	}
 }
+
+func TestCLI_DoctorExcludesBrokenCmuxShim(t *testing.T) {
+	shimDir := filepath.Join(t.TempDir(), "cmux-cli-shims", "test-id")
+	if err := os.MkdirAll(shimDir, 0o755); err != nil {
+		t.Fatalf("mkdir shimDir: %v", err)
+	}
+	brokenShim := filepath.Join(shimDir, "codex")
+	if err := os.WriteFile(brokenShim, []byte("#!/bin/sh\necho 'Error: codex not found in PATH' >&2\nexit 127\n"), 0o755); err != nil {
+		t.Fatalf("write broken shim: %v", err)
+	}
+	t.Setenv("PATH", shimDir)
+	if got := resolveRealCLIBinary("codex"); got != "" {
+		t.Fatalf("expected broken cmux-cli-shims wrapper to resolve empty, got %q", got)
+	}
+}

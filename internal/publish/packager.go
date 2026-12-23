@@ -64,10 +64,11 @@ type CLIValidator interface {
 // CLIValidationReport holds structured details from an external CLI validator invocation,
 // including UsedCLI indicating whether an actual vendor CLI ran vs graceful built-in fallback (D-14).
 type CLIValidationReport struct {
-	UsedCLI bool                     `json:"usedCli"`
-	Command string                   `json:"command,omitempty"`
-	Output  string                   `json:"output,omitempty"`
-	Issues  []PackageValidationIssue `json:"issues"`
+	UsedCLI       bool                     `json:"usedCli"`
+	ValidatorName string                   `json:"validatorName,omitempty"`
+	Command       string                   `json:"command,omitempty"`
+	Output        string                   `json:"output,omitempty"`
+	Issues        []PackageValidationIssue `json:"issues"`
 }
 
 // RichCLIValidator is an optional extension of CLIValidator that exposes whether an external
@@ -274,14 +275,18 @@ func BuildPackage(
 	// Optional vendor CLI validator augmentation after writing output (F-42, D-14).
 	if req.CLIValidator != nil {
 		var (
-			cliIssues []PackageValidationIssue
-			cliErr    error
-			usedCLI   bool
+			cliIssues     []PackageValidationIssue
+			cliErr        error
+			usedCLI       bool
+			validatorName = req.CLIValidator.Name()
 		)
 		if rich, ok := req.CLIValidator.(RichCLIValidator); ok {
 			cliRep, err := rich.ValidateDetailed(ctx, req.TargetFormat, req.OutDir)
 			cliIssues = cliRep.Issues
 			usedCLI = cliRep.UsedCLI
+			if strings.TrimSpace(cliRep.ValidatorName) != "" {
+				validatorName = cliRep.ValidatorName
+			}
 			cliErr = err
 		} else {
 			cliIssues, cliErr = req.CLIValidator.Validate(ctx, req.TargetFormat, req.OutDir)
@@ -292,18 +297,18 @@ func BuildPackage(
 			report.Validation.Valid = false
 			report.Validation.UsedCLI = usedCLI
 			if usedCLI {
-				report.Validation.Validator = "builtin+" + req.CLIValidator.Name()
+				report.Validation.Validator = "builtin+" + validatorName
 			}
 			report.Validation.Issues = append(report.Validation.Issues, PackageValidationIssue{
 				Code:     "CLI_VALIDATOR_ERROR",
 				Severity: "error",
 				Message:  cliErr.Error(),
 			})
-			return report, fmt.Errorf("%w: cli validator %s failed: %v", ErrInvalidPackage, req.CLIValidator.Name(), cliErr)
+			return report, fmt.Errorf("%w: cli validator %s failed: %v", ErrInvalidPackage, validatorName, cliErr)
 		}
 		if usedCLI {
 			report.Validation.UsedCLI = true
-			report.Validation.Validator = "builtin+" + req.CLIValidator.Name()
+			report.Validation.Validator = "builtin+" + validatorName
 		}
 		report.Validation.Issues = append(report.Validation.Issues, cliIssues...)
 		for _, iss := range cliIssues {
@@ -422,16 +427,14 @@ func buildPackageInMemory(ctx context.Context, st *store.Store, req BuildPackage
 
 	switch req.TargetFormat {
 	case TargetClaudePlugin:
+		// Spike F (Claude Code 2.1.357): omit non-standard top-level keys from .claude-plugin/plugin.json
+		// so `claude plugin validate --strict` passes with zero errors and zero unknown-field warnings.
 		pluginJSON, err := marshalCanonicalJSON(claudePluginManifest{
 			Name:        skillName,
 			Version:     semVer,
 			Description: description,
 			Author:      claudeAuthor{Name: publisher},
 			Skills:      "./skills/",
-			Zoorompt: zooromptReleaseMeta{
-				VersionID:    req.VersionID,
-				TargetFormat: TargetClaudePlugin,
-			},
 		})
 		if err != nil {
 			return builtPackage{}, err
@@ -470,21 +473,14 @@ func buildPackageInMemory(ctx context.Context, st *store.Store, req BuildPackage
 		}
 
 	case TargetAgyPlugin:
+		// Spike F (Antigravity CLI 1.6.3): `.antigravity-plugin/plugin.json` expects `"skills"` as a
+		// relative directory string (e.g. `"./skills/"`) and zero non-standard top-level keys so
+		// `agy plugin validate --strict --json` discovers skills with 0 errors and 0 warnings.
 		agyJSON, err := marshalCanonicalJSON(agyPluginManifest{
 			Name:        skillName,
 			Version:     semVer,
 			Description: description,
-			SkillsDir:   "skills",
-			Skills: []agySkillEntry{
-				{
-					Name: skillName,
-					Path: path.Join("skills", skillName, "SKILL.md"),
-				},
-			},
-			Zoorompt: zooromptReleaseMeta{
-				VersionID:    req.VersionID,
-				TargetFormat: TargetAgyPlugin,
-			},
+			Skills:      "./skills/",
 		})
 		if err != nil {
 			return builtPackage{}, err
@@ -698,13 +694,13 @@ func validateAgyPluginSchema(files map[string][]byte, addIssue func(sev, code, p
 			if strings.TrimSpace(am.Description) == "" {
 				addIssue("error", "MISSING_PLUGIN_DESCRIPTION", ".antigravity-plugin/plugin.json", "plugin.json requires non-empty description")
 			}
-			for _, sk := range am.Skills {
-				if err := validateSafeRelPOSIXPath(sk.Path); err != nil {
-					addIssue("error", "UNSAFE_DECLARED_SKILL_PATH", sk.Path, err.Error())
-					continue
-				}
-				if _, exists := files[sk.Path]; !exists {
-					addIssue("error", "MISSING_DECLARED_SKILL_FILE", sk.Path, fmt.Sprintf("declared skill path %q does not exist in package", sk.Path))
+			if rawSkills := strings.TrimSpace(am.Skills); rawSkills != "" {
+				cleanSkills := strings.TrimPrefix(path.Clean(rawSkills), "./")
+				cleanSkills = strings.TrimSuffix(cleanSkills, "/")
+				if err := validateSafeRelPOSIXPath(cleanSkills); err != nil {
+					addIssue("error", "UNSAFE_DECLARED_SKILL_PATH", rawSkills, err.Error())
+				} else if len(collectSkillSubdirs(files, cleanSkills+"/")) == 0 {
+					addIssue("error", "MISSING_DECLARED_SKILL_FILE", rawSkills, fmt.Sprintf("declared skills directory %q contains no <name>/SKILL.md", rawSkills))
 				}
 			}
 		}
@@ -778,12 +774,12 @@ type zooromptReleaseMeta struct {
 }
 
 type claudePluginManifest struct {
-	Name        string              `json:"name"`
-	Version     string              `json:"version"`
-	Description string              `json:"description"`
-	Author      claudeAuthor        `json:"author"`
-	Skills      string              `json:"skills"`
-	Zoorompt    zooromptReleaseMeta `json:"zoorompt"`
+	Name        string               `json:"name"`
+	Version     string               `json:"version"`
+	Description string               `json:"description"`
+	Author      claudeAuthor         `json:"author"`
+	Skills      string               `json:"skills"`
+	Zoorompt    *zooromptReleaseMeta `json:"zoorompt,omitempty"`
 }
 
 type claudeMarketplacePlugin struct {
@@ -799,18 +795,11 @@ type claudeMarketplaceManifest struct {
 	Plugins []claudeMarketplacePlugin `json:"plugins"`
 }
 
-type agySkillEntry struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
-}
-
 type agyPluginManifest struct {
-	Name        string              `json:"name"`
-	Version     string              `json:"version"`
-	Description string              `json:"description"`
-	SkillsDir   string              `json:"skillsDir"`
-	Skills      []agySkillEntry     `json:"skills"`
-	Zoorompt    zooromptReleaseMeta `json:"zoorompt"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	Description string `json:"description"`
+	Skills      string `json:"skills"`
 }
 
 // --- Skill Metadata & Normalization Helpers ---
@@ -1361,14 +1350,15 @@ const (
 	maxCLIOutputBytes          = 1 << 20 // 1 MiB cap for CLI stdout/stderr capture
 )
 
-// ExecCLIValidator implements CLIValidator and RichCLIValidator by probing for the configured
-// Claude Code CLI binary (via exec.LookPath or explicit path) and invoking
-// `claude plugin validate <dir>` with a bounded timeout and clean minimal environment.
-// When the target format has no verified CLI validator (`codex-skill`, `agy-plugin`) or when
-// the CLI binary is unavailable, it falls back gracefully (`UsedCLI: false`, nil error) so
-// built-in schema checks govern per D-14.
+// ExecCLIValidator implements CLIValidator and RichCLIValidator by probing for verified vendor
+// CLI binaries (`claude` for claude-plugin and `agy` for agy-plugin, empirically verified in Spike F)
+// and invoking `<cli> plugin validate <dir>` with a bounded timeout and clean minimal environment.
+// When a target format has no verified CLI validator (`codex-skill`) or when the CLI binary is
+// unavailable, it falls back gracefully (`UsedCLI: false`, nil error) so built-in schema checks
+// govern per D-14.
 type ExecCLIValidator struct {
 	ClaudeBinary string        // defaults to "claude"
+	AgyBinary    string        // defaults to "agy"
 	Timeout      time.Duration // defaults to 30s
 	PATH         string        // optional clean PATH override for child env
 }
@@ -1389,21 +1379,32 @@ func (v *ExecCLIValidator) Validate(ctx context.Context, targetFormat, packageDi
 	return rep.Issues, err
 }
 
-// ValidateDetailed executes `claude plugin validate <dir>` for Claude plugin bundles when the
-// `claude` binary is present, returning UsedCLI: false with nil error on graceful fallback (D-14).
+// ValidateDetailed executes `claude plugin validate <dir>` (for claude-plugin) or
+// `agy plugin validate <dir>` (for agy-plugin) when the vendor binary is present, returning
+// UsedCLI: false with nil error on graceful fallback (D-14, Spike F).
 func (v *ExecCLIValidator) ValidateDetailed(ctx context.Context, targetFormat, packageDir string) (CLIValidationReport, error) {
+	var (
+		binName       string
+		validatorName string
+	)
 	switch strings.ToLower(strings.TrimSpace(targetFormat)) {
 	case TargetClaudePlugin, ClientClaude, "claude-code":
-		// Supported CLI validator target.
+		binName = strings.TrimSpace(v.ClaudeBinary)
+		if binName == "" {
+			binName = "claude"
+		}
+		validatorName = "claude-cli"
+	case TargetAgyPlugin, ClientAntigravity, "antigravity":
+		binName = strings.TrimSpace(v.AgyBinary)
+		if binName == "" {
+			binName = "agy"
+		}
+		validatorName = "agy-cli"
 	default:
-		// Codex and Antigravity have no verified CLI validator yet -> graceful fallback (D-14).
+		// Codex currently has no verified CLI validator -> graceful fallback (D-14).
 		return CLIValidationReport{UsedCLI: false}, nil
 	}
 
-	binName := strings.TrimSpace(v.ClaudeBinary)
-	if binName == "" {
-		binName = "claude"
-	}
 	binPath, found := resolveExecutablePath(binName)
 	if !found {
 		return CLIValidationReport{UsedCLI: false}, nil
@@ -1449,16 +1450,17 @@ func (v *ExecCLIValidator) ValidateDetailed(ctx context.Context, targetFormat, p
 
 	outStr, timedOut, cancelled, execErr := runBoundedCLI(ctx, timeout, binPath, args, env)
 	rep := CLIValidationReport{
-		UsedCLI: true,
-		Command: cmdPreview,
-		Output:  outStr,
+		UsedCLI:       true,
+		ValidatorName: validatorName,
+		Command:       cmdPreview,
+		Output:        outStr,
 	}
 
 	if cancelled {
-		return rep, fmt.Errorf("claude plugin validate cancelled: %w", context.Canceled)
+		return rep, fmt.Errorf("%s plugin validate cancelled: %w", validatorName, context.Canceled)
 	}
 	if timedOut {
-		return rep, fmt.Errorf("claude plugin validate timed out after %s: %w", timeout, context.DeadlineExceeded)
+		return rep, fmt.Errorf("%s plugin validate timed out after %s: %w", validatorName, timeout, context.DeadlineExceeded)
 	}
 	if execErr != nil {
 		msg := strings.TrimSpace(outStr)

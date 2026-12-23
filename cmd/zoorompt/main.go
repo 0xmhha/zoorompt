@@ -639,11 +639,11 @@ func buildDoctorReport(dataDir string, cleanSlots, checkOllama bool) doctorRepor
 		add("keychain", statusPass, fmt.Sprintf("login keychain present (%s; non-synced)", filepath.Base(kcPath)))
 	}
 
-	// 7. External CLI harness & utility presence (informational).
+	// 7. External CLI harness & utility presence (informational; excludes broken terminal shims like cmux-cli-shims).
 	cliTools := []string{"claude", "codex", "agy", "ollama", "git", "gh"}
 	var found, missing []string
 	for _, tool := range cliTools {
-		if _, err := exec.LookPath(tool); err == nil {
+		if resolveRealCLIBinary(tool) != "" {
 			found = append(found, tool)
 		} else {
 			missing = append(missing, tool)
@@ -681,4 +681,45 @@ func listOrphanSlots(dataDir string) []string {
 		}
 	}
 	return out
+}
+
+// resolveRealCLIBinary resolves a CLI tool on PATH while verifying terminal wrapper shims
+// (such as cmux-cli-shims) actually resolve to an installed underlying binary.
+func resolveRealCLIBinary(tool string) string {
+	pathEnv := os.Getenv("PATH")
+	var shimCandidate string
+	for _, dir := range filepath.SplitList(pathEnv) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		cand := filepath.Join(dir, tool)
+		info, err := os.Stat(cand)
+		if err != nil || info.IsDir() || info.Mode().Perm()&0o111 == 0 {
+			continue
+		}
+		if strings.Contains(cand, "cmux-cli-shims") {
+			if shimCandidate == "" {
+				shimCandidate = cand
+			}
+			continue
+		}
+		return cand
+	}
+	if shimCandidate != "" {
+		// Verify whether the wrapper shim actually locates an installed underlying binary.
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, shimCandidate, "--version")
+		out, err := cmd.CombinedOutput()
+		if err == nil && !strings.Contains(strings.ToLower(string(out)), "not found in path") {
+			return shimCandidate
+		}
+		return ""
+	}
+	found, err := exec.LookPath(tool)
+	if err != nil {
+		return ""
+	}
+	return found
 }

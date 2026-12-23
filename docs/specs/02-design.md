@@ -305,19 +305,19 @@ is deleted without being read.
 
 ### 5.6 Codex and Antigravity (F-36)
 
-| Check | Codex CLI *(docs)* | Antigravity CLI `agy` 1.5.26 *(checked, `--help` only)* |
+| Check | Codex CLI *(docs; binary not installed on spike host)* | Antigravity CLI `agy` 1.6.3 *(empirically verified 2026-12-23)* |
 |---|---|---|
-| Non-interactive mode | `codex exec`; JSONL events with `--json` | `agy -p`; `--output-format stream-json`; also an `acp` stdio server |
-| Model, effort | `-m`; effort through `-c model_reasoning_effort=...` (exec support not confirmed) | `--model`, `--effort low..max` |
-| No persistence | `--ephemeral` | none seen; conversations are saved (`agy conversations clean`) |
-| Isolate user state | `CODEX_HOME=<temp>` relocates config, auth, logs, sessions; `--ignore-user-config` | state in `~/.gemini/antigravity-cli/`; no home flag seen; `--settings` applies settings for one session |
+| Non-interactive mode | `codex exec`; JSONL events with `--json` | `agy -p --no-server --output-format stream-json`; multi-turn via `--input-format stream-json`; also an `acp` stdio server |
+| Model, effort | `-m`; effort through `-c model_reasoning_effort=...` (exec support not confirmed) | `--model`, `--effort none\|low\|medium\|high\|xhigh\|max` |
+| No persistence | `--ephemeral` | `--no-server` avoids attaching to a shared local server; conversations persist inside `$HOME` (`agy conversations clean`) |
+| Isolate user state | `CODEX_HOME=<temp>` relocates config, auth, logs, sessions; `--ignore-user-config` | `HOME=<temp>` isolates `$HOME/.gemini/config/plugins/<name>` (verified via `agy plugin install`); empty `HOME` prompts OAuth login, so headless isolated runs require auth seeding; `--settings` applies session-only settings |
 | Replace system prompt | `model_instructions_file` replaces the built-in instructions | no flag seen |
-| Project instructions | `AGENTS.md` from the git root down to cwd, and from `CODEX_HOME`; no flag to disable, so a temp `CODEX_HOME` and a workdir outside git are needed | not checked |
-| Skill format | folder with `SKILL.md` (`name`, `description`), found in `.agents/skills` from cwd up to the repo root and in `$HOME/.agents/skills` | own plugin format (`plugin.json` at root or `.antigravity-plugin/`); `agy plugin validate` on a Claude Code plugin says `plugin install` converts it |
-| Trace | `thread.*`, `turn.*`, `item.*` (agent message, reasoning, command execution, file change, MCP tool call); `turn.completed` has token usage | stream-json schema not checked (no run made) |
-| Model that answered | not in the documented events | not checked |
-| Cost | not in the stream; tokens x price table | not checked |
-| Sandbox | `--sandbox read-only / workspace-write / danger-full-access` | `--sandbox`, `--mode` |
+| Project instructions | `AGENTS.md` from the git root down to cwd, and from `CODEX_HOME`; no flag to disable, so a temp `CODEX_HOME` and a workdir outside git are needed | not checked under authenticated run |
+| Skill format | folder with `SKILL.md` (`name`, `description`), found in `.agents/skills` from cwd up to the repo root and in `$HOME/.agents/skills` | `.antigravity-plugin/plugin.json` (or root / `.gemini-plugin/plugin.json`) with `"skills": "./skills/"` string field; **`agy plugin validate --strict --json`** and **`agy plugin install/list/uninstall`** verified on `agy` 1.6.3 (0 errors, 0 warnings) |
+| Trace | `thread.*`, `turn.*`, `item.*` (agent message, reasoning, command execution, file change, MCP tool call); `turn.completed` has token usage | stream-json payload schema pending authenticated live run |
+| Model that answered | not in the documented events | pending authenticated live run (`unverified` fallback) |
+| Cost | not in the stream; tokens x price table | pending authenticated live run |
+| Sandbox | `--sandbox read-only / workspace-write / danger-full-access` | `--sandbox`, `--mode accept-edits\|auto\|plan` |
 
 Conclusion for the interface: both have a non-interactive mode, so neither is review-only. Codex
 fits `Capabilities` with `ReportsModel = false`, `ReportsCost = false`, `SkillInstall =
@@ -656,11 +656,14 @@ Once an author adopts a verified prompt/skill version (section 8), `internal/pub
 bridges the lab to production agent clients without ever mixing live client state with `slot-k`:
 
 1. **Cross-vendor packaging (F-42)**: Builds deterministic target layouts from the immutable
-   `prompt_version` manifest (Claude Code `.claude-plugin` + `marketplace.json`, Codex
-   `.agents/skills/<name>/SKILL.md`, Antigravity `.antigravity-plugin/plugin.json`). Export to a
-   local folder is the default; a synced folder follows D-10b and D-12. The Codex validator and the
-   Antigravity layout are **unverified** until the spike before phase 5; a target without a CLI
-   validator falls back to built-in schema checks.
+   `prompt_version` manifest (Claude Code `.claude-plugin/plugin.json` + `marketplace.json` +
+   `skills/<name>/SKILL.md`, Codex `.agents/skills/<name>/SKILL.md`, Antigravity
+   `.antigravity-plugin/plugin.json` with `"skills": "./skills/"` + `skills/<name>/SKILL.md`).
+   Export to a local folder is the default; a synced folder follows D-10b and D-12. **Spike F
+   (2026-12-23)**: both `claude plugin validate --strict --json` (Claude Code 2.1.357) and
+   `agy plugin validate --strict --json` (Antigravity 1.6.3) are empirically verified and wired
+   into `ExecCLIValidator` (`builtin+claude-cli` / `builtin+agy-cli`). The Codex CLI validator
+   remains `unverified` (falls back to built-in schema checks per D-14).
 2. **Provenance & GitHub publish (F-43)**: Requires effective class **`shareable` only** (narrowing
    D-12 explicitly under D-14 so published bytes always match the verified content hash).
    `provenance_blob` cites only `shareable` experiments, claims, and cases (others may be counted

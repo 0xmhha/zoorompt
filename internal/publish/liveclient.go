@@ -517,9 +517,12 @@ func (e *ExecLiveInstaller) UsesCLI(clientName string) (binPath string, ok bool)
 			return resolveExecutablePath(explicit)
 		}
 	}
-	// Only Claude Code currently has a verified plugin install subcommand by default (D-14).
-	if normClient == ClientClaude {
+	// Claude Code and Antigravity CLI both have empirically verified `plugin install` subcommands (Spike F, D-14).
+	switch normClient {
+	case ClientClaude:
 		return resolveExecutablePath("claude")
+	case ClientAntigravity:
+		return resolveExecutablePath("agy")
 	}
 	return "", false
 }
@@ -592,7 +595,7 @@ func (e *ExecLiveInstaller) UndoPreview(clientName, targetDir, backupDir string,
 	}
 
 	if !prior.Installed {
-		if normClient == ClientClaude {
+		if normClient == ClientClaude || normClient == ClientAntigravity {
 			return fmt.Sprintf("%s && rm -rf -- %s",
 				formatCommandPreview(binPath, []string{"plugin", "uninstall", installedName}),
 				shellQuote(targetDir),
@@ -603,7 +606,7 @@ func (e *ExecLiveInstaller) UndoPreview(clientName, targetDir, backupDir string,
 
 	restoreFS := fmt.Sprintf("rm -rf -- %s && cp -R -- %s %s",
 		shellQuote(targetDir), shellQuote(backupDir), shellQuote(targetDir))
-	if normClient == ClientClaude {
+	if normClient == ClientClaude || normClient == ClientAntigravity {
 		return fmt.Sprintf("%s && %s",
 			restoreFS,
 			formatCommandPreview(binPath, []string{"plugin", "install", targetDir}),

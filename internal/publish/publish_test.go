@@ -318,13 +318,13 @@ func TestBuildPackageAllThreeVendorsAndValidation(t *testing.T) {
 			t.Fatalf("expected invalid codex-skill with stray root file")
 		}
 
-		// agy-plugin declared skill path missing.
+		// agy-plugin declared skills directory missing (Spike F: agy 1.6.3 string path schema).
 		res = publish.ValidatePackage(publish.TargetAgyPlugin, map[string][]byte{
-			".antigravity-plugin/plugin.json": []byte(`{"name":"demo","version":"1.0.0","description":"demo","skills":[{"name":"demo","path":"skills/demo/MISSING.md"}]}`),
+			".antigravity-plugin/plugin.json": []byte(`{"name":"demo","version":"1.0.0","description":"demo","skills":"./missing-skills/"}`),
 			"skills/demo/SKILL.md":            []byte("---\nname: demo\ndescription: ok\n---\n"),
 		})
 		if res.Valid {
-			t.Fatalf("expected invalid agy-plugin when declared skill path is missing")
+			t.Fatalf("expected invalid agy-plugin when declared skills directory is missing")
 		}
 
 		// Private path and traversal rejected.
@@ -1511,22 +1511,55 @@ exit 1
 		}
 	})
 
-	t.Run("codex-skill and agy-plugin fall back gracefully to builtin (UsedCLI=false, D-14)", func(t *testing.T) {
+	t.Run("agy-plugin uses agy-cli validator when binary exists and falls back cleanly when missing (Spike F)", func(t *testing.T) {
 		val := publish.NewExecCLIValidator(okClaude)
-		for _, format := range []string{publish.TargetCodexSkill, publish.TargetAgyPlugin} {
-			outDir := filepath.Join(t.TempDir(), "fallback-"+format)
-			rep, err := publish.BuildPackage(ctx, st, gate, publish.BuildPackageRequest{
-				VersionID:    imp.VersionID,
-				TargetFormat: format,
-				OutDir:       outDir,
-				CLIValidator: val,
-			})
-			if err != nil {
-				t.Fatalf("BuildPackage(%s) with ExecCLIValidator: %v", format, err)
-			}
-			if !rep.Validation.Valid || rep.Validation.UsedCLI || rep.Validation.Validator != "builtin" {
-				t.Fatalf("%s expected UsedCLI=false builtin fallback, got %+v", format, rep.Validation)
-			}
+		val.AgyBinary = okClaude
+		outDir := filepath.Join(t.TempDir(), "agy-cli-ok")
+		rep, err := publish.BuildPackage(ctx, st, gate, publish.BuildPackageRequest{
+			VersionID:    imp.VersionID,
+			TargetFormat: publish.TargetAgyPlugin,
+			OutDir:       outDir,
+			CLIValidator: val,
+		})
+		if err != nil {
+			t.Fatalf("BuildPackage(agy-plugin) with agy CLI validator: %v", err)
+		}
+		if !rep.Validation.Valid || !rep.Validation.UsedCLI || rep.Validation.Validator != "builtin+agy-cli" {
+			t.Fatalf("expected valid UsedCLI=true builtin+agy-cli, got %+v", rep.Validation)
+		}
+
+		// Missing agy binary falls back gracefully to builtin.
+		valMissing := publish.NewExecCLIValidator(okClaude)
+		valMissing.AgyBinary = filepath.Join(binDir, "does-not-exist-agy")
+		outFallback := filepath.Join(t.TempDir(), "agy-fallback")
+		repFb, err := publish.BuildPackage(ctx, st, gate, publish.BuildPackageRequest{
+			VersionID:    imp.VersionID,
+			TargetFormat: publish.TargetAgyPlugin,
+			OutDir:       outFallback,
+			CLIValidator: valMissing,
+		})
+		if err != nil {
+			t.Fatalf("BuildPackage(agy-plugin) fallback: %v", err)
+		}
+		if !repFb.Validation.Valid || repFb.Validation.UsedCLI || repFb.Validation.Validator != "builtin" {
+			t.Fatalf("agy-plugin expected UsedCLI=false builtin fallback, got %+v", repFb.Validation)
+		}
+	})
+
+	t.Run("codex-skill falls back gracefully to builtin (UsedCLI=false, D-14)", func(t *testing.T) {
+		val := publish.NewExecCLIValidator(okClaude)
+		outDir := filepath.Join(t.TempDir(), "fallback-codex-skill")
+		rep, err := publish.BuildPackage(ctx, st, gate, publish.BuildPackageRequest{
+			VersionID:    imp.VersionID,
+			TargetFormat: publish.TargetCodexSkill,
+			OutDir:       outDir,
+			CLIValidator: val,
+		})
+		if err != nil {
+			t.Fatalf("BuildPackage(codex-skill) with ExecCLIValidator: %v", err)
+		}
+		if !rep.Validation.Valid || rep.Validation.UsedCLI || rep.Validation.Validator != "builtin" {
+			t.Fatalf("codex-skill expected UsedCLI=false builtin fallback, got %+v", rep.Validation)
 		}
 	})
 }
