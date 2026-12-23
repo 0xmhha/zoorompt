@@ -1,0 +1,10 @@
+[
+  {
+    "type": "auth",
+    "ticket": "01JF9Z0002WST0000000000001-9f8e7d6c5b4a39281716050403020100"
+  },
+  {
+    "type": "resume",
+    "lastSeq": 42
+  }
+]

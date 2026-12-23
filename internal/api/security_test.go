@@ -3,15 +3,18 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -61,7 +64,27 @@ func assertZeroCORSHeaders(t *testing.T, resp *http.Response) {
 	}
 }
 
-func assertStandardSecurityHeaders(t *testing.T, resp *http.Response, port int) {
+func extractCSPNonce(t *testing.T, csp string) string {
+	t.Helper()
+	const prefix = "style-src 'self' 'nonce-"
+	idx := strings.Index(csp, prefix)
+	if idx < 0 {
+		t.Fatalf("CSP missing %q: %s", prefix, csp)
+	}
+	rest := csp[idx+len(prefix):]
+	end := strings.IndexByte(rest, '\'')
+	if end <= 0 {
+		t.Fatalf("CSP malformed nonce directive: %s", csp)
+	}
+	nonce := rest[:end]
+	raw, err := base64.StdEncoding.DecodeString(nonce)
+	if err != nil || len(raw) != 16 {
+		t.Fatalf("expected 128-bit base64 CSP nonce, got %q (len=%d err=%v)", nonce, len(raw), err)
+	}
+	return nonce
+}
+
+func assertStandardSecurityHeaders(t *testing.T, resp *http.Response, port int) string {
 	t.Helper()
 	assertZeroCORSHeaders(t, resp)
 	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
@@ -73,10 +96,22 @@ func assertStandardSecurityHeaders(t *testing.T, resp *http.Response, port int) 
 	if got := resp.Header.Get("Referrer-Policy"); got != "no-referrer" {
 		t.Fatalf("expected Referrer-Policy: no-referrer, got %q", got)
 	}
-	wantCSP := buildDefaultCSP(port)
-	if got := resp.Header.Get("Content-Security-Policy"); got != wantCSP {
-		t.Fatalf("CSP mismatch:\nwant: %s\ngot:  %s", wantCSP, got)
+	gotCSP := resp.Header.Get("Content-Security-Policy")
+	if strings.Contains(gotCSP, "'unsafe-inline'") {
+		t.Fatalf("CSP MUST NEVER contain 'unsafe-inline': %s", gotCSP)
 	}
+	if strings.Contains(gotCSP, "'unsafe-eval'") {
+		t.Fatalf("CSP MUST NEVER contain 'unsafe-eval': %s", gotCSP)
+	}
+	if !strings.Contains(gotCSP, "form-action 'none'") {
+		t.Fatalf("CSP MUST contain form-action 'none': %s", gotCSP)
+	}
+	nonce := extractCSPNonce(t, gotCSP)
+	wantCSP := buildDefaultCSP(port, nonce)
+	if gotCSP != wantCSP {
+		t.Fatalf("CSP mismatch:\nwant: %s\ngot:  %s", wantCSP, gotCSP)
+	}
+	return nonce
 }
 
 func readErrorCode(t *testing.T, resp *http.Response) string {
@@ -707,7 +742,7 @@ func TestRT03_RawArtifactSandboxCSPAndStaticSPA(t *testing.T) {
 		badResp.Body.Close()
 	}
 
-	// 3. Embedded internal/webui static SPA served at GET / with strict default-src 'self' CSP.
+	// 3. Embedded internal/webui static SPA served at GET / with strict per-request nonce CSP and matching meta tag.
 	spaResp, err := client.Get(baseURL + "/")
 	if err != nil {
 		t.Fatalf("GET /: %v", err)
@@ -717,9 +752,29 @@ func TestRT03_RawArtifactSandboxCSPAndStaticSPA(t *testing.T) {
 	if spaResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 on GET /, got %d", spaResp.StatusCode)
 	}
-	assertStandardSecurityHeaders(t, spaResp, srv.Port())
+	nonce1 := assertStandardSecurityHeaders(t, spaResp, srv.Port())
 	if !strings.Contains(string(spaBody), "<html") && !strings.Contains(string(spaBody), "<!doctype html") && !strings.Contains(string(spaBody), "<!DOCTYPE html") {
 		t.Fatalf("expected embedded HTML SPA at /, got %q", string(spaBody))
+	}
+	wantMeta1 := `<meta name="csp-nonce" content="` + nonce1 + `"`
+	if !strings.Contains(string(spaBody), wantMeta1) {
+		t.Fatalf("expected index.html to contain %s, got:\n%s", wantMeta1, string(spaBody))
+	}
+
+	// Second request MUST receive a distinct per-request cryptographic nonce matching its own meta tag.
+	spaResp2, err := client.Get(baseURL + "/")
+	if err != nil {
+		t.Fatalf("GET / (2nd): %v", err)
+	}
+	spaBody2, _ := io.ReadAll(spaResp2.Body)
+	spaResp2.Body.Close()
+	nonce2 := assertStandardSecurityHeaders(t, spaResp2, srv.Port())
+	if nonce2 == nonce1 {
+		t.Fatalf("expected distinct per-request CSP nonces across requests, got identical %q", nonce1)
+	}
+	wantMeta2 := `<meta name="csp-nonce" content="` + nonce2 + `"`
+	if !strings.Contains(string(spaBody2), wantMeta2) {
+		t.Fatalf("expected 2nd index.html to contain %s, got:\n%s", wantMeta2, string(spaBody2))
 	}
 
 	// Favicon asset served cleanly.
@@ -732,6 +787,51 @@ func TestRT03_RawArtifactSandboxCSPAndStaticSPA(t *testing.T) {
 		t.Fatalf("expected 200 on GET /favicon.svg, got %d", favResp.StatusCode)
 	}
 	assertStandardSecurityHeaders(t, favResp, srv.Port())
+}
+
+// TestStrictCSPPerRequestNonceAndMetaInjection exercises middleware + index.html nonce injection
+// via httptest.ResponseRecorder (no TCP socket required, N-03 / N-10 / 05-api-contract.md §1).
+func TestStrictCSPPerRequestNonceAndMetaInjection(t *testing.T) {
+	memFS := fstest.MapFS{
+		"index.html": &fstest.MapFile{
+			Data: []byte("<!doctype html><html><head><title>zoorompt</title></head><body><div id=\"root\"></div></body></html>"),
+		},
+	}
+	srv, err := NewServer(Dependencies{
+		StaticFS: memFS,
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	srv.port = 43210
+	srv.sessionTok = "test-session-token-0123456789abcdef"
+
+	callIndex := func() (string, string) {
+		req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:43210/", nil)
+		req.Host = "127.0.0.1:43210"
+		rec := httptest.NewRecorder()
+		srv.handler.ServeHTTP(rec, req)
+		resp := rec.Result()
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200, got %d", resp.StatusCode)
+		}
+		nonce := assertStandardSecurityHeaders(t, resp, 43210)
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		return nonce, string(bodyBytes)
+	}
+
+	n1, html1 := callIndex()
+	n2, html2 := callIndex()
+	if n1 == n2 {
+		t.Fatalf("per-request CSP nonces must be distinct; both were %q", n1)
+	}
+	if !strings.Contains(html1, `<meta name="csp-nonce" content="`+n1+`" />`) {
+		t.Fatalf("index.html #1 missing matching csp-nonce meta tag:\n%s", html1)
+	}
+	if !strings.Contains(html2, `<meta name="csp-nonce" content="`+n2+`" />`) {
+		t.Fatalf("index.html #2 missing matching csp-nonce meta tag:\n%s", html2)
+	}
 }
 
 // TestAppendOnlyZeroSQLUpdates verifies N-04 / D-18: internal/api contains zero SQL UPDATE statements.

@@ -130,4 +130,89 @@ func TestSQLiteAndPostgresMigrationParity(t *testing.T) {
 	if !strings.Contains(pgRaw, "'trg_no_update_' || tbl") {
 		t.Fatalf("postgres migration must construct trigger identifier as 'trg_no_update_' || tbl")
 	}
+
+	// Verify 1:1 mirrored migration file names between sqlite/ and postgres/.
+	sqFiles, err := fs.Glob(migrations.SQLite, "sqlite/*.sql")
+	if err != nil {
+		t.Fatalf("glob sqlite migrations: %v", err)
+	}
+	pgFiles, err := fs.Glob(migrations.Postgres, "postgres/*.sql")
+	if err != nil {
+		t.Fatalf("glob postgres migrations: %v", err)
+	}
+	sort.Strings(sqFiles)
+	sort.Strings(pgFiles)
+	if len(sqFiles) != len(pgFiles) {
+		t.Fatalf("migration file count mismatch: sqlite=%v postgres=%v", sqFiles, pgFiles)
+	}
+	for i := range sqFiles {
+		sqBase := strings.TrimPrefix(sqFiles[i], "sqlite/")
+		pgBase := strings.TrimPrefix(pgFiles[i], "postgres/")
+		if sqBase != pgBase {
+			t.Fatalf("migration file numbering mismatch at index %d: sqlite=%q postgres=%q", i, sqBase, pgBase)
+		}
+	}
+
+	// Verify Postgres migrations define explicit append-only CREATE POLICY (FOR SELECT + FOR INSERT,
+	// ZERO FOR UPDATE / FOR DELETE / FOR ALL) covering all 39 RLS-enabled tables (F-27, D-07, N-04).
+	pgCode := stripSQLComments(pgRaw)
+	reSelectPolicy := regexp.MustCompile(`(?i)CREATE\s+POLICY\s+zoorompt_owner_select\s+ON\s+%I\s+FOR\s+SELECT\s+TO\s+CURRENT_USER\s+USING\s*\(\s*true\s*\)`)
+	reInsertPolicy := regexp.MustCompile(`(?i)CREATE\s+POLICY\s+zoorompt_owner_insert\s+ON\s+%I\s+FOR\s+INSERT\s+TO\s+CURRENT_USER\s+WITH\s+CHECK\s*\(\s*true\s*\)`)
+	if !reSelectPolicy.MatchString(pgCode) {
+		t.Fatalf("postgres migrations missing CREATE POLICY zoorompt_owner_select FOR SELECT TO CURRENT_USER USING (true)")
+	}
+	if !reInsertPolicy.MatchString(pgCode) {
+		t.Fatalf("postgres migrations missing CREATE POLICY zoorompt_owner_insert FOR INSERT TO CURRENT_USER WITH CHECK (true)")
+	}
+
+	reForbiddenPolicy := regexp.MustCompile(`(?i)CREATE\s+POLICY\s+[^;]*\bFOR\s+(UPDATE|DELETE|ALL)\b`)
+	if m := reForbiddenPolicy.FindString(pgCode); m != "" {
+		t.Fatalf("N-04 VIOLATION: forbidden mutating/deleting RLS policy in postgres migrations: %s", m)
+	}
+
+	policyTables := parsePolicyLoopTables(t, migrations.Postgres, "postgres/003_rls_policies.sql")
+	if len(policyTables) != wantRLSTables {
+		t.Fatalf("expected %d RLS policy tables in 003_rls_policies.sql, got %d", wantRLSTables, len(policyTables))
+	}
+	if policyTables["audit"] {
+		t.Fatalf("machine-local audit table must not have cloud RLS policies")
+	}
+	if !reflect.DeepEqual(policyTables, rlsSet) {
+		t.Fatalf("RLS policy table set in 003_rls_policies.sql does not match ENABLE ROW LEVEL SECURITY table set:\n  policies: %v\n  rls:      %v", policyTables, rlsSet)
+	}
+}
+
+func stripSQLComments(sqlText string) string {
+	var sb strings.Builder
+	for _, line := range strings.Split(sqlText, "\n") {
+		if idx := strings.Index(line, "--"); idx >= 0 {
+			line = line[:idx]
+		}
+		sb.WriteString(line)
+		sb.WriteByte('\n')
+	}
+	return sb.String()
+}
+
+func parsePolicyLoopTables(t *testing.T, fsys fs.FS, filePath string) map[string]bool {
+	t.Helper()
+	raw, err := fs.ReadFile(fsys, filePath)
+	if err != nil {
+		t.Fatalf("read %s: %v", filePath, err)
+	}
+	code := stripSQLComments(string(raw))
+	reArr := regexp.MustCompile(`(?is)FOREACH\s+tbl\s+IN\s+ARRAY\s+ARRAY\s*\[(.*?)\]`)
+	m := reArr.FindStringSubmatch(code)
+	if len(m) < 2 {
+		t.Fatalf("%s missing FOREACH tbl IN ARRAY ARRAY[...] policy loop", filePath)
+	}
+	reItem := regexp.MustCompile(`'([a-z_]+)'`)
+	out := make(map[string]bool)
+	for _, im := range reItem.FindAllStringSubmatch(m[1], -1) {
+		if out[im[1]] {
+			t.Fatalf("duplicate table %q in %s policy loop", im[1], filePath)
+		}
+		out[im[1]] = true
+	}
+	return out
 }

@@ -1,0 +1,204 @@
+{
+  "wsTicket": {
+    "wsTicket": "01JF9Z0002WST0000000000002-1a2b3c4d5e6f708192a3b4c5d6e7f809",
+    "wsTicketExpiresAt": "2026-12-22T14:05:30Z"
+  },
+  "runners": {
+    "items": [
+      {
+        "id": "claudecode",
+        "name": "Claude Code CLI",
+        "available": true,
+        "version": "2.1.12",
+        "authModes": ["oauth", "api_key", "api_key_helper"],
+        "loopbackOnly": false
+      },
+      {
+        "id": "ollama",
+        "name": "Ollama (Loopback)",
+        "available": true,
+        "version": "0.6.2",
+        "authModes": ["local"],
+        "loopbackOnly": true,
+        "endpoint": "http://127.0.0.1:11434"
+      }
+    ],
+    "nextCursor": null
+  },
+  "secretsStatus": {
+    "providers": [
+      {
+        "provider": "anthropic_api_key",
+        "configured": true,
+        "storage": "login.keychain-db"
+      },
+      {
+        "provider": "github_token",
+        "configured": false,
+        "storage": "login.keychain-db"
+      }
+    ]
+  },
+  "audit": {
+    "items": [
+      {
+        "seq": 1,
+        "action": "egress.run",
+        "destination": "model_provider:anthropic",
+        "dataClass": "shareable",
+        "outcome": "allow",
+        "reason": "row=1",
+        "createdAt": "2026-12-22T14:06:05Z"
+      }
+    ],
+    "nextCursor": null
+  },
+  "environments": {
+    "items": [
+      {
+        "id": "f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5",
+        "runner": "claudecode",
+        "runnerVersion": "2.1.12",
+        "mode": "controlled",
+        "authMode": "api_key",
+        "model": "claude-sonnet-4-6",
+        "effort": "medium",
+        "tools": "[\"Read\",\"Write\",\"Bash\"]",
+        "settingsHash": "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
+        "allowListHash": "abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890",
+        "os": "darwin/arm64"
+      }
+    ],
+    "nextCursor": null
+  },
+  "installedPlugins": {
+    "items": [
+      {
+        "installId": "01JF9Z0010PGN0000000000001",
+        "pluginId": "com.example.ko-clarity-linter",
+        "name": "Korean Clarity Linter",
+        "version": "1.0.0",
+        "commitSha": "5e0102030405060708090a0b0c0d0e0f10111213",
+        "treeSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "trustTier": "reviewed-local",
+        "status": "approved",
+        "extensionPoints": ["linter"],
+        "permissions": {
+          "network": { "allowed": false },
+          "files": { "read": ["prompt"], "write": [] },
+          "llmCalls": { "allowed": false, "maxUsdPerCall": 0 },
+          "dataClasses": ["shareable", "redacted", "local-only"],
+          "events": ["prompt.changed", "prompt.saved"]
+        },
+        "rules": [
+          {
+            "id": "ko-clarity/no-vague-hedging",
+            "title": "Avoid vague hedging words",
+            "defaultSeverity": "warning",
+            "defaultEvidenceLevel": "guide-only"
+          }
+        ]
+      }
+    ],
+    "nextCursor": null
+  },
+  "catalogPlugins": {
+    "items": [
+      {
+        "id": "com.example.ko-clarity-linter",
+        "name": "Korean Clarity Linter",
+        "version": "1.0.0",
+        "description": "Deterministic Korean prompt clarity linter.",
+        "commitSha": "5e0102030405060708090a0b0c0d0e0f10111213",
+        "localPath": "examples/plugins/linter-python",
+        "trustTier": "reviewed-local",
+        "extensionPoints": ["linter"]
+      }
+    ],
+    "nextCursor": null
+  },
+  "releases": {
+    "items": [
+      {
+        "id": "01JF9Z0011R2S0000000000001",
+        "projectId": "01JF9Z0001PRJ0000000000001",
+        "versionId": "b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a1",
+        "target": "claude-plugin",
+        "tag": "v1.0.0",
+        "dataClass": "shareable",
+        "smokePassed": true,
+        "undoCommand": "rm -rf -- '/Users/example/.claude/plugins/chart-skill'",
+        "createdAt": "2026-12-22T14:30:00Z"
+      }
+    ],
+    "nextCursor": null
+  },
+  "workshops": {
+    "items": [
+      {
+        "workshopId": "01JF9Z0012WKS0000000000001",
+        "name": "Prompt Precision Workshop",
+        "commitSha": "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d",
+        "layerTags": ["common", "vendor", "model"],
+        "steps": [
+          {
+            "stepId": "step-01",
+            "title": "Eliminate soft hedging",
+            "layer": "common",
+            "targetModel": "claude-sonnet-4-6",
+            "instructions": "Replace vague wording with an explicit requirement.",
+            "starterPrompt": "가능하면 표준 라이브러리만 사용합니다.",
+            "verifiedAnswer": "반드시 표준 라이브러리만 사용합니다.",
+            "toolsRequested": [],
+            "status": "not_started"
+          }
+        ]
+      }
+    ],
+    "nextCursor": null
+  },
+  "liveClientPlan": {
+    "clientName": "claude",
+    "targetFormat": "claude-plugin",
+    "targetDir": "/Users/example/.claude/plugins/chart-skill",
+    "priorState": "absent",
+    "installCommand": "zoorompt-install --client 'claude' --from '/tmp/pkg' --to '/Users/example/.claude/plugins/chart-skill'",
+    "undoCommand": "rm -rf -- '/Users/example/.claude/plugins/chart-skill'"
+  },
+  "backupRun": {
+    "ok": true,
+    "jobId": "01JF9Z0014J0B0000000000001",
+    "summary": {
+      "backupId": "01JF9Z0013BAK0000000000001",
+      "archivePath": "/Users/example/backups/zoorompt-20261222.tar.zst.age",
+      "archiveSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "archiveSizeBytes": 8192,
+      "manifest": {
+        "version": 1,
+        "createdAt": "2026-12-22T14:35:00Z",
+        "incremental": false,
+        "tableCounts": {
+          "project": 2,
+          "prompt_version": 2
+        },
+        "blobHashes": [
+          "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        ],
+        "includedBlobHashes": [
+          "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        ],
+        "skippedBlobHashes": [],
+        "maxDataClass": "local-only"
+      },
+      "manifestHash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "destKind": "backup:local_disk",
+      "isRemote": false,
+      "remoteReason": "local non-synced filesystem",
+      "createdNewIdentity": false,
+      "createdNewKey": false,
+      "recipientPublicKey": "age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p",
+      "auditId": "01JF9Z0013AD00000000000001",
+      "verified": false
+    }
+  }
+}

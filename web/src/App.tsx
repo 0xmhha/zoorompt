@@ -1,26 +1,52 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import { ApiError, apiClient } from "./api/client";
+import { ApiError, apiClient, type GraderSpecInput } from "./api/client";
 import type {
+  AnalysisDTO,
   AuditEntryDTO,
+  BackupConfigDTO,
   BlindPairDTO,
+  CandidateFixDTO,
   CaseDTO,
   CatalogPluginDTO,
+  ClaimDTO,
+  DataClass,
+  DivergenceReportDTO,
   DoctorCheckDTO,
+  EnvironmentDTO,
+  ExperimentDetailDTO,
+  FixSecurityFindingDTO,
+  GuideComposeResponseDTO,
+  GuideEntryDTO,
+  HistorySearchItemDTO,
   InstalledPluginDTO,
+  LensDefinitionDTO,
   PluginScanReportDTO,
   ReleaseDTO,
+  ReviewDTO,
+  RuleEvidenceSummaryDTO,
+  RunDetailDTO,
   RunnerInfoDTO,
   ScenarioDTO,
   SecretStatusItem,
-  VersionDTO,
+  StructuralDiagnosticDTO,
+  SyncConfigDTO,
   WorkshopDTO,
 } from "./api/schemas";
 import { ZooromptWSClient, buildLocalWSUrl } from "./api/ws";
 import { BottomTelemetryStrip } from "./components/BottomTelemetryStrip";
 import { BrandLockup } from "./components/BrandMark";
 import { CommandPalette } from "./components/CommandPalette";
+import {
+  ConfirmConsentModal,
+  CreateProjectModal,
+  ImportVersionModal,
+  type PendingConsentPrompt,
+} from "./components/ProjectModals";
 import { RightInspector } from "./components/RightInspector";
-import { SecondaryExplorer } from "./components/SecondaryExplorer";
+import {
+  SecondaryExplorer,
+  type HistorySearchQuery,
+} from "./components/SecondaryExplorer";
 import { TopBar } from "./components/TopBar";
 import { UnifiedNavRail } from "./components/UnifiedNavRail";
 import {
@@ -28,42 +54,24 @@ import {
   createInitialBootState,
   isWorkspaceAuthorized,
 } from "./state/bootReducer";
-import {
-  DEMO_AUDIT_LOG,
-  DEMO_BLIND_PAIR,
-  DEMO_CASES,
-  DEMO_CATALOG,
-  DEMO_CLAIMS,
-  DEMO_CONTEXT_LEDGER,
-  DEMO_DIAGNOSTICS,
-  DEMO_DOCTOR_CHECKS,
-  DEMO_EXPERIMENTS,
-  DEMO_HISTORY_SEARCH,
-  DEMO_PLUGINS,
-  DEMO_PROJECTS,
-  DEMO_RELEASES,
-  DEMO_REVIEW_FINDINGS,
-  DEMO_RULE_EVIDENCE,
-  DEMO_RUNNERS,
-  DEMO_SCAN_REPORT,
-  DEMO_SCENARIOS,
-  DEMO_SECRETS_STATUS,
-  DEMO_SYNCED_DIFF,
-  DEMO_TIMELINE,
-  DEMO_UI_CARDS,
-  DEMO_VERSIONS,
-  DEMO_WORKSHOPS,
-} from "./state/demoFixtures";
+import { V1_CONTENT, V2_CONTENT } from "./state/demoFixtures";
 import {
   createInitialWorkspaceState,
   workspaceReducer,
   type NavDestination,
 } from "./state/workspaceReducer";
+import { applyLSPTextEdits, parsePromptRef } from "./utils/textEdits";
 import { BlindVoteModal } from "./views/BlindVoteModal";
 import { EditorPlaygroundView } from "./views/EditorPlaygroundView";
-import { PluginsGuardView } from "./views/PluginsGuardView";
+import {
+  PluginsGuardView,
+  type PluginInvokeMethod,
+} from "./views/PluginsGuardView";
 import { PublishView } from "./views/PublishView";
-import { SettingsSecurityView } from "./views/SettingsSecurityView";
+import {
+  SettingsSecurityView,
+  type AuditFilterInput,
+} from "./views/SettingsSecurityView";
 import { SyncedDiffTimelineView } from "./views/SyncedDiffTimelineView";
 import { TutorialsView } from "./views/TutorialsView";
 
@@ -71,15 +79,13 @@ export interface AppProps {
   initialAuthCode: string | null;
 }
 
-function makeLocalHash(seed: string): string {
-  // Deterministic 64-hex placeholder for local optimistic preview when offline
-  let acc = 0x811c9dc5;
-  for (let i = 0; i < seed.length; i++) {
-    acc ^= seed.charCodeAt(i);
-    acc = Math.imul(acc, 0x01000193);
-  }
-  const hex = (acc >>> 0).toString(16).padStart(8, "0");
-  return hex.repeat(8);
+function triggerBlobDownload(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
 }
 
 export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
@@ -94,32 +100,90 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     createInitialWorkspaceState,
   );
 
-  // Domain side-states hydrated after auth_ok (never fetched before ready)
-  const [cases, setCases] = useState<CaseDTO[]>(DEMO_CASES);
-  const [scenarios, setScenarios] = useState<ScenarioDTO[]>(DEMO_SCENARIOS);
-  const [historyItems, setHistoryItems] = useState(DEMO_HISTORY_SEARCH);
-  const [blindPair, setBlindPair] = useState<BlindPairDTO | null>(DEMO_BLIND_PAIR);
-  const [installedPlugins, setInstalledPlugins] =
-    useState<InstalledPluginDTO[]>(DEMO_PLUGINS);
-  const [catalogPlugins, setCatalogPlugins] =
-    useState<CatalogPluginDTO[]>(DEMO_CATALOG);
-  const [scanReport, setScanReport] = useState<PluginScanReportDTO | null>(
-    DEMO_SCAN_REPORT,
+  // Domain states — ALL initialized empty (ZERO silent DEMO_* fallbacks!)
+  const [projectLoading, setProjectLoading] = useState(false);
+  const [diffLoading, setDiffLoading] = useState(false);
+  const [diffError, setDiffError] = useState<string | null>(null);
+  const [diffReloadToken, setDiffReloadToken] = useState(0);
+
+  const [cases, setCases] = useState<CaseDTO[]>([]);
+  const [scenarios, setScenarios] = useState<ScenarioDTO[]>([]);
+  const [historyItems, setHistoryItems] = useState<HistorySearchItemDTO[]>([]);
+  const [historySearching, setHistorySearching] = useState(false);
+
+  const [experimentDetail, setExperimentDetail] =
+    useState<ExperimentDetailDTO | null>(null);
+  const [divergenceReport, setDivergenceReport] =
+    useState<DivergenceReportDTO | null>(null);
+  const [activeRunDetail, setActiveRunDetail] = useState<RunDetailDTO | null>(
+    null,
   );
-  const [ruleEvidence, setRuleEvidence] = useState(DEMO_RULE_EVIDENCE);
-  const [releases, setReleases] = useState<ReleaseDTO[]>(DEMO_RELEASES);
-  const [workshops, setWorkshops] = useState<WorkshopDTO[]>(DEMO_WORKSHOPS);
-  const [runners, setRunners] = useState<RunnerInfoDTO[]>(DEMO_RUNNERS);
-  const [secretsStatus, setSecretsStatus] =
-    useState<SecretStatusItem[]>(DEMO_SECRETS_STATUS);
-  const [doctorChecks, setDoctorChecks] =
-    useState<DoctorCheckDTO[]>(DEMO_DOCTOR_CHECKS);
-  const [auditLog, setAuditLog] = useState<AuditEntryDTO[]>(DEMO_AUDIT_LOG);
+
+  const [guides, setGuides] = useState<GuideEntryDTO[]>([]);
+  const [composedGuides, setComposedGuides] =
+    useState<GuideComposeResponseDTO | null>(null);
+  const [reviews, setReviews] = useState<ReviewDTO[]>([]);
+  const [lenses, setLenses] = useState<LensDefinitionDTO[]>([]);
+  const [analyses, setAnalyses] = useState<AnalysisDTO[]>([]);
+  const [claims, setClaims] = useState<ClaimDTO[]>([]);
+
+  const [blindPair, setBlindPair] = useState<BlindPairDTO | null>(null);
+  const [blindLoading, setBlindLoading] = useState(false);
+  const [blindSubmitting, setBlindSubmitting] = useState(false);
+  const [blindEmptyMessage, setBlindEmptyMessage] = useState<string | null>(null);
+  const [blindError, setBlindError] = useState<string | null>(null);
+  const [blindVotesCount, setBlindVotesCount] = useState(0);
+
+  const [installedPlugins, setInstalledPlugins] = useState<
+    InstalledPluginDTO[]
+  >([]);
+  const [catalogPlugins, setCatalogPlugins] = useState<CatalogPluginDTO[]>([]);
+  const [scanReport, setScanReport] = useState<PluginScanReportDTO | null>(null);
+  const [ruleEvidence, setRuleEvidence] =
+    useState<RuleEvidenceSummaryDTO | null>(null);
+  const [releases, setReleases] = useState<ReleaseDTO[]>([]);
+  const [workshops, setWorkshops] = useState<WorkshopDTO[]>([]);
+  const [runners, setRunners] = useState<RunnerInfoDTO[]>([]);
+  const [environments, setEnvironments] = useState<EnvironmentDTO[]>([]);
+  const [secretsStatus, setSecretsStatus] = useState<SecretStatusItem[]>([]);
+  const [doctorChecks, setDoctorChecks] = useState<DoctorCheckDTO[]>([]);
+  const [auditLog, setAuditLog] = useState<AuditEntryDTO[]>([]);
+  const [backupConfig, setBackupConfig] = useState<BackupConfigDTO | null>(null);
+  const [syncConfig, setSyncConfig] = useState<SyncConfigDTO | null>(null);
+
+  // Modals & cross-pane interactive helpers
+  const [createProjectOpen, setCreateProjectOpen] = useState(false);
+  const [createProjectBusy, setCreateProjectBusy] = useState(false);
+  const [createProjectError, setCreateProjectError] = useState<string | null>(
+    null,
+  );
+
+  const [importVersionOpen, setImportVersionOpen] = useState(false);
+  const [importVersionBusy, setImportVersionBusy] = useState(false);
+  const [importVersionError, setImportVersionError] = useState<string | null>(
+    null,
+  );
+  const [importDiagnostics, setImportDiagnostics] = useState<
+    StructuralDiagnosticDTO[]
+  >([]);
+  const [importExcludedPaths, setImportExcludedPaths] = useState<string[]>([]);
+
+  const [pendingConsent, setPendingConsent] =
+    useState<PendingConsentPrompt | null>(null);
+  const [consentBusy, setConsentBusy] = useState(false);
+
+  const [preloadedPlaygroundPrompt, setPreloadedPlaygroundPrompt] = useState<
+    string | undefined
+  >(undefined);
+  const [preloadedScenarioId, setPreloadedScenarioId] = useState<string | null>(
+    null,
+  );
 
   const wsClientRef = useRef<ZooromptWSClient | null>(null);
   const authCodeConsumedRef = useRef(false);
+  const authorized = isWorkspaceAuthorized(bootState);
 
-  // Sync theme override attribute on <html> (auto leaves prefers-color-scheme in charge)
+  // Sync theme override attribute on <html>
   useEffect(() => {
     const root = document.documentElement;
     if (ws.theme === "auto") {
@@ -129,155 +193,143 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     }
   }, [ws.theme]);
 
-  const hydrateWorkspaceFromServer = useCallback(async () => {
-    try {
-      const [healthRes, projectsRes] = await Promise.all([
-        apiClient.getHealth(),
-        apiClient.listProjects(),
-      ]);
-      dispatch({ type: "SET_CAPABILITIES", capabilities: healthRes.capabilities });
-      setDoctorChecks(healthRes.doctorChecks);
+  const showToast = useCallback(
+    (kind: "info" | "warn" | "fail" | "pass", text: string) => {
+      dispatch({ type: "SET_TOAST", toast: { kind, text } });
+    },
+    [],
+  );
 
-      const projects =
-        projectsRes.items.length > 0 ? projectsRes.items : DEMO_PROJECTS;
-      const activeProjectId = projects[0]?.id ?? null;
-
-      if (activeProjectId && projectsRes.items.length > 0) {
-        const [versRes, expsRes, casesRes, scenRes, relsRes] =
-          await Promise.allSettled([
-            apiClient.listVersions(activeProjectId),
-            apiClient.listExperiments(activeProjectId),
-            apiClient.listCases(activeProjectId),
-            apiClient.listScenarios(activeProjectId),
-            apiClient.listReleases(activeProjectId),
-          ]);
-
-        const versions =
-          versRes.status === "fulfilled" ? versRes.value.items : [];
-        const experiments =
-          expsRes.status === "fulfilled" ? expsRes.value.items : [];
-        if (casesRes.status === "fulfilled") setCases(casesRes.value.items);
-        if (scenRes.status === "fulfilled") setScenarios(scenRes.value.items);
-        if (relsRes.status === "fulfilled") setReleases(relsRes.value.items);
-
-        let syncedDiff = null;
-        if (versions.length >= 2) {
-          try {
-            syncedDiff = await apiClient.getSyncedDiff({
-              aVersionId: versions[0].id,
-              bVersionId: versions[versions.length - 1].id,
-              experimentId: experiments[0]?.id,
-            });
-          } catch {
-            syncedDiff = null;
-          }
-        }
-
-        dispatch({
-          type: "HYDRATE_PROJECT_CONTEXT",
-          projects,
-          activeProjectId,
-          versions,
-          experiments,
-          syncedDiff,
-        });
-      } else {
-        dispatch({
-          type: "HYDRATE_PROJECT_CONTEXT",
-          projects: DEMO_PROJECTS,
-          activeProjectId: DEMO_PROJECTS[0].id,
-          versions: DEMO_VERSIONS,
-          experiments: DEMO_EXPERIMENTS,
-          syncedDiff: DEMO_SYNCED_DIFF,
-          timeline: DEMO_TIMELINE,
-          contextLedger: DEMO_CONTEXT_LEDGER,
-          diagnostics: DEMO_DIAGNOSTICS,
-          uiCards: DEMO_UI_CARDS,
-        });
+  const handleApiError = useCallback(
+    (err: unknown, contextLabel: string) => {
+      if (err instanceof ApiError) {
+        const prefix = err.status
+          ? `${err.status} ${err.code}`
+          : err.code;
+        showToast("fail", `${contextLabel} — ${prefix}: ${err.message}`);
+        return;
       }
+      const msg = err instanceof Error ? err.message : "Unexpected error";
+      showToast("fail", `${contextLabel}: ${msg}`);
+    },
+    [showToast],
+  );
 
-      const [runRes, secRes, audRes, plgRes, catRes, tutRes] =
-        await Promise.allSettled([
-          apiClient.listRunners(),
-          apiClient.getSecretsStatus(),
-          apiClient.listAudit(50),
-          apiClient.listPlugins(),
-          apiClient.listPluginCatalog(),
-          apiClient.listTutorials(),
-        ]);
-      if (runRes.status === "fulfilled") setRunners(runRes.value.items);
-      if (secRes.status === "fulfilled") setSecretsStatus(secRes.value.providers);
-      if (audRes.status === "fulfilled") setAuditLog(audRes.value.items);
-      if (plgRes.status === "fulfilled") setInstalledPlugins(plgRes.value.items);
-      if (catRes.status === "fulfilled") setCatalogPlugins(catRes.value.items);
-      if (tutRes.status === "fulfilled" && tutRes.value.items.length > 0) {
-        setWorkshops(tutRes.value.items);
-      }
-    } catch {
-      // Fallback gracefully to synthetic preview fixtures (N-07 compliant)
+  const refreshSystemState = useCallback(async () => {
+    const [
+      healthRes,
+      projectsRes,
+      runRes,
+      envRes,
+      secRes,
+      audRes,
+      plgRes,
+      catRes,
+      tutRes,
+      guidesRes,
+      lensesRes,
+      bakCfgRes,
+      syncCfgRes,
+    ] = await Promise.allSettled([
+      apiClient.getHealth(),
+      apiClient.listProjects({ limit: 100 }),
+      apiClient.listRunners({ limit: 100 }),
+      apiClient.listEnvironments({ limit: 50 }),
+      apiClient.getSecretsStatus(),
+      apiClient.listAudit({ limit: 50 }),
+      apiClient.listPlugins({ limit: 100 }),
+      apiClient.listPluginCatalog({ limit: 100 }),
+      apiClient.listTutorials({ limit: 100 }),
+      apiClient.listGuides({ limit: 100 }),
+      apiClient.listLenses({ limit: 100 }),
+      apiClient.getBackupConfig(),
+      apiClient.getSyncConfig(),
+    ]);
+
+    if (healthRes.status === "fulfilled") {
       dispatch({
-        type: "HYDRATE_PROJECT_CONTEXT",
-        projects: DEMO_PROJECTS,
-        activeProjectId: DEMO_PROJECTS[0].id,
-        versions: DEMO_VERSIONS,
-        experiments: DEMO_EXPERIMENTS,
-        syncedDiff: DEMO_SYNCED_DIFF,
-        timeline: DEMO_TIMELINE,
-        contextLedger: DEMO_CONTEXT_LEDGER,
-        diagnostics: DEMO_DIAGNOSTICS,
-        uiCards: DEMO_UI_CARDS,
+        type: "SET_CAPABILITIES",
+        capabilities: healthRes.value.capabilities,
+      });
+      setDoctorChecks(healthRes.value.doctorChecks);
+    }
+    if (runRes.status === "fulfilled") setRunners(runRes.value.items);
+    if (envRes.status === "fulfilled") setEnvironments(envRes.value.items);
+    if (secRes.status === "fulfilled") {
+      setSecretsStatus(secRes.value.providers);
+      dispatch({
+        type: "SET_SECRETS_STATUS",
+        secretsStatus: secRes.value.providers,
       });
     }
-  }, []);
+    if (audRes.status === "fulfilled") {
+      setAuditLog(audRes.value.items);
+      const maxSeq = audRes.value.items.reduce(
+        (m, row) => Math.max(m, row.seq),
+        audRes.value.items.length,
+      );
+      dispatch({ type: "SET_AUDIT_COUNT", count: maxSeq });
+    }
+    if (plgRes.status === "fulfilled") setInstalledPlugins(plgRes.value.items);
+    if (catRes.status === "fulfilled") setCatalogPlugins(catRes.value.items);
+    if (tutRes.status === "fulfilled") setWorkshops(tutRes.value.items);
+    if (guidesRes.status === "fulfilled") setGuides(guidesRes.value.items);
+    if (lensesRes.status === "fulfilled") setLenses(lensesRes.value.items);
+    if (bakCfgRes.status === "fulfilled") setBackupConfig(bakCfgRes.value);
+    if (syncCfgRes.status === "fulfilled") setSyncConfig(syncCfgRes.value);
+
+    if (projectsRes.status === "fulfilled") {
+      const list = projectsRes.value.items;
+      dispatch({ type: "SET_PROJECTS", projects: list });
+      if (list.length > 0) {
+        dispatch({ type: "SELECT_PROJECT", projectId: list[0].id });
+      }
+    } else {
+      handleApiError(projectsRes.reason, "Failed to load projects");
+    }
+  }, [handleApiError]);
 
   // Boot & Auth State Machine (D-18, RT-01)
-  useEffect(() => {
-    if (authCodeConsumedRef.current) return;
-    authCodeConsumedRef.current = true;
+  const startBootstrap = useCallback(
+    async (codeToExchange: string | null) => {
+      const connectWebSocket = (ticket: string) => {
+        wsClientRef.current?.close();
+        const client = new ZooromptWSClient({
+          wsUrl: buildLocalWSUrl(window.location),
+          fetchFreshTicket: async () => {
+            const res = await apiClient.issueWSTicket();
+            return res.wsTicket;
+          },
+          onStateChange: (wsState) => {
+            dispatch({ type: "SET_WS_STATE", wsState });
+            if (wsState === "reconnecting") {
+              bootDispatch({
+                type: "WS_DISCONNECTED",
+                lastSeq: client.currentLastSeq,
+              });
+            }
+          },
+          onResyncRequired: () => {
+            void refreshSystemState();
+          },
+          onEvent: (event) => {
+            if (event.type === "auth_ok") {
+              bootDispatch({
+                type: "WS_AUTH_OK",
+                sessionId: event.payload.sessionId,
+              });
+            }
+            dispatch({ type: "WS_EVENT_RECEIVED", event });
+          },
+        });
+        wsClientRef.current = client;
+        client.connect(ticket);
+      };
 
-    let cancelled = false;
-
-    const connectWebSocket = (ticket: string) => {
-      const client = new ZooromptWSClient({
-        wsUrl: buildLocalWSUrl(window.location),
-        fetchFreshTicket: async () => {
-          const res = await apiClient.requestWSTicket();
-          return res.wsTicket;
-        },
-        onStateChange: (wsState) => {
-          if (cancelled) return;
-          dispatch({ type: "SET_WS_STATE", wsState });
-          if (wsState === "reconnecting") {
-            bootDispatch({
-              type: "WS_DISCONNECTED",
-              lastSeq: client.currentLastSeq,
-            });
-          }
-        },
-        onResyncRequired: () => {
-          void hydrateWorkspaceFromServer();
-        },
-        onEvent: (event) => {
-          if (cancelled) return;
-          if (event.type === "auth_ok") {
-            bootDispatch({
-              type: "WS_AUTH_OK",
-              sessionId: event.payload.sessionId,
-            });
-          }
-          dispatch({ type: "WS_EVENT_RECEIVED", event });
-        },
-      });
-      wsClientRef.current = client;
-      client.connect(ticket);
-    };
-
-    const runBootstrap = async () => {
       try {
-        if (initialAuthCode) {
+        if (codeToExchange) {
           bootDispatch({ type: "START_EXCHANGE" });
-          const exchanged = await apiClient.exchangeAuthCode(initialAuthCode);
-          if (cancelled) return;
+          const exchanged = await apiClient.exchangeAuthCode(codeToExchange);
           dispatch({
             type: "SET_CAPABILITIES",
             capabilities: exchanged.capabilities,
@@ -292,10 +344,9 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         } else {
           bootDispatch({ type: "RESUME_EXISTING_COOKIE" });
           const [ticketRes, healthRes] = await Promise.all([
-            apiClient.requestWSTicket(),
+            apiClient.issueWSTicket(),
             apiClient.getHealth(),
           ]);
-          if (cancelled) return;
           dispatch({
             type: "SET_CAPABILITIES",
             capabilities: healthRes.capabilities,
@@ -310,7 +361,6 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
           connectWebSocket(ticketRes.wsTicket);
         }
       } catch (err) {
-        if (cancelled) return;
         if (err instanceof ApiError) {
           bootDispatch({
             type: "AUTH_FAILED",
@@ -327,67 +377,273 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
           });
         }
       }
-    };
+    },
+    [refreshSystemState],
+  );
 
-    void runBootstrap();
-
+  useEffect(() => {
+    if (authCodeConsumedRef.current) return;
+    authCodeConsumedRef.current = true;
+    void startBootstrap(initialAuthCode);
     return () => {
-      cancelled = true;
       wsClientRef.current?.close();
       wsClientRef.current = null;
     };
-  }, [initialAuthCode, hydrateWorkspaceFromServer]);
+  }, [initialAuthCode, startBootstrap]);
 
-  // Hydrate workspace ONLY after bootState reaches ready (D-18)
+  // Initial system hydration ONLY after bootState reaches ready (D-18)
   const hydratedOnceRef = useRef(false);
   useEffect(() => {
     if (bootState.status === "ready" && !hydratedOnceRef.current) {
       hydratedOnceRef.current = true;
-      if (bootState.serverVersion === "0.1.0-preview") {
-        dispatch({
-          type: "HYDRATE_PROJECT_CONTEXT",
-          projects: DEMO_PROJECTS,
-          activeProjectId: DEMO_PROJECTS[0].id,
-          versions: DEMO_VERSIONS,
-          experiments: DEMO_EXPERIMENTS,
-          syncedDiff: DEMO_SYNCED_DIFF,
-          timeline: DEMO_TIMELINE,
-          contextLedger: DEMO_CONTEXT_LEDGER,
-          diagnostics: DEMO_DIAGNOSTICS,
-          uiCards: DEMO_UI_CARDS,
-        });
-      } else {
-        void hydrateWorkspaceFromServer();
-      }
+      void refreshSystemState();
     }
-  }, [bootState, hydrateWorkspaceFromServer]);
+  }, [bootState.status, refreshSystemState]);
 
-  const handleApiError = useCallback((err: unknown, fallback: string) => {
-    if (err instanceof ApiError) {
-      const prefix = err.isConflict
-        ? `409 ${err.code}`
-        : err.isForbidden
-          ? `403 ${err.code}`
-          : `${err.status || ""} ${err.code}`.trim();
-      dispatch({
-        type: "SET_TOAST",
-        toast: { kind: "fail", text: `${prefix}: ${err.message}` },
-      });
+  // Reactive Project Loader: re-fetch versions, cases, scenarios, experiments, releases, claims, history
+  useEffect(() => {
+    if (!authorized || !ws.activeProjectId) {
+      setCases([]);
+      setScenarios([]);
+      setReleases([]);
+      setClaims([]);
+      setReviews([]);
+      setAnalyses([]);
+      setExperimentDetail(null);
+      setDivergenceReport(null);
+      setActiveRunDetail(null);
       return;
     }
-    dispatch({ type: "SET_TOAST", toast: { kind: "warn", text: fallback } });
-  }, []);
+
+    const projectId = ws.activeProjectId;
+    let cancelled = false;
+    setProjectLoading(true);
+
+    void Promise.allSettled([
+      apiClient.listVersions(projectId, { limit: 100 }),
+      apiClient.listExperiments(projectId, { limit: 100 }),
+      apiClient.listCases(projectId, { limit: 100 }),
+      apiClient.listScenarios(projectId, { limit: 100 }),
+      apiClient.listReleases(projectId, { limit: 100 }),
+      apiClient.listClaims(projectId, { limit: 100 }),
+      apiClient.searchHistory({ projectId, limit: 30 }),
+    ]).then(
+      ([
+        versRes,
+        expsRes,
+        casesRes,
+        scenRes,
+        relsRes,
+        claimsRes,
+        histRes,
+      ]) => {
+        if (cancelled) return;
+        setProjectLoading(false);
+
+        const versions =
+          versRes.status === "fulfilled" ? versRes.value.items : [];
+        const experiments =
+          expsRes.status === "fulfilled" ? expsRes.value.items : [];
+
+        setCases(casesRes.status === "fulfilled" ? casesRes.value.items : []);
+        setScenarios(scenRes.status === "fulfilled" ? scenRes.value.items : []);
+        setReleases(relsRes.status === "fulfilled" ? relsRes.value.items : []);
+        setClaims(claimsRes.status === "fulfilled" ? claimsRes.value.items : []);
+        setHistoryItems(
+          histRes.status === "fulfilled" ? histRes.value.items : [],
+        );
+
+        dispatch({
+          type: "HYDRATE_PROJECT_CONTEXT",
+          projects: ws.projects,
+          activeProjectId: projectId,
+          versions,
+          experiments,
+        });
+      },
+    );
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authorized, ws.activeProjectId]);
+
+  // Reactive Reviews Loader whenever activeProjectId or activeVersionId changes
+  useEffect(() => {
+    if (!authorized || !ws.activeProjectId || !ws.activeVersionId) {
+      setReviews([]);
+      return;
+    }
+    let cancelled = false;
+    void apiClient
+      .listReviews(ws.activeProjectId, ws.activeVersionId, { limit: 50 })
+      .then((res) => {
+        if (!cancelled) setReviews(res.items);
+      })
+      .catch(() => {
+        if (!cancelled) setReviews([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authorized, ws.activeProjectId, ws.activeVersionId]);
+
+  // Reactive Synced Diff Loader whenever compareVersionId, activeVersionId, or activeExperimentId changes
+  useEffect(() => {
+    if (!authorized) return;
+    const aId = ws.compareVersionId;
+    const bId = ws.activeVersionId;
+    if (!aId || !bId || aId === bId) {
+      dispatch({ type: "SET_SYNCED_DIFF", syncedDiff: null });
+      setDiffError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setDiffLoading(true);
+    setDiffError(null);
+
+    void apiClient
+      .getSyncedDiff({
+        aVersionId: aId,
+        bVersionId: bId,
+        experimentId: ws.activeExperimentId ?? undefined,
+      })
+      .then((bundle) => {
+        if (cancelled) return;
+        dispatch({ type: "SET_SYNCED_DIFF", syncedDiff: bundle });
+        setDiffLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setDiffLoading(false);
+        setDiffError(
+          err instanceof Error
+            ? err.message
+            : "Failed to load synchronized diff bundle.",
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authorized,
+    ws.compareVersionId,
+    ws.activeVersionId,
+    ws.activeExperimentId,
+    diffReloadToken,
+  ]);
+
+  // Reactive Experiment Detail, Divergence & Analyses Loader whenever activeExperimentId changes
+  useEffect(() => {
+    if (!authorized || !ws.activeExperimentId) {
+      setExperimentDetail(null);
+      setDivergenceReport(null);
+      setAnalyses([]);
+      return;
+    }
+    const expId = ws.activeExperimentId;
+    let cancelled = false;
+
+    void Promise.allSettled([
+      apiClient.getExperiment(expId),
+      apiClient.listAnalyses(expId, { limit: 50 }),
+    ]).then(([detailRes, anaRes]) => {
+      if (cancelled) return;
+      if (anaRes.status === "fulfilled") {
+        setAnalyses(anaRes.value.items);
+      } else {
+        setAnalyses([]);
+      }
+      if (detailRes.status === "fulfilled") {
+        const detail = detailRes.value;
+        setExperimentDetail(detail);
+
+        const armARun = detail.runs.find((r) => r.arm === "A");
+        const armBRun = detail.runs.find(
+          (r) =>
+            r.arm === "B" &&
+            (!armARun || (r.caseId === armARun.caseId && r.repeat === armARun.repeat)),
+        );
+        if (armARun && armBRun) {
+          void apiClient
+            .getRunDivergence(armARun.id, armBRun.id)
+            .then((div) => {
+              if (!cancelled) setDivergenceReport(div);
+            })
+            .catch(() => {
+              if (!cancelled) setDivergenceReport(null);
+            });
+        } else {
+          setDivergenceReport(null);
+        }
+
+        const firstRun = armBRun ?? armARun ?? detail.runs[0];
+        if (firstRun) {
+          dispatch({ type: "SELECT_RUN", runId: firstRun.id });
+        }
+      } else {
+        setExperimentDetail(null);
+        setDivergenceReport(null);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authorized, ws.activeExperimentId]);
+
+  // Reactive Run Detail, Timeline & Context Loader whenever activeRunId changes
+  useEffect(() => {
+    if (!authorized || !ws.activeRunId) {
+      setActiveRunDetail(null);
+      dispatch({ type: "SET_ACTIVE_TIMELINE", timeline: null });
+      dispatch({ type: "SET_ACTIVE_CONTEXT_LEDGER", contextLedger: null });
+      return;
+    }
+    const runId = ws.activeRunId;
+    let cancelled = false;
+
+    void Promise.allSettled([
+      apiClient.getRun(runId),
+      apiClient.getRunTimeline(runId),
+      apiClient.getRunContext(runId),
+    ]).then(([runRes, tlRes, ctxRes]) => {
+      if (cancelled) return;
+      setActiveRunDetail(runRes.status === "fulfilled" ? runRes.value : null);
+      dispatch({
+        type: "SET_ACTIVE_TIMELINE",
+        timeline: tlRes.status === "fulfilled" ? tlRes.value : null,
+      });
+      dispatch({
+        type: "SET_ACTIVE_CONTEXT_LEDGER",
+        contextLedger: ctxRes.status === "fulfilled" ? ctxRes.value : null,
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authorized, ws.activeRunId]);
 
   const handleEmergencyStop = useCallback(() => {
     dispatch({ type: "EMERGENCY_STOP_TRIGGERED" });
-    void apiClient.emergencyStopAll().catch(() => {
-      // Already surfaced in local telemetry bar
-    });
-  }, []);
+    void apiClient
+      .emergencyStop()
+      .then((res) => {
+        showToast(
+          "warn",
+          `Emergency Stop complete (${res.stoppedCount} active slot(s) terminated).`,
+        );
+      })
+      .catch((err) => handleApiError(err, "Emergency Stop failed"));
+  }, [showToast, handleApiError]);
 
   // Global keyboard shortcuts (⌘1-⌘6, ⌘,, ⌘\, ⌘B, ⌘I, ⌘K, ⌘.)
   useEffect(() => {
-    if (!isWorkspaceAuthorized(bootState)) return;
+    if (!authorized) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
@@ -422,10 +678,10 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [bootState, ws.commandPaletteOpen, handleEmergencyStop]);
+  }, [authorized, ws.commandPaletteOpen, handleEmergencyStop]);
 
   // Boot Gate (Zero project/run API calls until ready)
-  if (!isWorkspaceAuthorized(bootState)) {
+  if (!authorized) {
     return (
       <main className="boot-gate" data-testid="boot-gate">
         <div className="boot-card">
@@ -434,7 +690,8 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
             <>
               <h1 className="type-title">Local Session Authentication Required</h1>
               <p className="prose">
-                <span className="mono">{bootState.code}</span>: {bootState.message}
+                <span className="mono">{bootState.code}</span>:{" "}
+                {bootState.message}
               </p>
               <p className="type-micro muted">
                 Launch <span className="mono">zoorompt serve</span> from your
@@ -445,28 +702,16 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
                 <button
                   type="button"
                   className="btn btn-primary"
-                  onClick={() =>
-                    bootDispatch({
-                      type: "ENTER_LOCAL_PREVIEW",
-                      capabilities: {
-                        redactorInstalled: false,
-                        localModelsAvailable: true,
-                        keychainAvailable: false,
-                        offlineMode: true,
-                      },
-                    })
-                  }
+                  onClick={() => void startBootstrap(null)}
                 >
-                  <span>Open Offline Synthetic Preview (INF-14)</span>
+                  <span>Retry Local Session</span>
                 </button>
               </div>
             </>
           ) : (
             <>
               <h1 className="type-title">Establishing Local Session</h1>
-              <p className="prose mono">
-                state: {bootState.status}
-              </p>
+              <p className="prose mono">state: {bootState.status}</p>
               <p className="type-micro muted">
                 Exchanging single-use fragment token for HttpOnly cookie and
                 authenticating local WebSocket stream...
@@ -479,110 +724,362 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
   }
 
   const activeProject =
-    ws.projects.find((p) => p.id === ws.activeProjectId) ?? ws.projects[0] ?? null;
+    ws.projects.find((p) => p.id === ws.activeProjectId) ?? null;
   const activeVersion =
     ws.versions.find((v) => v.id === ws.activeVersionId) ??
     ws.versions[ws.versions.length - 1] ??
     null;
 
-  const handleSaveChildVersion = (
-    label: string,
-    content: string,
-    originKind: "edit" | "fix",
-  ) => {
-    const projectId = activeProject?.id ?? DEMO_PROJECTS[0].id;
-    const parentId = activeVersion?.id ?? null;
-    void apiClient
-      .saveVersion(projectId, {
-        parentVersionId: parentId,
-        label,
-        originKind,
-        files: [{ path: ws.activeFilePath, content }],
-      })
-      .then((saved) => {
-        dispatch({ type: "APPEND_VERSION", version: saved });
-        dispatch({
-          type: "SET_TOAST",
-          toast: {
-            kind: "pass",
-            text: `Saved immutable child version ${saved.id.slice(0, 8)} (${label}).`,
+  // ---- Project Creation with D-10b 409 Consent Modal ----
+  const executeCreateProject = async (input: {
+    name: string;
+    dataClass: DataClass;
+    confirmRemoteBackup?: boolean;
+  }) => {
+    setCreateProjectBusy(true);
+    setCreateProjectError(null);
+    try {
+      const created = await apiClient.createProject(input);
+      dispatch({ type: "APPEND_PROJECT", project: created });
+      setCreateProjectOpen(false);
+      setPendingConsent(null);
+      showToast(
+        "pass",
+        `Created project '${created.name}' (${created.dataClass}).`,
+      );
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        err.status === 409 &&
+        err.code === "REMOTE_BACKUP_CONSENT_REQUIRED"
+      ) {
+        setPendingConsent({
+          kind: "remote_backup",
+          title: "Remote Backup Consent Required (D-10b)",
+          message: err.message,
+          details: err.details,
+          confirmLabel: "Confirm & Create local-only Project",
+          onConfirm: async () => {
+            setConsentBusy(true);
+            try {
+              await executeCreateProject({
+                ...input,
+                confirmRemoteBackup: true,
+              });
+            } finally {
+              setConsentBusy(false);
+            }
           },
         });
-      })
-      .catch((err) => {
-        if (err instanceof ApiError && (err.isConflict || err.isForbidden)) {
-          handleApiError(err, "Could not save child version.");
-          return;
-        }
-        // Optimistic local preview append when running without backend
-        const syntheticId = makeLocalHash(`${parentId ?? "root"}:${label}:${content}`);
-        const synthetic: VersionDTO = {
-          id: syntheticId,
-          kind: activeVersion?.kind ?? "skill",
-          manifestBlob: syntheticId,
-          effectiveDataClass: activeProject?.dataClass ?? "local-only",
-          lineage: [
-            {
-              id: "01JF9Z0003LNG0000000000099",
-              projectId,
-              versionId: syntheticId,
-              parentVersionId: parentId,
-              label,
-              originKind,
-              originId: originKind,
-              createdAt: new Date().toISOString(),
-            },
-          ],
-          floors: [],
-          files: [
-            {
-              path: ws.activeFilePath,
-              mode: "0644",
-              blobHash: syntheticId,
-              sizeBytes: content.length,
-              content,
-            },
-          ],
-          createdAt: new Date().toISOString(),
-        };
-        dispatch({ type: "APPEND_VERSION", version: synthetic });
-        dispatch({
-          type: "SET_TOAST",
-          toast: {
-            kind: "pass",
-            text: `Created immutable child version ${syntheticId.slice(0, 8)} (${label}).`,
-          },
-        });
+        return;
+      }
+      const msg =
+        err instanceof Error ? err.message : "Failed to create project";
+      setCreateProjectError(msg);
+      handleApiError(err, "Create project failed");
+    } finally {
+      setCreateProjectBusy(false);
+    }
+  };
+
+  // Explicit user-initiated "Load Sample Project" -> calls REAL backend endpoints!
+  const handleLoadSampleProject = async () => {
+    try {
+      const proj = await apiClient.createProject({
+        name: "sample-chart-skill",
+        dataClass: "shareable",
       });
+      const v1 = await apiClient.saveVersion(proj.id, {
+        kind: "skill",
+        parentVersionId: null,
+        label: "v1-baseline",
+        originKind: "import",
+        files: [{ path: "SKILL.md", content: V1_CONTENT }],
+      });
+      await apiClient.saveVersion(proj.id, {
+        kind: "skill",
+        parentVersionId: v1.id,
+        label: "v2-strict-stdlib",
+        originKind: "edit",
+        files: [{ path: "SKILL.md", content: V2_CONTENT }],
+      });
+      await apiClient.createCase(proj.id, {
+        name: "quarterly-revenue-chart",
+        message:
+          "Read data.csv (month,revenue) and generate report.html with an inline SVG chart without installing packages.",
+      });
+      dispatch({ type: "APPEND_PROJECT", project: proj });
+      showToast(
+        "pass",
+        "Seeded sample project with 2 immutable versions and 1 test case on the real local backend.",
+      );
+    } catch (err) {
+      handleApiError(err, "Load Sample Project failed");
+    }
+  };
+
+  // ---- Version Import with D-10f 409 Class Elevation Confirmation Modal ----
+  const executeImportVersion = async (input: {
+    localPath?: string;
+    label: string;
+    kind: "file" | "skill" | "plugin";
+    files?: { path: string; content: string }[];
+    confirmElevation?: boolean;
+  }) => {
+    if (!activeProject) return;
+    setImportVersionBusy(true);
+    setImportVersionError(null);
+    try {
+      const res = await apiClient.importVersion(activeProject.id, {
+        localPath: input.localPath,
+        kind: input.kind,
+        files: input.files,
+        parentVersionId: activeVersion?.id ?? undefined,
+        label: input.label,
+        originKind: "import",
+        confirmElevation: input.confirmElevation,
+      });
+      setImportDiagnostics(res.diagnostics);
+      setImportExcludedPaths(res.excludedPaths);
+      dispatch({ type: "APPEND_VERSION", version: res.version });
+      setPendingConsent(null);
+      showToast(
+        "pass",
+        `Imported immutable version ${res.version.id.slice(0, 8)} (${res.diagnostics.length} preflight diagnostic(s)).`,
+      );
+      if (res.diagnostics.length === 0 && res.excludedPaths.length === 0) {
+        setImportVersionOpen(false);
+      }
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        err.status === 409 &&
+        err.code === "CLASS_ELEVATION_CONFIRM_REQUIRED"
+      ) {
+        setPendingConsent({
+          kind: "class_elevation",
+          title: "Data Class Elevation Confirmation Required (D-10f)",
+          message: err.message,
+          details: err.details,
+          confirmLabel: "Confirm Elevation & Import Version",
+          onConfirm: async () => {
+            setConsentBusy(true);
+            try {
+              await executeImportVersion({ ...input, confirmElevation: true });
+            } finally {
+              setConsentBusy(false);
+            }
+          },
+        });
+        return;
+      }
+      const msg =
+        err instanceof Error ? err.message : "Failed to import version";
+      setImportVersionError(msg);
+      handleApiError(err, "Version import failed");
+    } finally {
+      setImportVersionBusy(false);
+    }
+  };
+
+  // ---- Save Child Version (Multi-file + 409 Class Elevation + 403 N-11 Security Findings) ----
+  const executeSaveChildVersion = async (params: {
+    label: string;
+    files: { path: string; content: string }[];
+    originKind: "edit" | "fix" | "suggestion";
+    originId?: string;
+    confirmElevation?: boolean;
+    acknowledgeSecurityFindings?: boolean;
+  }) => {
+    if (!activeProject) return;
+    try {
+      const saved = await apiClient.saveVersion(activeProject.id, {
+        kind: activeVersion?.kind ?? "skill",
+        parentVersionId: activeVersion?.id ?? null,
+        label: params.label,
+        originKind: params.originKind,
+        originId: params.originId,
+        files: params.files,
+        confirmElevation: params.confirmElevation,
+        acknowledgeSecurityFindings: params.acknowledgeSecurityFindings,
+      });
+      dispatch({ type: "APPEND_VERSION", version: saved });
+      setPendingConsent(null);
+      showToast(
+        "pass",
+        `Saved immutable child version ${saved.id.slice(0, 8)} (${params.label}).`,
+      );
+    } catch (err) {
+      if (
+        err instanceof ApiError &&
+        err.status === 409 &&
+        err.code === "CLASS_ELEVATION_CONFIRM_REQUIRED"
+      ) {
+        setPendingConsent({
+          kind: "class_elevation",
+          title: "Data Class Elevation Confirmation (D-10f)",
+          message: err.message,
+          details: err.details,
+          confirmLabel: "Confirm Elevation & Save Version",
+          onConfirm: async () => {
+            setConsentBusy(true);
+            try {
+              await executeSaveChildVersion({
+                ...params,
+                confirmElevation: true,
+              });
+            } finally {
+              setConsentBusy(false);
+            }
+          },
+        });
+        return;
+      }
+      if (
+        err instanceof ApiError &&
+        err.status === 403 &&
+        Array.isArray(err.details?.securityFindings)
+      ) {
+        setPendingConsent({
+          kind: "security_findings",
+          title: "Candidate Fix Triggered Static Security Scan (N-11)",
+          message: err.message,
+          details: err.details,
+          securityFindings:
+            err.details.securityFindings as FixSecurityFindingDTO[],
+          confirmLabel: "Acknowledge Findings & Save Candidate Version",
+          onConfirm: async () => {
+            setConsentBusy(true);
+            try {
+              await executeSaveChildVersion({
+                ...params,
+                acknowledgeSecurityFindings: true,
+              });
+            } finally {
+              setConsentBusy(false);
+            }
+          },
+        });
+        return;
+      }
+      handleApiError(err, "Save child version failed");
+    }
+  };
+
+  // ---- Blind Pairwise Voting (100% Live Queue) ----
+  const fetchNextBlindPair = async (expId: string) => {
+    setBlindLoading(true);
+    setBlindError(null);
+    setBlindEmptyMessage(null);
+    try {
+      const pair = await apiClient.getNextBlindPair(expId);
+      setBlindPair(pair);
+    } catch (err) {
+      setBlindPair(null);
+      if (err instanceof ApiError && err.status === 404) {
+        setBlindEmptyMessage(err.message);
+      } else {
+        setBlindError(
+          err instanceof Error ? err.message : "Failed to fetch next blind pair.",
+        );
+      }
+    } finally {
+      setBlindLoading(false);
+    }
   };
 
   const handleOpenBlindVote = () => {
-    const expId = ws.activeExperimentId ?? DEMO_EXPERIMENTS[0].id;
+    if (!ws.activeExperimentId) {
+      showToast("warn", "Select an experiment before opening Blind Vote.");
+      return;
+    }
+    setBlindVotesCount(0);
     dispatch({ type: "SET_BLIND_VOTE_OPEN", open: true });
-    void apiClient
-      .getNextBlindPair(expId)
-      .then((pair) => setBlindPair(pair))
-      .catch(() => {
-        setBlindPair(DEMO_BLIND_PAIR);
-      });
+    void fetchNextBlindPair(ws.activeExperimentId);
   };
 
   const handleSubmitBlindVote = (choice: "left" | "right" | "tie") => {
-    const expId = ws.activeExperimentId ?? DEMO_EXPERIMENTS[0].id;
-    const pairId = blindPair?.pairId;
-    if (pairId) {
-      void apiClient
-        .submitBlindVote(expId, { pairId, choice })
-        .catch(() => undefined);
+    if (!ws.activeExperimentId || !blindPair) return;
+    const expId = ws.activeExperimentId;
+    setBlindSubmitting(true);
+    setBlindError(null);
+    void apiClient
+      .submitBlindVote(expId, { pairId: blindPair.pairId, choice })
+      .then(async () => {
+        setBlindVotesCount((c) => c + 1);
+        showToast("pass", `Recorded server-masked blind vote (${choice}).`);
+        await fetchNextBlindPair(expId);
+      })
+      .catch((err) => {
+        setBlindError(
+          err instanceof Error ? err.message : "Failed to submit blind vote.",
+        );
+      })
+      .finally(() => setBlindSubmitting(false));
+  };
+
+  const handleOpenHistoryHit = (item: HistorySearchItemDTO) => {
+    if (item.experimentId) {
+      dispatch({ type: "SELECT_EXPERIMENT", experimentId: item.experimentId });
     }
-    dispatch({ type: "SET_BLIND_VOTE_OPEN", open: false });
-    dispatch({
-      type: "SET_TOAST",
-      toast: {
-        kind: "pass",
-        text: `Recorded server-masked blind vote (${choice}) in append-only vote ledger.`,
-      },
+    dispatch({ type: "SELECT_CHANGE_UNIT", seq: item.changeUnitSeq });
+    dispatch({ type: "SET_NAV", nav: "timeline" });
+  };
+
+  const handleSearchHistory = (query: HistorySearchQuery) => {
+    setHistorySearching(true);
+    void apiClient
+      .searchHistory({
+        q: query.q || undefined,
+        kind: query.kind,
+        model: query.model,
+        includeTutorials: query.includeTutorials,
+        projectId: activeProject?.id,
+        limit: 50,
+      })
+      .then((res) => setHistoryItems(res.items))
+      .catch((err) => handleApiError(err, "Sentence history search failed"))
+      .finally(() => setHistorySearching(false));
+  };
+
+  const handleAcceptInspectorFix = async (
+    fix: CandidateFixDTO,
+    originKind: "fix" | "suggestion",
+    originId?: string,
+  ) => {
+    if (!activeVersion) return;
+    const baseFiles: Record<string, string> = {};
+    for (const f of activeVersion.files ?? []) {
+      baseFiles[f.path] = f.content ?? "";
+    }
+    if (Object.keys(baseFiles).length === 0) {
+      baseFiles[ws.activeFilePath] = "";
+    }
+    const grouped = new Map<string, typeof fix.edits>();
+    for (const e of fix.edits) {
+      const targetFile = e.file || ws.activeFilePath;
+      const list = grouped.get(targetFile) ?? [];
+      list.push(e);
+      grouped.set(targetFile, list);
+    }
+    for (const [file, edits] of grouped.entries()) {
+      baseFiles[file] = applyLSPTextEdits(baseFiles[file] ?? "", edits);
+    }
+    await executeSaveChildVersion({
+      label: `${originKind}: ${fix.title.slice(0, 28)}`,
+      files: Object.entries(baseFiles).map(([path, content]) => ({
+        path,
+        content,
+      })),
+      originKind,
+      originId,
     });
+  };
+
+  const refreshProjectExperiments = async () => {
+    if (!activeProject) return;
+    const res = await apiClient.listExperiments(activeProject.id, { limit: 100 });
+    dispatch({ type: "SET_EXPERIMENTS", experiments: res.items });
   };
 
   return (
@@ -591,8 +1088,12 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
       <TopBar
         projects={ws.projects}
         activeProject={activeProject}
+        runners={runners}
         selectedRunner={ws.selectedRunner}
         selectedModel={ws.selectedModel}
+        selectedMode={ws.selectedMode}
+        selectedEffort={ws.selectedEffort}
+        layoutPreset={ws.layoutPreset}
         spentUsd={ws.spentUsd}
         costCap={ws.costCap}
         theme={ws.theme}
@@ -602,8 +1103,15 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         onSelectProject={(projectId) =>
           dispatch({ type: "SELECT_PROJECT", projectId })
         }
-        onSelectRunner={(runner, model) =>
-          dispatch({ type: "SET_RUNNER", runner, model })
+        onOpenCreateProject={() => {
+          setCreateProjectError(null);
+          setCreateProjectOpen(true);
+        }}
+        onSelectRunner={(runner, model, mode, effort) =>
+          dispatch({ type: "SET_RUNNER", runner, model, mode, effort })
+        }
+        onApplyLayoutPreset={(preset) =>
+          dispatch({ type: "APPLY_LAYOUT_PRESET", preset })
         }
         onOpenCommandPalette={() =>
           dispatch({ type: "SET_COMMAND_PALETTE", open: true })
@@ -624,30 +1132,46 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
 
         {ws.explorerOpen && (
           <SecondaryExplorer
+            hasActiveProject={activeProject !== null}
+            loading={projectLoading}
             versions={ws.versions}
             activeVersionId={ws.activeVersionId}
+            compareVersionId={ws.compareVersionId}
             activeFilePath={ws.activeFilePath}
             cases={cases}
             scenarios={scenarios}
             experiments={ws.experiments}
             activeExperimentId={ws.activeExperimentId}
             historyItems={historyItems}
+            historySearching={historySearching}
+            onOpenImportVersion={() => {
+              setImportVersionError(null);
+              setImportDiagnostics([]);
+              setImportExcludedPaths([]);
+              setImportVersionOpen(true);
+            }}
             onSelectVersion={(versionId) =>
               dispatch({ type: "SELECT_VERSION", versionId })
             }
-            onSelectFile={(path) => dispatch({ type: "SELECT_FILE", path })}
-            onSelectExperiment={(experimentId) =>
-              dispatch({ type: "SELECT_EXPERIMENT", experimentId })
+            onSelectCompareVersion={(versionId) =>
+              dispatch({ type: "SELECT_COMPARE_VERSION", versionId })
             }
-            onJumpToTimeline={() => dispatch({ type: "SET_NAV", nav: "timeline" })}
-            onSearchHistory={(q) => {
-              void apiClient
-                .searchHistory(q)
-                .then((res) => setHistoryItems(res.items))
-                .catch(() => {
-                  // Keep local filtered list
-                });
+            onSelectFile={(path) => dispatch({ type: "SELECT_FILE", path })}
+            onSelectCase={(c) => {
+              setPreloadedPlaygroundPrompt(c.message ?? "");
+              setPreloadedScenarioId(c.scenarioId ?? null);
+              dispatch({ type: "SET_NAV", nav: "playground" });
             }}
+            onSelectScenario={(s) => {
+              setPreloadedScenarioId(s.id);
+              dispatch({ type: "SET_NAV", nav: "playground" });
+            }}
+            onSelectExperiment={(experimentId) => {
+              dispatch({ type: "SELECT_EXPERIMENT", experimentId });
+              dispatch({ type: "SET_NAV", nav: "timeline" });
+            }}
+            onOpenHistoryHit={handleOpenHistoryHit}
+            onSearchHistory={handleSearchHistory}
           />
         )}
 
@@ -677,102 +1201,234 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
               versions={ws.versions}
               activeVersion={activeVersion}
               activeFilePath={ws.activeFilePath}
+              jumpTarget={ws.jumpTarget}
               diagnostics={ws.diagnostics}
               cases={cases}
               scenarios={scenarios}
+              experiments={ws.experiments}
+              installedPlugins={installedPlugins}
               selectedRunner={ws.selectedRunner}
               selectedModel={ws.selectedModel}
+              selectedMode={ws.selectedMode}
+              selectedEffort={ws.selectedEffort}
               offlineMode={ws.offlineMode}
+              preloadedPlaygroundPrompt={preloadedPlaygroundPrompt}
+              preloadedScenarioId={preloadedScenarioId}
               onModeChange={(next) => dispatch({ type: "SET_NAV", nav: next })}
-              onSaveChildVersion={handleSaveChildVersion}
-              onCreateCase={(name, message) => {
-                const projectId = activeProject?.id ?? DEMO_PROJECTS[0].id;
-                void apiClient
-                  .createCase(projectId, { name, message })
-                  .then((c) => setCases((prev) => [...prev, c]))
-                  .catch(() => {
-                    setCases((prev) => [
-                      ...prev,
-                      {
-                        id: makeLocalHash(`${name}:${message}`),
-                        name,
-                        message,
-                        scenarioId: null,
-                        createdAt: new Date().toISOString(),
-                      },
-                    ]);
-                  });
-                dispatch({
-                  type: "SET_TOAST",
-                  toast: { kind: "pass", text: `Added immutable case '${name}'.` },
-                });
+              onSelectFile={(path) => dispatch({ type: "SELECT_FILE", path })}
+              onOpenCreateProject={() => {
+                setCreateProjectError(null);
+                setCreateProjectOpen(true);
               }}
-              onSaveScenario={(name, turns) => {
-                const projectId = activeProject?.id ?? DEMO_PROJECTS[0].id;
-                void apiClient
-                  .saveScenario(projectId, { name, turns })
-                  .then((s) => setScenarios((prev) => [...prev, s]))
-                  .catch(() => {
-                    setScenarios((prev) => [
-                      ...prev,
-                      {
-                        id: makeLocalHash(`${name}:${turns.length}`),
-                        name,
-                        turns,
-                        createdAt: new Date().toISOString(),
-                      },
-                    ]);
-                  });
-                dispatch({
-                  type: "SET_TOAST",
-                  toast: {
-                    kind: "pass",
-                    text: `Saved multi-turn scenario '${name}' (F-39).`,
-                  },
-                });
+              onOpenImportVersion={() => {
+                setImportVersionError(null);
+                setImportDiagnostics([]);
+                setImportExcludedPaths([]);
+                setImportVersionOpen(true);
               }}
-              onLaunchPlayground={({ message, costCap, confirmProvider }) => {
-                if (!activeProject || !activeVersion) return;
+              onLoadSampleProject={handleLoadSampleProject}
+              onSaveChildVersion={(label, files, originKind, originId) =>
+                executeSaveChildVersion({ label, files, originKind, originId })
+              }
+              onPromptChanged={(file, content) => {
+                if (!activeProject) return;
                 void apiClient
-                  .runPlayground({
+                  .notifyPromptChanged(activeProject.id, {
+                    file,
+                    content,
+                    baseVersionId: activeVersion?.id,
+                    targetModel: ws.selectedModel,
+                  })
+                  .then((res) => {
+                    dispatch({
+                      type: "SET_DIAGNOSTICS",
+                      diagnostics: res.diagnostics,
+                      uiCards: res.uiCards,
+                    });
+                  })
+                  .catch(() => {
+                    // Keystroke debounce failures are non-fatal; explicit plugin invoke surfaces errors.
+                  });
+              }}
+              onInvokeEditorPlugin={async (installId, method, files) => {
+                if (!activeProject) return null;
+                try {
+                  const params =
+                    method === "linter/check"
+                      ? {
+                          projectId: activeProject.id,
+                          versionId: activeVersion?.id ?? "",
+                          targetModel: ws.selectedModel,
+                          files: files.map((f) => ({
+                            path: f.path,
+                            text: f.content,
+                          })),
+                        }
+                      : {
+                          file: ws.activeFilePath,
+                          text:
+                            files.find((f) => f.path === ws.activeFilePath)
+                              ?.content ?? "",
+                        };
+                  const res = await apiClient.invokePlugin(installId, {
+                    method,
+                    dataClass: activeProject.dataClass,
+                    projectId: activeProject.id,
+                    params,
+                  });
+                  showToast("pass", `Plugin ${method} completed.`);
+                  return res;
+                } catch (err) {
+                  handleApiError(err, `Plugin ${method} failed`);
+                  return null;
+                }
+              }}
+              onCreateCase={async (input: {
+                name?: string;
+                message?: string;
+                scenarioId?: string;
+                graders?: GraderSpecInput[];
+                files?: { path: string; content: string }[];
+                evalFolder?: string;
+              }) => {
+                if (!activeProject) return;
+                try {
+                  const res = await apiClient.createCase(activeProject.id, input);
+                  if ("items" in res) {
+                    setCases((prev) => [...prev, ...res.items]);
+                    showToast(
+                      "pass",
+                      `Imported ${res.items.length} case(s) from eval folder.`,
+                    );
+                  } else {
+                    setCases((prev) => [...prev, res]);
+                    showToast("pass", `Added immutable case '${res.name}'.`);
+                  }
+                } catch (err) {
+                  handleApiError(err, "Create case failed");
+                }
+              }}
+              onSaveScenario={async (name, turns, runId) => {
+                if (!activeProject) return;
+                try {
+                  const created = await apiClient.createScenario(
+                    activeProject.id,
+                    { name, turns, runId },
+                  );
+                  setScenarios((prev) => [...prev, created]);
+                  showToast(
+                    "pass",
+                    `Saved multi-turn scenario '${created.name}' (${created.turns.length} turns).`,
+                  );
+                } catch (err) {
+                  handleApiError(err, "Save scenario failed");
+                }
+              }}
+              onLaunchPlayground={async (params) => {
+                if (!activeProject || !activeVersion) return null;
+                try {
+                  const res = await apiClient.runPlayground({
                     projectId: activeProject.id,
                     versionId: activeVersion.id,
                     runner: ws.selectedRunner,
                     model: ws.selectedModel,
-                    message,
-                    costCap,
-                    confirmProvider,
-                  })
-                  .catch((err) => {
-                    if (err instanceof ApiError && (err.isConflict || err.isForbidden)) {
-                      handleApiError(err, "Playground run blocked.");
-                    }
+                    mode: ws.selectedMode,
+                    ...params,
+                    confirmProvider: true,
                   });
+                  dispatch({ type: "SELECT_RUN", runId: res.runId });
+                  showToast(
+                    res.status === "passed" ? "pass" : "warn",
+                    `Playground run ${res.runId.slice(0, 8)} finished (${res.status}, $${res.costUsd.toFixed(4)}).`,
+                  );
+                  return res;
+                } catch (err) {
+                  handleApiError(err, "Playground run failed");
+                  return null;
+                }
               }}
-              onCreateExperiment={(params) => {
+              onInspectRun={async (runId) => {
+                dispatch({ type: "SELECT_RUN", runId });
+                dispatch({ type: "SET_INSPECTOR_TAB", tab: "context" });
+              }}
+              onEstimateExperiment={async ({ aVersionId, bVersionId, runsPerCase }) => {
+                if (!activeProject) return null;
+                try {
+                  return await apiClient.estimateExperiment({
+                    projectId: activeProject.id,
+                    aVersionId,
+                    bVersionId,
+                    caseIds: cases.map((c) => c.id),
+                    runsPerCase,
+                    environment: {
+                      runner: ws.selectedRunner,
+                      model: ws.selectedModel,
+                      mode: ws.selectedMode,
+                      effort: ws.selectedEffort,
+                    },
+                  });
+                } catch (err) {
+                  handleApiError(err, "Cost estimation failed");
+                  return null;
+                }
+              }}
+              onCreateExperiment={async (params) => {
                 if (!activeProject) return;
-                void apiClient
-                  .createExperiment({
+                try {
+                  const created = await apiClient.createExperiment({
                     projectId: activeProject.id,
                     runner: ws.selectedRunner,
                     model: ws.selectedModel,
+                    mode: ws.selectedMode,
+                    environment: {
+                      runner: ws.selectedRunner,
+                      model: ws.selectedModel,
+                      mode: ws.selectedMode,
+                      effort: ws.selectedEffort,
+                    },
                     ...params,
-                  })
-                  .then(() => {
-                    dispatch({
-                      type: "SET_TOAST",
-                      toast: {
-                        kind: "pass",
-                        text: `Created controlled experiment '${params.name}' (criteria locked).`,
-                      },
-                    });
-                  })
-                  .catch((err) =>
-                    handleApiError(
-                      err,
-                      `Drafted experiment '${params.name}' (n=${params.repeats}/arm).`,
-                    ),
+                  });
+                  dispatch({ type: "UPSERT_EXPERIMENT", experiment: created });
+                  showToast(
+                    "pass",
+                    `Created experiment '${created.name}' (${created.status}). Click Start to run.`,
                   );
+                } catch (err) {
+                  handleApiError(err, "Create experiment failed");
+                }
+              }}
+              onStartExperiment={async (expId) => {
+                try {
+                  await apiClient.startExperiment(expId);
+                  await refreshProjectExperiments();
+                  showToast("pass", `Started experiment ${expId.slice(0, 8)}.`);
+                } catch (err) {
+                  handleApiError(err, "Start experiment failed");
+                }
+              }}
+              onResumeExperiment={async (expId, newCostCap) => {
+                try {
+                  await apiClient.resumeExperiment(expId, newCostCap);
+                  await refreshProjectExperiments();
+                  showToast(
+                    "pass",
+                    `Resumed experiment ${expId.slice(0, 8)} with cost cap $${newCostCap.toFixed(2)}.`,
+                  );
+                } catch (err) {
+                  handleApiError(err, "Resume experiment failed");
+                }
+              }}
+              onCancelExperiment={async (expId) => {
+                try {
+                  await apiClient.cancelExperiment(expId);
+                  await refreshProjectExperiments();
+                  showToast(
+                    "warn",
+                    `Cancelled experiment ${expId.slice(0, 8)}.`,
+                  );
+                } catch (err) {
+                  handleApiError(err, "Cancel experiment failed");
+                }
               }}
             />
           )}
@@ -780,16 +1436,48 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
           {ws.nav === "timeline" && (
             <SyncedDiffTimelineView
               projectDataClass={activeProject?.dataClass ?? "local-only"}
+              effectiveDataClass={
+                experimentDetail?.effectiveClass ??
+                activeVersion?.effectiveDataClass ??
+                activeProject?.dataClass ??
+                "local-only"
+              }
+              activeExperimentId={ws.activeExperimentId}
+              experimentDetail={experimentDetail}
               bundle={ws.syncedDiff}
               timeline={ws.activeTimeline}
+              divergence={divergenceReport}
+              activeRunDetail={activeRunDetail}
+              activeRunId={ws.activeRunId}
+              loading={diffLoading}
+              error={diffError}
               selectedChangeUnitSeq={ws.selectedChangeUnitSeq}
               selectedStep={ws.selectedStep}
               onSelectChangeUnit={(seq) =>
                 dispatch({ type: "SELECT_CHANGE_UNIT", seq })
               }
               onSelectStep={(step) => dispatch({ type: "SELECT_STEP", step })}
+              onSelectRun={(runId) => dispatch({ type: "SELECT_RUN", runId })}
               onOpenBlindVote={handleOpenBlindVote}
-              onExportNotice={(toast) => dispatch({ type: "SET_TOAST", toast })}
+              onExportExperiment={async (format) => {
+                if (!ws.activeExperimentId) return;
+                try {
+                  const target = format === "html" ? "share" : "local";
+                  const { blob, filename } = await apiClient.exportExperiment(
+                    ws.activeExperimentId,
+                    format,
+                    target,
+                  );
+                  triggerBlobDownload(blob, filename);
+                  showToast(
+                    "pass",
+                    `Exported ${filename} via backend egress gate.`,
+                  );
+                } catch (err) {
+                  handleApiError(err, `Export (${format.toUpperCase()}) failed`);
+                }
+              }}
+              onRetry={() => setDiffReloadToken((n) => n + 1)}
             />
           )}
 
@@ -797,80 +1485,113 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
             <PluginsGuardView
               installed={installedPlugins}
               catalog={catalogPlugins}
+              experiments={ws.experiments}
+              projectDataClass={activeProject?.dataClass ?? "local-only"}
               scanReport={scanReport}
               ruleEvidence={ruleEvidence}
-              onScanSource={(src) => {
-                void apiClient
-                  .scanPlugin(src)
-                  .then((rep) => setScanReport(rep))
-                  .catch((err) => {
-                    if (err instanceof ApiError && err.isForbidden) {
-                      handleApiError(err, "Static scan blocked.");
-                    } else {
-                      setScanReport(DEMO_SCAN_REPORT);
-                      dispatch({
-                        type: "SET_TOAST",
-                        toast: {
-                          kind: "info",
-                          text: "Static Install Guard scan completed; review findings before enabling.",
-                        },
-                      });
-                    }
-                  });
+              onScanSource={async (src) => {
+                try {
+                  const rep = await apiClient.scanPlugin(src);
+                  setScanReport(rep);
+                  showToast(
+                    rep.verdict === "block"
+                      ? "fail"
+                      : rep.verdict === "warn"
+                        ? "warn"
+                        : "pass",
+                    `Static Install Guard scan finished: ${rep.verdict} (${rep.findings.length} finding(s)).`,
+                  );
+                } catch (err) {
+                  handleApiError(err, "Plugin static scan failed");
+                }
               }}
-              onApproveInstall={(treeSha256, trustTier) => {
-                void apiClient
-                  .installPlugin({
+              onApproveInstall={async ({ treeSha256, trustTier }) => {
+                try {
+                  const res = await apiClient.installPlugin({
                     treeSha256,
                     approvedChecklist: true,
                     trustTier,
-                  })
-                  .then(() =>
-                    apiClient.getRuleEvidence(
-                      "com.example.ko-clarity-linter",
-                      "ko-clarity/no-vague-hedging",
-                    ),
-                  )
-                  .then((ev) => setRuleEvidence(ev))
-                  .catch(() => undefined);
-                dispatch({
-                  type: "SET_TOAST",
-                  toast: {
-                    kind: "pass",
-                    text: `Approved plugin installation locked to tree_sha256 ${treeSha256.slice(0, 12)}.`,
-                  },
-                });
-              }}
-              onTransitionPlugin={(installId, action) => {
-                void apiClient
-                  .transitionPlugin(installId, action)
-                  .catch((err) => {
-                    if (err instanceof ApiError && err.isForbidden) {
-                      handleApiError(err, "Plugin state transition denied.");
-                    }
                   });
-                setInstalledPlugins((prev) =>
-                  prev.map((p) =>
-                    p.installId === installId
-                      ? {
-                          ...p,
-                          status:
-                            action === "disable"
-                              ? "disabled"
-                              : action === "reenable"
-                                ? "approved"
-                                : "revoked",
-                        }
-                      : p,
-                  ),
-                );
-                dispatch({
-                  type: "SET_TOAST",
-                  toast: {
-                    kind: "info",
-                    text: `Appended plugin_event(${action}) for ${installId.slice(0, 10)}.`,
-                  },
-                });
+                  const list = await apiClient.listPlugins({ limit: 100 });
+                  setInstalledPlugins(list.items);
+                  showToast(
+                    "pass",
+                    `Installed ${res.plugin.name} locked to tree_sha256 ${treeSha256.slice(0, 12)}.`,
+                  );
+                } catch (err) {
+                  handleApiError(err, "Plugin install failed");
+                }
+              }}
+              onTransitionPlugin={async (installId, action) => {
+                try {
+                  if (action === "disable") {
+                    await apiClient.disablePlugin(installId);
+                  } else if (action === "reenable") {
+                    await apiClient.reenablePlugin(installId);
+                  } else {
+                    await apiClient.revokePlugin(installId);
+                  }
+                  const list = await apiClient.listPlugins({ limit: 100 });
+                  setInstalledPlugins(list.items);
+                  showToast(
+                    "info",
+                    `Appended plugin_event(${action}) for ${installId.slice(0, 10)}.`,
+                  );
+                } catch (err) {
+                  handleApiError(err, `Plugin ${action} failed`);
+                }
+              }}
+              onInvokePlugin={async (
+                installId: string,
+                method: PluginInvokeMethod,
+                params: unknown,
+              ) => {
+                try {
+                  const out = await apiClient.invokePlugin(installId, {
+                    method,
+                    dataClass: activeProject?.dataClass ?? "local-only",
+                    projectId: activeProject?.id,
+                    params,
+                  });
+                  showToast("pass", `Plugin ${method} returned successfully.`);
+                  return out;
+                } catch (err) {
+                  handleApiError(err, `Plugin invoke (${method}) failed`);
+                  return null;
+                }
+              }}
+              onLookupRuleEvidence={async (pluginId, ruleId, ref) => {
+                try {
+                  const ev = await apiClient.getRuleEvidence(
+                    pluginId,
+                    ruleId,
+                    ref,
+                  );
+                  setRuleEvidence(ev);
+                } catch (err) {
+                  handleApiError(err, "Rule evidence query failed");
+                }
+              }}
+              onLinkRuleEvidence={async (input) => {
+                try {
+                  const res = await apiClient.postRuleEvidence(input);
+                  if ("summary" in res) {
+                    setRuleEvidence(res.summary);
+                  } else {
+                    const ev = await apiClient.getRuleEvidence(
+                      input.pluginId,
+                      input.ruleId,
+                      input.pluginVersionRef,
+                    );
+                    setRuleEvidence(ev);
+                  }
+                  showToast(
+                    "pass",
+                    `Linked experiment ${input.experimentId.slice(0, 8)} to rule ${input.ruleId}.`,
+                  );
+                } catch (err) {
+                  handleApiError(err, "Link rule evidence failed");
+                }
               }}
             />
           )}
@@ -879,55 +1600,89 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
             <PublishView
               project={activeProject}
               activeVersion={activeVersion}
+              experiments={ws.experiments}
               releases={releases}
-              onPackageLocal={(target) => {
-                if (!activeProject || !activeVersion) return;
-                void apiClient
-                  .packageBundle({
+              onPackageLocal={async (input) => {
+                if (!activeProject || !activeVersion) return null;
+                try {
+                  const res = await apiClient.packageRelease({
                     projectId: activeProject.id,
                     versionId: activeVersion.id,
-                    target,
-                  })
-                  .catch(() => undefined);
-                dispatch({
-                  type: "SET_TOAST",
-                  toast: {
-                    kind: "pass",
-                    text: `Built local ${target} bundle (zero network egress, F-42).`,
-                  },
-                });
-              }}
-              onPublishGitHub={(mode, tag) => {
-                if (!activeProject || !activeVersion) return;
-                void apiClient
-                  .publishGitHub({
-                    projectId: activeProject.id,
-                    versionId: activeVersion.id,
-                    mode,
-                    tag,
-                    confirmShareable: true,
-                  })
-                  .catch((err) =>
-                    handleApiError(err, `Prepared shareable GitHub ${mode} (${tag}).`),
+                    ...input,
+                  });
+                  const rels = await apiClient.listReleases(activeProject.id, {
+                    limit: 100,
+                  });
+                  setReleases(rels.items);
+                  showToast(
+                    "pass",
+                    `Built ${res.report.targetFormat} bundle at ${res.report.outDir}.`,
                   );
+                  return { report: res.report, release: res.release };
+                } catch (err) {
+                  handleApiError(err, "Local package build failed");
+                  return null;
+                }
               }}
-              onInstallLiveClient={(client) => {
-                if (!activeProject || !activeVersion) return;
-                void apiClient
-                  .installLiveClient({
+              onPublishGitHub={async (input) => {
+                if (!activeProject || !activeVersion) return null;
+                try {
+                  const res = await apiClient.publishGitHub({
                     projectId: activeProject.id,
                     versionId: activeVersion.id,
+                    ...input,
+                  });
+                  const rels = await apiClient.listReleases(activeProject.id, {
+                    limit: 100,
+                  });
+                  setReleases(rels.items);
+                  showToast(
+                    "pass",
+                    `Published shareable GitHub ${input.mode} to ${input.ownerRepo}.`,
+                  );
+                  return res.release;
+                } catch (err) {
+                  handleApiError(err, "GitHub publish failed");
+                  return null;
+                }
+              }}
+              onCheckLiveClient={async (client, targetDir) => {
+                try {
+                  const status = await apiClient.checkLiveClient(
                     client,
-                    confirmCommand: true,
-                  })
-                  .catch(() => undefined);
-                dispatch({
-                  type: "SET_TOAST",
-                  toast: {
-                    kind: "pass",
-                    text: `Recorded opt-in live client install + undo command for ${client} (F-44).`,
-                  },
-                });
+                    targetDir,
+                  );
+                  return status;
+                } catch (err) {
+                  handleApiError(err, "Live client read-only check failed");
+                  return null;
+                }
+              }}
+              onPlanLiveClient={async (input) => {
+                try {
+                  return await apiClient.planLiveClient(input);
+                } catch (err) {
+                  handleApiError(err, "Live client plan preview failed");
+                  return null;
+                }
+              }}
+              onInstallLiveClient={async (input) => {
+                if (!activeProject) return null;
+                try {
+                  const res = await apiClient.installLiveClient(input);
+                  const rels = await apiClient.listReleases(activeProject.id, {
+                    limit: 100,
+                  });
+                  setReleases(rels.items);
+                  showToast(
+                    res.smokeTest.status === "passed" ? "pass" : "warn",
+                    `Live client install (${input.client}) recorded: ${res.smokeTest.status}.`,
+                  );
+                  return res.smokeTest;
+                } catch (err) {
+                  handleApiError(err, "Live client install failed");
+                  return null;
+                }
               }}
             />
           )}
@@ -937,34 +1692,65 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
               workshops={workshops}
               projectDataClass={activeProject?.dataClass ?? "local-only"}
               activeExperimentId={ws.activeExperimentId}
-              onImportWorkshop={(input) => {
-                void apiClient
-                  .importTutorial(input)
-                  .then((w) => setWorkshops((prev) => [w, ...prev]))
-                  .catch((err) =>
-                    handleApiError(
-                      err,
-                      "Workshop import validated under untrusted data rules.",
-                    ),
-                  );
+              onNavigateZone={(nav) => dispatch({ type: "SET_NAV", nav })}
+              onImportWorkshop={async (input) => {
+                try {
+                  const w = await apiClient.importTutorial(input);
+                  setWorkshops((prev) => [
+                    w,
+                    ...prev.filter((x) => x.workshopId !== w.workshopId),
+                  ]);
+                  showToast("pass", `Imported workshop '${w.name}'.`);
+                  return w;
+                } catch (err) {
+                  handleApiError(err, "Tutorial workshop import failed");
+                  return null;
+                }
               }}
-              onCheckStep={(workshopId, stepId, content, approveAllowedTools) => {
-                void apiClient
-                  .checkTutorialStep(workshopId, stepId, {
-                    content,
-                    approveAllowedTools,
-                  })
-                  .catch(() => undefined);
-              }}
-              onExportExperimentStep={(experimentId, title) => {
-                void apiClient
-                  .exportExperimentToTutorial({ experimentId, title })
-                  .catch((err) =>
-                    handleApiError(
-                      err,
-                      `Exported shareable experiment into tutorial step '${title}'.`,
-                    ),
+              onCheckStep={async (
+                workshopId,
+                stepId,
+                content,
+                approveAllowedTools,
+              ) => {
+                try {
+                  const res = await apiClient.checkTutorialStep(
+                    workshopId,
+                    stepId,
+                    {
+                      projectId: activeProject?.id,
+                      content,
+                      environment: {
+                        runner: ws.selectedRunner,
+                        model: ws.selectedModel,
+                        mode: ws.selectedMode,
+                      },
+                      approveAllowedTools,
+                      includeAnswerDiff: true,
+                    },
                   );
+                  const refreshed = await apiClient.listTutorials({ limit: 100 });
+                  setWorkshops(refreshed.items);
+                  showToast(
+                    res.result.passed ? "pass" : "warn",
+                    `Tutorial step ${stepId}: ${res.result.status}.`,
+                  );
+                  return res.result;
+                } catch (err) {
+                  handleApiError(err, "Tutorial step check failed");
+                  return null;
+                }
+              }}
+              onExportExperimentStep={async (experimentId, title) => {
+                try {
+                  await apiClient.exportTutorialStep({ experimentId, title });
+                  showToast(
+                    "pass",
+                    `Exported shareable experiment into tutorial step '${title}'.`,
+                  );
+                } catch (err) {
+                  handleApiError(err, "Export tutorial step failed");
+                }
               }}
             />
           )}
@@ -974,58 +1760,161 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
               theme={ws.theme}
               secretsStatus={secretsStatus}
               runners={runners}
+              environments={environments}
               doctorChecks={doctorChecks}
               auditLog={auditLog}
+              backupConfig={backupConfig}
+              syncConfig={syncConfig}
               onSetTheme={(theme) => dispatch({ type: "SET_THEME", theme })}
-              onSaveSecret={(provider, value) => {
-                void apiClient
-                  .setSecret(provider, value)
-                  .then(() => apiClient.getSecretsStatus())
-                  .then((res) => setSecretsStatus(res.providers))
-                  .catch(() => {
-                    setSecretsStatus((prev) =>
-                      prev.map((s) =>
-                        s.provider === provider ? { ...s, configured: true } : s,
-                      ),
-                    );
+              onSaveSecret={async (provider, value) => {
+                try {
+                  await apiClient.setSecret(provider, value);
+                  const res = await apiClient.getSecretsStatus();
+                  setSecretsStatus(res.providers);
+                  dispatch({
+                    type: "SET_SECRETS_STATUS",
+                    secretsStatus: res.providers,
                   });
-                dispatch({
-                  type: "SET_TOAST",
-                  toast: {
-                    kind: "pass",
-                    text: `Stored ${provider} credential in non-synced OS Keychain (N-08).`,
-                  },
-                });
+                  showToast(
+                    "pass",
+                    `Stored ${provider} in non-synced OS Keychain (N-08).`,
+                  );
+                } catch (err) {
+                  handleApiError(err, `Store secret (${provider}) failed`);
+                }
               }}
-              onDeleteSecret={(provider) => {
-                void apiClient
-                  .deleteSecret(provider)
-                  .then(() => apiClient.getSecretsStatus())
-                  .then((res) => setSecretsStatus(res.providers))
-                  .catch(() => {
-                    setSecretsStatus((prev) =>
-                      prev.map((s) =>
-                        s.provider === provider ? { ...s, configured: false } : s,
-                      ),
-                    );
+              onDeleteSecret={async (provider) => {
+                try {
+                  await apiClient.deleteSecret(provider);
+                  const res = await apiClient.getSecretsStatus();
+                  setSecretsStatus(res.providers);
+                  dispatch({
+                    type: "SET_SECRETS_STATUS",
+                    secretsStatus: res.providers,
                   });
-                dispatch({
-                  type: "SET_TOAST",
-                  toast: {
-                    kind: "info",
-                    text: `Removed ${provider} credential from OS Keychain.`,
-                  },
-                });
+                  showToast(
+                    "info",
+                    `Removed ${provider} from OS Keychain.`,
+                  );
+                } catch (err) {
+                  handleApiError(err, `Remove secret (${provider}) failed`);
+                }
               }}
-              onRunBackup={(verifyOnly) => {
-                void apiClient
-                  .runBackup(verifyOnly)
-                  .catch((err) => handleApiError(err, "Backup operation dispatched."));
+              onRefreshDoctor={async () => {
+                try {
+                  const health = await apiClient.getHealth();
+                  dispatch({
+                    type: "SET_CAPABILITIES",
+                    capabilities: health.capabilities,
+                  });
+                  setDoctorChecks(health.doctorChecks);
+                  showToast("info", "Doctor checks refreshed.");
+                } catch (err) {
+                  handleApiError(err, "Doctor check refresh failed");
+                }
               }}
-              onRunCloudSync={() => {
-                void apiClient
-                  .runCloudSync()
-                  .catch((err) => handleApiError(err, "RLS sync check dispatched."));
+              onSaveBackupConfig={async (cfg) => {
+                try {
+                  const saved = await apiClient.putBackupConfig(cfg);
+                  setBackupConfig(saved);
+                  showToast("pass", "Saved non-secret backup configuration.");
+                  return saved;
+                } catch (err) {
+                  handleApiError(err, "Save backup config failed");
+                  return null;
+                }
+              }}
+              onRunBackup={async (input) => {
+                try {
+                  const res = await apiClient.runBackup(input);
+                  showToast(
+                    "pass",
+                    `Encrypted backup ${res.summary.backupId.slice(0, 8)} completed.`,
+                  );
+                  return res;
+                } catch (err) {
+                  handleApiError(err, "Encrypted backup failed");
+                  return null;
+                }
+              }}
+              onVerifyBackup={async (archivePath) => {
+                try {
+                  const res = await apiClient.verifyBackup({ archivePath });
+                  showToast(
+                    res.verified ? "pass" : "fail",
+                    `Backup restore verification: ${res.verified ? "VERIFIED" : "FAILED"}.`,
+                  );
+                  return res.report;
+                } catch (err) {
+                  handleApiError(err, "Backup restore verify failed");
+                  return null;
+                }
+              }}
+              onImportRecoveryCode={async (code) => {
+                try {
+                  const res = await apiClient.importRecoveryCode(code);
+                  showToast(
+                    "pass",
+                    "Imported age recovery code into OS Keychain.",
+                  );
+                  return { recipientPublicKey: res.recipientPublicKey };
+                } catch (err) {
+                  handleApiError(err, "Import recovery code failed");
+                  return null;
+                }
+              }}
+              onRestoreBackup={async (input) => {
+                try {
+                  const res = await apiClient.restoreBackup(input);
+                  showToast(
+                    "pass",
+                    `Restored backup to ${res.result.targetDataDir}.`,
+                  );
+                  return res.result;
+                } catch (err) {
+                  handleApiError(err, "Backup restore failed");
+                  return null;
+                }
+              }}
+              onSaveSyncConfig={async (cfg) => {
+                try {
+                  const saved = await apiClient.putSyncConfig(cfg);
+                  setSyncConfig(saved);
+                  showToast("pass", "Saved S3 sync configuration.");
+                  return saved;
+                } catch (err) {
+                  handleApiError(err, "Save sync config failed");
+                  return null;
+                }
+              }}
+              onRunCloudSync={async (input) => {
+                try {
+                  const res = await apiClient.runCloudSync(input);
+                  showToast(
+                    "pass",
+                    `Cloud sync completed (${res.report.tablesChecked} RLS tables verified).`,
+                  );
+                  return res.report;
+                } catch (err) {
+                  handleApiError(err, "Cloud RLS sync failed");
+                  return null;
+                }
+              }}
+              onRefreshAudit={async (filter: AuditFilterInput) => {
+                try {
+                  const res = await apiClient.listAudit({
+                    ...filter,
+                    limit: 100,
+                  });
+                  setAuditLog(res.items);
+                  const maxSeq = res.items.reduce(
+                    (m, row) => Math.max(m, row.seq),
+                    res.items.length,
+                  );
+                  dispatch({ type: "SET_AUDIT_COUNT", count: maxSeq });
+                } catch (err) {
+                  handleApiError(err, "Audit log query failed");
+                }
               }}
               onEmergencyStop={handleEmergencyStop}
             />
@@ -1035,40 +1924,180 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         {ws.inspectorOpen && (
           <RightInspector
             activeTab={ws.inspectorTab}
+            projectDataClass={activeProject?.dataClass ?? "local-only"}
+            hasActiveProject={activeProject !== null}
+            hasActiveVersion={activeVersion !== null}
+            activeExperimentId={ws.activeExperimentId}
+            experiments={ws.experiments}
             contextLedger={ws.activeContextLedger}
+            activeRunDetail={activeRunDetail}
             selectedStep={ws.selectedStep}
-            reviewFindings={DEMO_REVIEW_FINDINGS}
-            claims={DEMO_CLAIMS}
+            guides={guides}
+            composedGuides={composedGuides}
+            reviews={reviews}
+            lenses={lenses}
+            analyses={analyses}
+            claims={claims}
+            installedPlugins={installedPlugins}
             ruleEvidence={ruleEvidence}
             uiCards={ws.uiCards}
+            selectedModel={ws.selectedModel}
+            selectedEffort={ws.selectedEffort}
             offlineMode={ws.offlineMode}
             onSelectTab={(tab) => dispatch({ type: "SET_INSPECTOR_TAB", tab })}
             onJumpToPromptRef={(ref) => {
-              dispatch({ type: "SET_NAV", nav: "editor" });
+              const parsed = parsePromptRef(ref);
               dispatch({
-                type: "SET_TOAST",
-                toast: { kind: "info", text: `Jumped to prompt reference ${ref}.` },
+                type: "JUMP_TO_PROMPT_REF",
+                file: parsed.file,
+                line: parsed.line,
               });
-            }}
-            onAcceptCandidateFix={(title, fixText) => {
-              const currentText =
-                activeVersion?.files?.find((f) => f.path === ws.activeFilePath)
-                  ?.content ?? "";
-              const patched = currentText.replace(
-                "- 가능하면 표준 라이브러리만 사용합니다.",
-                fixText,
+              showToast(
+                "info",
+                `Jumped to ${parsed.file ?? ws.activeFilePath}${
+                  parsed.line ? ` line ${parsed.line}` : ""
+                }.`,
               );
-              handleSaveChildVersion(title, patched, "fix");
             }}
-            onRunIsolatedReview={() =>
-              dispatch({
-                type: "SET_TOAST",
-                toast: {
-                  kind: "info",
-                  text: "Isolated zero-tool layered review (common → vendor → model) requested.",
-                },
-              })
-            }
+            onAcceptCandidateFix={handleAcceptInspectorFix}
+            onRegisterGuide={async (input) => {
+              try {
+                const entry = await apiClient.registerGuide(input);
+                setGuides((prev) => [entry, ...prev]);
+                showToast("pass", `Registered guide entry (${entry.layer}).`);
+              } catch (err) {
+                handleApiError(err, "Register guide failed");
+              }
+            }}
+            onImportGuidePack={async (installId) => {
+              try {
+                const res = await apiClient.importGuidePack(installId);
+                const list = await apiClient.listGuides({ limit: 100 });
+                setGuides(list.items);
+                showToast(
+                  "pass",
+                  `Imported ${res.importedCount} guide entry(ies) from guidePack plugin.`,
+                );
+              } catch (err) {
+                handleApiError(err, "Guide pack import failed");
+              }
+            }}
+            onComposeGuides={async (targetModel) => {
+              try {
+                const res = await apiClient.composeGuides(targetModel);
+                setComposedGuides(res);
+                showToast(
+                  "info",
+                  `Composed ${res.entries.length} guide entries for ${targetModel}.`,
+                );
+              } catch (err) {
+                handleApiError(err, "Compose guides failed");
+              }
+            }}
+            onRunReview={async (input) => {
+              if (!activeProject || !activeVersion) return;
+              try {
+                const rev = await apiClient.runReview({
+                  projectId: activeProject.id,
+                  versionId: activeVersion.id,
+                  ...input,
+                });
+                setReviews((prev) => [
+                  rev,
+                  ...prev.filter((r) => r.id !== rev.id),
+                ]);
+                showToast(
+                  "pass",
+                  `Isolated review completed (${rev.findings.length} finding(s)${
+                    rev.cached ? ", cache hit" : ""
+                  }).`,
+                );
+              } catch (err) {
+                handleApiError(err, "Isolated review failed");
+              }
+            }}
+            onRegisterLens={async (def) => {
+              try {
+                await apiClient.registerLens(def);
+                const list = await apiClient.listLenses({ limit: 100 });
+                setLenses(list.items);
+                showToast("pass", `Registered lens ${def.name}@${def.version}.`);
+              } catch (err) {
+                handleApiError(err, "Register lens failed");
+              }
+            }}
+            onRunAnalysis={async (input) => {
+              if (!ws.activeExperimentId || !activeProject) return;
+              try {
+                const ana = await apiClient.runAnalysis(
+                  ws.activeExperimentId,
+                  input,
+                );
+                setAnalyses((prev) => [
+                  ana,
+                  ...prev.filter((a) => a.id !== ana.id),
+                ]);
+                const claimsRes = await apiClient.listClaims(activeProject.id, {
+                  limit: 100,
+                });
+                setClaims(claimsRes.items);
+                showToast(
+                  "pass",
+                  `Analysis (${ana.lensId}) extracted ${ana.claims.length} claim(s).`,
+                );
+              } catch (err) {
+                handleApiError(err, "Lens analysis failed");
+              }
+            }}
+            onLinkClaimExperiment={async (
+              claimId,
+              followupExperimentId,
+              expectedWinner,
+            ) => {
+              if (!activeProject) return;
+              try {
+                const ev = await apiClient.linkClaimExperiment(claimId, {
+                  followupExperimentId,
+                  rule: { expectedWinner },
+                });
+                const claimsRes = await apiClient.listClaims(activeProject.id, {
+                  limit: 100,
+                });
+                setClaims(claimsRes.items);
+                showToast(
+                  "pass",
+                  `Claim transitioned to '${ev.status}' via follow-up experiment.`,
+                );
+              } catch (err) {
+                handleApiError(err, "Link claim experiment failed");
+              }
+            }}
+            onLookupRuleEvidence={async (pluginId, ruleId) => {
+              try {
+                const ev = await apiClient.getRuleEvidence(pluginId, ruleId);
+                setRuleEvidence(ev);
+              } catch (err) {
+                handleApiError(err, "Rule evidence lookup failed");
+              }
+            }}
+            onLinkRuleEvidence={async (input) => {
+              try {
+                const res = await apiClient.postRuleEvidence(input);
+                if ("summary" in res) {
+                  setRuleEvidence(res.summary);
+                } else {
+                  const ev = await apiClient.getRuleEvidence(
+                    input.pluginId,
+                    input.ruleId,
+                    input.pluginVersionRef,
+                  );
+                  setRuleEvidence(ev);
+                }
+                showToast("pass", `Linked rule evidence for ${input.ruleId}.`);
+              } catch (err) {
+                handleApiError(err, "Link rule evidence failed");
+              }
+            }}
           />
         )}
       </div>
@@ -1078,18 +2107,23 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         wsState={ws.wsState}
         lastSeq={ws.lastSeq}
         activeRun={ws.activeRun}
+        pluginProgress={ws.pluginProgress}
         auditCount={ws.auditCount}
         emergencyStopActive={ws.emergencyStopActive}
         onEmergencyStop={handleEmergencyStop}
         onOpenAudit={() => dispatch({ type: "SET_NAV", nav: "settings" })}
       />
 
-      {/* Command Palette (⌘K) */}
+      {/* Command Palette (⌘K — Live History Search + INF-13 Layout Presets) */}
       <CommandPalette
         open={ws.commandPaletteOpen}
         historyItems={historyItems}
         onClose={() => dispatch({ type: "SET_COMMAND_PALETTE", open: false })}
         onNavigate={(nav) => dispatch({ type: "SET_NAV", nav })}
+        onApplyLayoutPreset={(preset) =>
+          dispatch({ type: "APPLY_LAYOUT_PRESET", preset })
+        }
+        onOpenHistoryHit={handleOpenHistoryHit}
         onToggleRail={() => dispatch({ type: "TOGGLE_RAIL" })}
         onToggleExplorer={() => dispatch({ type: "TOGGLE_EXPLORER" })}
         onToggleInspector={() => dispatch({ type: "TOGGLE_INSPECTOR" })}
@@ -1102,8 +2136,47 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
       <BlindVoteModal
         open={ws.blindVoteOpen}
         pair={blindPair}
+        loading={blindLoading}
+        submitting={blindSubmitting}
+        emptyMessage={blindEmptyMessage}
+        error={blindError}
+        votesRecorded={blindVotesCount}
         onVote={handleSubmitBlindVote}
+        onRetry={() => {
+          if (ws.activeExperimentId) {
+            void fetchNextBlindPair(ws.activeExperimentId);
+          }
+        }}
         onClose={() => dispatch({ type: "SET_BLIND_VOTE_OPEN", open: false })}
+      />
+
+      {/* New Project Modal */}
+      <CreateProjectModal
+        open={createProjectOpen}
+        busy={createProjectBusy}
+        error={createProjectError}
+        onClose={() => setCreateProjectOpen(false)}
+        onCreate={(input) => executeCreateProject(input)}
+      />
+
+      {/* Import Version Modal (F-01 / F-37) */}
+      <ImportVersionModal
+        open={importVersionOpen}
+        projectName={activeProject?.name ?? ""}
+        parentVersionId={activeVersion?.id ?? null}
+        busy={importVersionBusy}
+        error={importVersionError}
+        lastDiagnostics={importDiagnostics}
+        lastExcludedPaths={importExcludedPaths}
+        onClose={() => setImportVersionOpen(false)}
+        onImport={(input) => executeImportVersion(input)}
+      />
+
+      {/* 409 D-10f / D-10b / 403 N-11 Explicit Security Consent Modal */}
+      <ConfirmConsentModal
+        prompt={pendingConsent}
+        busy={consentBusy}
+        onCancel={() => setPendingConsent(null)}
       />
     </div>
   );

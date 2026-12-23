@@ -42,6 +42,64 @@ type RemotePathResult struct {
 	Reason       string
 }
 
+const (
+	// DefaultPluginMaxOpenFiles caps open file descriptors per external plugin process (F-49, N-12, 04-plugin-api.md §1).
+	DefaultPluginMaxOpenFiles uint64 = 256
+	// DefaultPluginMaxFileSizeBytes caps maximum single file write size per external plugin process (64 MiB).
+	DefaultPluginMaxFileSizeBytes uint64 = 64 * 1024 * 1024
+	// DefaultPluginMaxCPUTimeSec caps total CPU seconds per external plugin process (300 s).
+	DefaultPluginMaxCPUTimeSec uint64 = 300
+)
+
+// PluginRlimitConfig describes POSIX resource caps applied to external stdio plugin child processes
+// (F-49, D-17, N-12, 04-plugin-api.md §1). RLIMIT_AS is intentionally omitted on macOS arm64 because
+// dyld and Python reserve large virtual address space regions.
+type PluginRlimitConfig struct {
+	MaxOpenFiles     uint64 // RLIMIT_NOFILE (default 256)
+	MaxFileSizeBytes uint64 // RLIMIT_FSIZE in bytes (default 64 MiB)
+	MaxCPUTimeSec    uint64 // RLIMIT_CPU in seconds (default 300)
+	Disabled         bool   // when true, bypasses rlimit enforcement
+}
+
+// DefaultPluginRlimitConfig returns the default POSIX resource caps for external plugin processes.
+func DefaultPluginRlimitConfig() PluginRlimitConfig {
+	return PluginRlimitConfig{
+		MaxOpenFiles:     DefaultPluginMaxOpenFiles,
+		MaxFileSizeBytes: DefaultPluginMaxFileSizeBytes,
+		MaxCPUTimeSec:    DefaultPluginMaxCPUTimeSec,
+	}
+}
+
+// WithDefaults fills any zero limit fields with safe defaults unless Disabled is true.
+func (c PluginRlimitConfig) WithDefaults() PluginRlimitConfig {
+	if c.Disabled {
+		return c
+	}
+	if c.MaxOpenFiles == 0 {
+		c.MaxOpenFiles = DefaultPluginMaxOpenFiles
+	}
+	if c.MaxFileSizeBytes == 0 {
+		c.MaxFileSizeBytes = DefaultPluginMaxFileSizeBytes
+	}
+	if c.MaxCPUTimeSec == 0 {
+		c.MaxCPUTimeSec = DefaultPluginMaxCPUTimeSec
+	}
+	return c
+}
+
+// PluginSandboxConfig describes best-effort OS sandbox and rlimit bounds for external stdio plugins
+// (D-08, D-17, F-49, R-03, SEC-01, N-12).
+type PluginSandboxConfig struct {
+	DataDir        string
+	InstallDir     string
+	StateDir       string
+	TempDir        string
+	ReadScopes     []string
+	WriteScopes    []string
+	NetworkAllowed bool
+	Rlimits        *PluginRlimitConfig // optional additive rlimit bounds
+}
+
 // IsInsideGitRepo reports whether path (or any existing ancestor) resides inside a git working tree (N-07).
 func IsInsideGitRepo(path string) (bool, error) {
 	abs, err := filepath.Abs(path)

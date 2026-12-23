@@ -13,15 +13,14 @@ func TerminateProcess(_ int) error { return nil }
 // KillProcessGroup is a no-op fallback on non-Unix platforms (D-08).
 func KillProcessGroup(_ int) error { return nil }
 
-// PluginSandboxConfig describes best-effort OS sandbox bounds for external stdio plugins (D-08, SEC-01).
-type PluginSandboxConfig struct {
-	DataDir        string
-	InstallDir     string
-	StateDir       string
-	TempDir        string
-	ReadScopes     []string
-	WriteScopes    []string
-	NetworkAllowed bool
+// BuildPluginRlimitCommand is a no-op fallback on non-Unix platforms (D-08).
+func BuildPluginRlimitCommand(_ PluginRlimitConfig, command string, args []string) (string, []string) {
+	return command, args
+}
+
+// BuildPluginExecCommand returns the command unchanged on non-Unix platforms (D-08).
+func BuildPluginExecCommand(_ PluginSandboxConfig, _ bool, command string, args []string) (string, []string) {
+	return command, args
 }
 
 // BuildPluginSandboxCommand returns the command unchanged on platforms without Seatbelt (D-08).

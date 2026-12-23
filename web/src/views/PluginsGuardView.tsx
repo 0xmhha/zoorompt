@@ -1,42 +1,183 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import type {
   CatalogPluginDTO,
+  DataClass,
+  ExperimentSummaryDTO,
   InstalledPluginDTO,
   PluginScanReportDTO,
   RuleEvidenceSummaryDTO,
 } from "../api/schemas";
 
+export type PluginInvokeMethod =
+  | "linter/check"
+  | "formatter/format"
+  | "snippet/list"
+  | "snippet/expand"
+  | "reviewer/review"
+  | "guidePack/export"
+  | "grader/grade"
+  | "lens/analyse"
+  | "storage/pull"
+  | "storage/list"
+  | "redactor/redact";
+
 export interface PluginsGuardViewProps {
   installed: InstalledPluginDTO[];
   catalog: CatalogPluginDTO[];
+  experiments: ExperimentSummaryDTO[];
+  projectDataClass: DataClass;
   scanReport: PluginScanReportDTO | null;
   ruleEvidence: RuleEvidenceSummaryDTO | null;
-  onScanSource: (input: { localPath?: string; gitUrl?: string; commitSha?: string }) => void;
-  onApproveInstall: (treeSha256: string, trustTier: "official-signed" | "reviewed-local") => void;
-  onTransitionPlugin: (installId: string, action: "disable" | "reenable" | "revoke") => void;
+  onScanSource: (input: {
+    localPath?: string;
+    gitUrl?: string;
+    commitSha?: string;
+  }) => Promise<void>;
+  onApproveInstall: (input: {
+    treeSha256: string;
+    trustTier: "official-signed" | "reviewed-local";
+  }) => Promise<void>;
+  onTransitionPlugin: (
+    installId: string,
+    action: "disable" | "reenable" | "revoke",
+  ) => Promise<void>;
+  onInvokePlugin: (
+    installId: string,
+    method: PluginInvokeMethod,
+    params: unknown,
+  ) => Promise<Record<string, unknown> | null>;
+  onLookupRuleEvidence: (
+    pluginId: string,
+    ruleId: string,
+    pluginVersionRef?: string,
+  ) => Promise<void>;
+  onLinkRuleEvidence: (input: {
+    pluginId: string;
+    pluginVersionRef: string;
+    ruleId: string;
+    experimentId: string;
+    supportedArm: "A" | "B";
+    direction: "supports" | "contradicts" | "withdrawn";
+  }) => Promise<void>;
 }
 
 const COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
 
+const ALL_INVOKE_METHODS: PluginInvokeMethod[] = [
+  "linter/check",
+  "formatter/format",
+  "snippet/list",
+  "snippet/expand",
+  "reviewer/review",
+  "guidePack/export",
+  "grader/grade",
+  "lens/analyse",
+  "storage/pull",
+  "storage/list",
+  "redactor/redact",
+];
+
+function defaultParamsForMethod(method: PluginInvokeMethod): string {
+  switch (method) {
+    case "linter/check":
+      return JSON.stringify(
+        {
+          projectId: "",
+          versionId: "",
+          files: [{ path: "SKILL.md", text: "- 가능하면 표준 라이브러리만 사용합니다.\n" }],
+        },
+        null,
+        2,
+      );
+    case "formatter/format":
+      return JSON.stringify(
+        { file: "SKILL.md", text: "## Rules\n-  item   \n" },
+        null,
+        2,
+      );
+    case "redactor/redact":
+      return JSON.stringify(
+        { text: "Contact user@example.com or 010-1234-5678.", dataClass: "redacted" },
+        null,
+        2,
+      );
+    case "snippet/list":
+    case "storage/list":
+    case "guidePack/export":
+      return "{}";
+    default:
+      return "{}";
+  }
+}
+
 export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
   installed,
   catalog,
+  experiments,
+  projectDataClass,
   scanReport,
   ruleEvidence,
   onScanSource,
   onApproveInstall,
   onTransitionPlugin,
+  onInvokePlugin,
+  onLookupRuleEvidence,
+  onLinkRuleEvidence,
 }) => {
   const [sourcePath, setSourcePath] = useState("examples/plugins/linter-python");
   const [commitSha, setCommitSha] = useState("");
   const [scanError, setScanError] = useState<string | null>(null);
+  const [scanBusy, setScanBusy] = useState(false);
+  const [installBusy, setInstallBusy] = useState(false);
+
   const [checkPermissions, setCheckPermissions] = useState(false);
   const [checkNoNetwork, setCheckNoNetwork] = useState(false);
   const [checkHashLocked, setCheckHashLocked] = useState(false);
 
-  const checklistComplete = checkPermissions && checkNoNetwork && checkHashLocked;
+  // Plugin Invoke Test Runner state (F-29)
+  const approvedPlugins = useMemo(
+    () => installed.filter((p) => p.status === "approved"),
+    [installed],
+  );
+  const [invokeInstallId, setInvokeInstallId] = useState("");
+  const [invokeMethod, setInvokeMethod] =
+    useState<PluginInvokeMethod>("linter/check");
+  const [invokeParamsText, setInvokeParamsText] = useState(() =>
+    defaultParamsForMethod("linter/check"),
+  );
+  const [invokeOutput, setInvokeOutput] = useState<string | null>(null);
+  const [invokeError, setInvokeError] = useState<string | null>(null);
+  const [invokeBusy, setInvokeBusy] = useState(false);
 
-  const handleScan = (e: React.FormEvent) => {
+  // Dynamic Rule Evidence Viewer & Linker (F-34)
+  const allRules = useMemo(
+    () =>
+      installed.flatMap((plg) =>
+        (plg.rules ?? []).map((r) => ({
+          pluginId: plg.pluginId,
+          pluginVersionRef: plg.commitSha || plg.treeSha256,
+          ruleId: r.id,
+          title: r.title,
+        })),
+      ),
+    [installed],
+  );
+  const [evPluginId, setEvPluginId] = useState("");
+  const [evRuleId, setEvRuleId] = useState("");
+  const [evVersionRef, setEvVersionRef] = useState("");
+  const [evExpId, setEvExpId] = useState("");
+  const [evArm, setEvArm] = useState<"A" | "B">("B");
+  const [evDirection, setEvDirection] = useState<
+    "supports" | "contradicts" | "withdrawn"
+  >("supports");
+
+  const checklistComplete = checkPermissions && checkNoNetwork && checkHashLocked;
+  const activeInvokeId =
+    invokeInstallId && approvedPlugins.some((p) => p.installId === invokeInstallId)
+      ? invokeInstallId
+      : approvedPlugins[0]?.installId ?? "";
+
+  const handleScan = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = sourcePath.trim();
     if (!trimmed) return;
@@ -48,11 +189,43 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
         return;
       }
       setScanError(null);
-      onScanSource({ gitUrl: trimmed, commitSha: commitSha.trim() });
+      setScanBusy(true);
+      try {
+        await onScanSource({ gitUrl: trimmed, commitSha: commitSha.trim() });
+      } finally {
+        setScanBusy(false);
+      }
       return;
     }
     setScanError(null);
-    onScanSource({ localPath: trimmed });
+    setScanBusy(true);
+    try {
+      await onScanSource({ localPath: trimmed });
+    } finally {
+      setScanBusy(false);
+    }
+  };
+
+  const handleInvoke = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeInvokeId) return;
+    let parsed: unknown = {};
+    try {
+      parsed = invokeParamsText.trim() ? JSON.parse(invokeParamsText) : {};
+    } catch (err) {
+      setInvokeError(
+        `Invalid JSON params: ${err instanceof Error ? err.message : "parse error"}`,
+      );
+      return;
+    }
+    setInvokeError(null);
+    setInvokeBusy(true);
+    try {
+      const res = await onInvokePlugin(activeInvokeId, invokeMethod, parsed);
+      setInvokeOutput(res ? JSON.stringify(res, null, 2) : null);
+    } finally {
+      setInvokeBusy(false);
+    }
   };
 
   return (
@@ -70,7 +243,7 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
         {/* Layer 1: Install Guard Scan Form */}
         <section className="stack-sm">
           <h3 className="type-heading">1. Install Guard Static Scanner (F-49)</h3>
-          <form className="row-inline" onSubmit={handleScan}>
+          <form className="row-inline" onSubmit={(e) => void handleScan(e)}>
             <input
               type="text"
               className="input-control"
@@ -87,8 +260,12 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
               value={commitSha}
               onChange={(e) => setCommitSha(e.target.value)}
             />
-            <button type="submit" className="btn btn-primary">
-              <span>Run Static Scan</span>
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={scanBusy}
+            >
+              <span>{scanBusy ? "Scanning..." : "Run Static Scan"}</span>
             </button>
           </form>
           {scanError && <div className="banner-notice fail">{scanError}</div>}
@@ -96,7 +273,16 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
 
         {/* Risk Report & Author Checklist */}
         {scanReport && (
-          <section className="ui-card" data-severity={scanReport.verdict === "block" ? "error" : scanReport.verdict === "warn" ? "warn" : "success"}>
+          <section
+            className="ui-card"
+            data-severity={
+              scanReport.verdict === "block"
+                ? "error"
+                : scanReport.verdict === "warn"
+                  ? "warn"
+                  : "success"
+            }
+          >
             <div className="row-between">
               <div className="row-inline">
                 <span
@@ -113,7 +299,8 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
                 </strong>
               </div>
               <span className="mono type-micro">
-                verdict: {scanReport.verdict} · tree_sha256: {scanReport.treeSha256.slice(0, 12)}
+                verdict: {scanReport.verdict} · tree_sha256:{" "}
+                {scanReport.treeSha256.slice(0, 12)}
               </span>
             </div>
 
@@ -128,7 +315,8 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
               </span>
               <span className="kv-key">LLM Calls</span>
               <span className="kv-val mono">
-                allowed={String(scanReport.requestedPermissions.llmCalls.allowed)} (max $
+                allowed={String(scanReport.requestedPermissions.llmCalls.allowed)}{" "}
+                (max $
                 {scanReport.requestedPermissions.llmCalls.maxUsdPerCall.toFixed(2)})
               </span>
               <span className="kv-key">Data Classes</span>
@@ -171,7 +359,8 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
                     onChange={(e) => setCheckNoNetwork(e.target.checked)}
                   />
                   <span>
-                    I understand plugins run out-of-process with host-enforced egress &amp; redaction.
+                    I understand plugins run out-of-process with host-enforced
+                    egress, rlimit, &amp; redaction.
                   </span>
                 </label>
                 <label className="row-inline type-micro">
@@ -182,30 +371,37 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
                   />
                   <span>
                     Lock pre-spawn integrity to{" "}
-                    <span className="mono">{scanReport.treeSha256.slice(0, 16)}</span>.
+                    <span className="mono">
+                      {scanReport.treeSha256.slice(0, 16)}
+                    </span>
+                    .
                   </span>
                 </label>
                 <div>
                   <button
                     type="button"
                     className="btn btn-primary"
-                    disabled={!checklistComplete}
-                    onClick={() =>
-                      onApproveInstall(
-                        scanReport.treeSha256,
-                        scanReport.manifest.signature
-                          ? "official-signed"
-                          : "reviewed-local",
-                      )
-                    }
+                    disabled={!checklistComplete || installBusy}
+                    onClick={() => {
+                      setInstallBusy(true);
+                      void onApproveInstall({
+                        treeSha256: scanReport.treeSha256,
+                        trustTier: "reviewed-local",
+                      }).finally(() => setInstallBusy(false));
+                    }}
                   >
-                    <span>Approve &amp; Install Plugin</span>
+                    <span>
+                      {installBusy
+                        ? "Installing..."
+                        : "Approve & Install Plugin"}
+                    </span>
                   </button>
                 </div>
               </div>
             ) : (
               <div className="banner-notice fail">
-                Installation blocked by Static Install Guard. Resolve blocking findings before retrying.
+                Installation blocked by Static Install Guard. Resolve blocking
+                findings before retrying.
               </div>
             )}
           </section>
@@ -216,134 +412,367 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
           <h3 className="type-heading">
             2. Installed Plugins &amp; Trust Tiers ({installed.length})
           </h3>
-          <table className="hairline-table">
-            <thead>
-              <tr>
-                <th>Plugin</th>
-                <th>Trust Tier</th>
-                <th>Status</th>
-                <th>tree_sha256</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {installed.map((plg) => (
-                <tr key={plg.installId}>
-                  <td>
-                    <div>
-                      <strong>{plg.name}</strong>{" "}
-                      <span className="mono type-micro muted">{plg.version}</span>
-                    </div>
-                    <div className="mono type-micro muted">
-                      {plg.extensionPoints.join(", ")} · commit {plg.commitSha.slice(0, 8)}
-                    </div>
-                  </td>
-                  <td className="mono type-micro">{plg.trustTier}</td>
-                  <td>
-                    <span className="row-inline mono type-micro">
-                      <span
-                        className={`dot ${
-                          plg.status === "approved"
-                            ? "dot-pass"
-                            : plg.status === "quarantined" || plg.status === "revoked"
-                              ? "dot-fail"
-                              : "dot-warn"
-                        }`}
-                      />
-                      <span>{plg.status}</span>
-                    </span>
-                  </td>
-                  <td className="mono type-micro">{plg.treeSha256.slice(0, 12)}</td>
-                  <td>
-                    <div className="row-inline">
-                      {plg.status === "approved" ? (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => onTransitionPlugin(plg.installId, "disable")}
-                        >
-                          <span>Disable</span>
-                        </button>
-                      ) : plg.status !== "revoked" ? (
-                        <button
-                          type="button"
-                          className="btn btn-sm"
-                          onClick={() => onTransitionPlugin(plg.installId, "reenable")}
-                        >
-                          <span>Re-enable</span>
-                        </button>
-                      ) : null}
-                      {plg.status !== "revoked" && (
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-danger"
-                          onClick={() => onTransitionPlugin(plg.installId, "revoke")}
-                        >
-                          <span>Revoke</span>
-                        </button>
-                      )}
-                    </div>
-                  </td>
+          {installed.length === 0 ? (
+            <div className="empty-state-box">
+              <p className="prose">
+                No plugins installed yet. Scan an entry from the Commit-Pinned
+                Catalog below or provide a local plugin folder path above.
+              </p>
+            </div>
+          ) : (
+            <table className="hairline-table">
+              <thead>
+                <tr>
+                  <th>Plugin</th>
+                  <th>Trust Tier</th>
+                  <th>Status</th>
+                  <th>tree_sha256</th>
+                  <th>Actions</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {installed.map((plg) => (
+                  <tr key={plg.installId}>
+                    <td>
+                      <div>
+                        <strong>{plg.name}</strong>{" "}
+                        <span className="mono type-micro muted">
+                          {plg.version}
+                        </span>
+                      </div>
+                      <div className="mono type-micro muted">
+                        {plg.extensionPoints.join(", ")} · commit{" "}
+                        {plg.commitSha ? plg.commitSha.slice(0, 8) : "local"}
+                      </div>
+                    </td>
+                    <td className="mono type-micro">{plg.trustTier}</td>
+                    <td>
+                      <span className="row-inline mono type-micro">
+                        <span
+                          className={`dot ${
+                            plg.status === "approved"
+                              ? "dot-pass"
+                              : plg.status === "quarantined" ||
+                                  plg.status === "revoked"
+                                ? "dot-fail"
+                                : "dot-warn"
+                          }`}
+                        />
+                        <span>{plg.status}</span>
+                      </span>
+                    </td>
+                    <td className="mono type-micro">
+                      {plg.treeSha256.slice(0, 12)}
+                    </td>
+                    <td>
+                      <div className="row-inline">
+                        {plg.status === "approved" ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() =>
+                              void onTransitionPlugin(plg.installId, "disable")
+                            }
+                          >
+                            <span>Disable</span>
+                          </button>
+                        ) : plg.status !== "revoked" ? (
+                          <button
+                            type="button"
+                            className="btn btn-sm"
+                            onClick={() =>
+                              void onTransitionPlugin(plg.installId, "reenable")
+                            }
+                          >
+                            <span>Re-enable</span>
+                          </button>
+                        ) : null}
+                        {plg.status !== "revoked" && (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            onClick={() =>
+                              void onTransitionPlugin(plg.installId, "revoke")
+                            }
+                          >
+                            <span>Revoke</span>
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </section>
 
-        {/* Commit-Pinned Catalog */}
+        {/* Plugin Invoke Test Runner (F-29, POST /api/plugins/{installId}/invoke) */}
+        <section className="hairline-row stack-sm">
+          <div className="row-between">
+            <h3 className="type-heading">
+              3. Plugin JSON-RPC Invoke Runner (F-29 · 11 Methods)
+            </h3>
+            <span className="mono type-micro muted">
+              dataClass: {projectDataClass}
+            </span>
+          </div>
+          {approvedPlugins.length === 0 ? (
+            <p className="prose muted">
+              Install and approve a plugin to test JSON-RPC methods interactively.
+            </p>
+          ) : (
+            <form className="stack-sm" onSubmit={(e) => void handleInvoke(e)}>
+              <div className="row-inline">
+                <select
+                  aria-label="Select installed plugin to invoke"
+                  className="select-control mono"
+                  value={activeInvokeId}
+                  onChange={(e) => setInvokeInstallId(e.target.value)}
+                >
+                  {approvedPlugins.map((plg) => (
+                    <option key={plg.installId} value={plg.installId}>
+                      {plg.name} ({plg.extensionPoints.join(",")})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Plugin JSON-RPC method"
+                  className="select-control mono"
+                  value={invokeMethod}
+                  onChange={(e) => {
+                    const m = e.target.value as PluginInvokeMethod;
+                    setInvokeMethod(m);
+                    setInvokeParamsText(defaultParamsForMethod(m));
+                  }}
+                >
+                  {ALL_INVOKE_METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="btn btn-sm btn-primary"
+                  disabled={invokeBusy || !activeInvokeId}
+                >
+                  <span>{invokeBusy ? "Invoking..." : "Invoke Plugin"}</span>
+                </button>
+              </div>
+              <textarea
+                className="textarea-control"
+                aria-label="JSON-RPC method parameters"
+                value={invokeParamsText}
+                onChange={(e) => setInvokeParamsText(e.target.value)}
+              />
+              {invokeError && (
+                <div className="banner-notice fail">{invokeError}</div>
+              )}
+              {invokeOutput && <pre className="code-block">{invokeOutput}</pre>}
+            </form>
+          )}
+        </section>
+
+        {/* Commit-Pinned Catalog (using real localPath / commitSha) */}
         <section className="stack-sm">
-          <h3 className="type-heading">3. Commit-Pinned Plugin Catalog (F-41)</h3>
-          <table className="hairline-table">
-            <thead>
-              <tr>
-                <th>Catalog Entry</th>
-                <th>Commit SHA (40-hex)</th>
-                <th>Trust</th>
-                <th>Scan</th>
-              </tr>
-            </thead>
-            <tbody>
-              {catalog.map((cat) => (
-                <tr key={cat.id}>
-                  <td>
-                    <div>
-                      <strong>{cat.name}</strong>{" "}
-                      <span className="mono type-micro muted">{cat.version}</span>
-                    </div>
-                    <div className="type-micro secondary">{cat.description}</div>
-                  </td>
-                  <td className="mono type-micro">{cat.commitSha.slice(0, 12)}</td>
-                  <td className="mono type-micro">{cat.trustTier}</td>
-                  <td>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      onClick={() =>
-                        onScanSource({
-                          localPath: `catalog/${cat.id}`,
-                          commitSha: cat.commitSha,
-                        })
-                      }
-                    >
-                      <span>Scan Risk</span>
-                    </button>
-                  </td>
+          <h3 className="type-heading">
+            4. Commit-Pinned Plugin Catalog ({catalog.length} · F-41)
+          </h3>
+          {catalog.length === 0 ? (
+            <p className="prose muted">
+              No catalog entries returned by <span className="mono">/api/plugins/catalog</span>.
+            </p>
+          ) : (
+            <table className="hairline-table">
+              <thead>
+                <tr>
+                  <th>Catalog Entry</th>
+                  <th>Source</th>
+                  <th>Commit SHA</th>
+                  <th>Trust</th>
+                  <th>Scan</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {catalog.map((cat) => (
+                  <tr key={cat.id}>
+                    <td>
+                      <div>
+                        <strong>{cat.name}</strong>{" "}
+                        <span className="mono type-micro muted">
+                          {cat.version}
+                        </span>
+                      </div>
+                      <div className="type-micro secondary">
+                        {cat.description}
+                      </div>
+                    </td>
+                    <td className="mono type-micro muted">
+                      {cat.localPath ?? cat.id}
+                    </td>
+                    <td className="mono type-micro">
+                      {cat.commitSha.slice(0, 12)}
+                    </td>
+                    <td className="mono type-micro">{cat.trustTier}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        disabled={scanBusy}
+                        onClick={() => {
+                          setScanBusy(true);
+                          const src = cat.localPath
+                            ? { localPath: cat.localPath }
+                            : {
+                                gitUrl: cat.id.includes("://") ? cat.id : undefined,
+                                localPath: cat.id.includes("://")
+                                  ? undefined
+                                  : cat.id,
+                                commitSha: cat.commitSha,
+                              };
+                          void onScanSource(src).finally(() =>
+                            setScanBusy(false),
+                          );
+                        }}
+                      >
+                        <span>Scan Risk</span>
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </section>
 
-        {/* Host-Computed Rule Evidence Table (F-34, Q-04, ADR-002) */}
-        {ruleEvidence && (
-          <section className="stack-sm">
-            <div className="row-between">
-              <h3 className="type-heading">4. Rule Evidence Ledger (F-34)</h3>
+        {/* Host-Computed Rule Evidence Ledger & Linker (F-34, Q-04, ADR-002) */}
+        <section className="hairline-row stack-sm">
+          <div className="row-between">
+            <h3 className="type-heading">5. Rule Evidence Ledger &amp; Linker (F-34)</h3>
+            {ruleEvidence && (
               <span className="mono type-micro">
-                {ruleEvidence.ruleId} · level: <strong>{ruleEvidence.level}</strong>
+                {ruleEvidence.ruleId} · level:{" "}
+                <strong>{ruleEvidence.level}</strong>
                 {ruleEvidence.hasContradictions ? " · contradictions present" : ""}
               </span>
+            )}
+          </div>
+
+          {allRules.length > 0 && (
+            <div className="row-inline">
+              <span className="type-micro muted">Installed Rules:</span>
+              {allRules.map((r) => (
+                <button
+                  key={`${r.pluginId}:${r.ruleId}`}
+                  type="button"
+                  className="filter-chip mono"
+                  onClick={() => {
+                    setEvPluginId(r.pluginId);
+                    setEvRuleId(r.ruleId);
+                    setEvVersionRef(r.pluginVersionRef);
+                    void onLookupRuleEvidence(
+                      r.pluginId,
+                      r.ruleId,
+                      r.pluginVersionRef,
+                    );
+                  }}
+                >
+                  {r.ruleId}
+                </button>
+              ))}
             </div>
+          )}
+
+          <div className="row-inline">
+            <input
+              type="text"
+              className="input-control mono"
+              placeholder="pluginId"
+              value={evPluginId}
+              onChange={(e) => setEvPluginId(e.target.value)}
+            />
+            <input
+              type="text"
+              className="input-control mono"
+              placeholder="ruleId"
+              value={evRuleId}
+              onChange={(e) => setEvRuleId(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!evPluginId.trim() || !evRuleId.trim()}
+              onClick={() =>
+                void onLookupRuleEvidence(
+                  evPluginId.trim(),
+                  evRuleId.trim(),
+                  evVersionRef.trim() || undefined,
+                )
+              }
+            >
+              <span>Load Evidence</span>
+            </button>
+          </div>
+
+          {experiments.length > 0 && (
+            <div className="row-inline">
+              <select
+                aria-label="Experiment to link to lint rule"
+                className="select-control mono"
+                value={evExpId || experiments[0].id}
+                onChange={(e) => setEvExpId(e.target.value)}
+              >
+                {experiments.map((ex) => (
+                  <option key={ex.id} value={ex.id}>
+                    {ex.name} ({ex.id.slice(0, 8)})
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Rule evidence direction"
+                className="select-control mono"
+                value={evDirection}
+                onChange={(e) =>
+                  setEvDirection(
+                    e.target.value as "supports" | "contradicts" | "withdrawn",
+                  )
+                }
+              >
+                <option value="supports">supports</option>
+                <option value="contradicts">contradicts</option>
+                <option value="withdrawn">withdrawn</option>
+              </select>
+              <select
+                aria-label="Supported arm"
+                className="select-control mono"
+                value={evArm}
+                onChange={(e) => setEvArm(e.target.value as "A" | "B")}
+              >
+                <option value="B">Arm B</option>
+                <option value="A">Arm A</option>
+              </select>
+              <button
+                type="button"
+                className="btn btn-sm btn-primary"
+                disabled={!evPluginId.trim() || !evRuleId.trim()}
+                onClick={() =>
+                  void onLinkRuleEvidence({
+                    pluginId: evPluginId.trim(),
+                    pluginVersionRef: evVersionRef.trim() || "local",
+                    ruleId: evRuleId.trim(),
+                    experimentId: evExpId || experiments[0].id,
+                    supportedArm: evArm,
+                    direction: evDirection,
+                  })
+                }
+              >
+                <span>Link Rule Evidence</span>
+              </button>
+            </div>
+          )}
+
+          {ruleEvidence ? (
             <table className="hairline-table">
               <thead>
                 <tr>
@@ -357,7 +786,9 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
               <tbody>
                 {ruleEvidence.links.map((lnk) => (
                   <tr key={lnk.id}>
-                    <td className="mono type-micro">{lnk.experimentId.slice(0, 12)}</td>
+                    <td className="mono type-micro">
+                      {lnk.experimentId.slice(0, 12)}
+                    </td>
                     <td className="mono type-micro">
                       <span className="row-inline">
                         <span
@@ -383,8 +814,13 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
                 ))}
               </tbody>
             </table>
-          </section>
-        )}
+          ) : (
+            <p className="prose muted">
+              Select an installed rule or enter pluginId &amp; ruleId to inspect
+              host-computed evidence links.
+            </p>
+          )}
+        </section>
       </div>
     </div>
   );

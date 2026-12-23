@@ -56,6 +56,18 @@ func EnsureOrLoadIdentity(ctx context.Context, sec *secrets.Store) (identity *ag
 	return id, true, code, nil
 }
 
+// EnsureIdentityWithStatus loads or generates the local X25519 backup identity, returning
+// (identity, oneTimeRecoveryCode, createdNewKey, err). The recovery code is non-empty ONLY
+// when createdNewKey is true so callers (HTTP API / CLI) know when to present it once to
+// the author without ever persisting or logging it (D-10b, N-08).
+func EnsureIdentityWithStatus(ctx context.Context, sec *secrets.Store) (*age.X25519Identity, string, bool, error) {
+	id, createdNew, recoveryCode, err := EnsureOrLoadIdentity(ctx, sec)
+	if err != nil {
+		return nil, "", false, err
+	}
+	return id, recoveryCode, createdNew, nil
+}
+
 // LoadIdentity loads the existing X25519 backup identity from the keychain without creating a new one.
 func LoadIdentity(ctx context.Context, sec *secrets.Store) (*age.X25519Identity, error) {
 	if sec == nil {

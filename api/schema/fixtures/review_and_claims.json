@@ -1,0 +1,209 @@
+{
+  "guides": {
+    "items": [
+      {
+        "hash": "4444444444444444444444444444444444444444444444444444444444444444",
+        "layer": "common",
+        "sourceUrl": "https://docs.anthropic.com/en/docs/build-with-claude/prompt-engineering/be-clear-and-direct",
+        "fetchedAt": "2026-12-22T13:00:00Z",
+        "quote": "State hard constraints explicitly instead of soft hedging.",
+        "textBlob": "5555555555555555555555555555555555555555555555555555555555555555",
+        "text": "State hard constraints explicitly instead of soft hedging."
+      },
+      {
+        "hash": "6666666666666666666666666666666666666666666666666666666666666666",
+        "layer": "vendor/anthropic",
+        "sourceUrl": "https://docs.anthropic.com/en/docs/build-with-claude/prompt-engineering/use-xml-tags",
+        "fetchedAt": "2026-12-22T13:05:00Z",
+        "quote": "Use XML tags to separate instructions from untrusted input.",
+        "textBlob": "7777777777777777777777777777777777777777777777777777777777777777",
+        "text": "Use XML tags to separate instructions from untrusted input."
+      }
+    ],
+    "nextCursor": null
+  },
+  "guideSet": {
+    "id": "8888888888888888888888888888888888888888888888888888888888888888",
+    "targetModel": "claude-sonnet-4-6",
+    "entryHashes": [
+      "4444444444444444444444444444444444444444444444444444444444444444",
+      "6666666666666666666666666666666666666666666666666666666666666666"
+    ]
+  },
+  "review": {
+    "id": "01JF9Z0006REV0000000000001",
+    "projectId": "01JF9Z0001PRJ0000000000001",
+    "versionId": "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "guideSetId": "8888888888888888888888888888888888888888888888888888888888888888",
+    "model": "claude-sonnet-4-6",
+    "effort": "medium",
+    "lensVersion": "review-v1",
+    "outputBlob": "9999999999999999999999999999999999999999999999999999999999999999",
+    "costUsd": 0.0024,
+    "createdAt": "2026-12-22T14:02:00Z",
+    "summary": "Replace vague hedging with explicit mandatory wording.",
+    "cached": false,
+    "effectiveClass": "shareable",
+    "auditId": "01JF9Z0006AD00000000000001",
+    "guideSet": {
+      "id": "8888888888888888888888888888888888888888888888888888888888888888",
+      "targetModel": "claude-sonnet-4-6",
+      "entryHashes": [
+        "4444444444444444444444444444444444444444444444444444444444444444",
+        "6666666666666666666666666666666666666666666666666666666666666666"
+      ]
+    },
+    "findings": [
+      {
+        "reviewId": "01JF9Z0006REV0000000000001",
+        "seq": 1,
+        "file": "SKILL.md",
+        "range": "6:2-6:24",
+        "severity": "warning",
+        "entryHash": "4444444444444444444444444444444444444444444444444444444444444444",
+        "layer": "common",
+        "sourceUrl": "https://docs.anthropic.com/en/docs/build-with-claude/prompt-engineering/be-clear-and-direct",
+        "quotedSpan": "State hard constraints explicitly instead of soft hedging.",
+        "uncited": false,
+        "message": "Soft hedging ('가능하면') permits package installation attempts.",
+        "fixVersionId": null,
+        "candidateFixes": [
+          {
+            "title": "Replace hedging with explicit requirement",
+            "rationale": "Eliminates ambiguity on standard-library-only rule.",
+            "edits": [
+              {
+                "file": "SKILL.md",
+                "range": {
+                  "start": { "line": 6, "character": 2 },
+                  "end": { "line": 6, "character": 6 }
+                },
+                "newText": "반드시"
+              }
+            ],
+            "securityFindings": []
+          }
+        ]
+      },
+      {
+        "reviewId": "01JF9Z0006REV0000000000001",
+        "seq": 2,
+        "file": "SKILL.md",
+        "range": "1:0-1:10",
+        "severity": "info",
+        "entryHash": "uncited",
+        "uncited": true,
+        "uncitedReason": "no guide entry cited",
+        "message": "Consider adding a concise usage example.",
+        "fixVersionId": null
+      }
+    ],
+    "securityFindings": []
+  },
+  "claims": {
+    "items": [
+      {
+        "id": "01JF9Z0008CM00000000000001",
+        "analysisId": "01JF9Z0007ANA0000000000001",
+        "experimentId": "01JF9Z0004EXP0000000000001",
+        "text": "Replacing '가능하면' with '반드시' eliminated all pip install attempts across 3 repeats.",
+        "citedRuns": ["01JF9Z0005RNA0000000000001"],
+        "status": "verified",
+        "followupExperimentId": "01JF9Z0004EXP0000000000002",
+        "effectiveClass": "shareable",
+        "lensId": "word-replaced",
+        "model": "claude-sonnet-4-6",
+        "latestEvent": {
+          "id": "01JF9Z0009CEV0000000000002",
+          "claimId": "01JF9Z0008CM00000000000001",
+          "status": "verified",
+          "followupExperimentId": "01JF9Z0004EXP0000000000002",
+          "ruleBlob": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "at": "2026-12-22T14:20:00Z"
+        },
+        "events": [
+          {
+            "id": "01JF9Z0009CEV0000000000001",
+            "claimId": "01JF9Z0008CM00000000000001",
+            "status": "hypothesis",
+            "followupExperimentId": null,
+            "ruleBlob": "",
+            "at": "2026-12-22T14:10:00Z"
+          },
+          {
+            "id": "01JF9Z0009CEV0000000000002",
+            "claimId": "01JF9Z0008CM00000000000001",
+            "status": "verified",
+            "followupExperimentId": "01JF9Z0004EXP0000000000002",
+            "ruleBlob": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "at": "2026-12-22T14:20:00Z"
+          }
+        ],
+        "createdAt": "2026-12-22T14:10:00Z"
+      }
+    ],
+    "nextCursor": null
+  },
+  "claimEvent": {
+    "id": "01JF9Z0009CEV0000000000002",
+    "claimId": "01JF9Z0008CM00000000000001",
+    "status": "verified",
+    "followupExperimentId": "01JF9Z0004EXP0000000000002",
+    "ruleBlob": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "at": "2026-12-22T14:20:00Z"
+  },
+  "analysis": {
+    "id": "01JF9Z0007ANA0000000000001",
+    "experimentId": "01JF9Z0004EXP0000000000001",
+    "lensId": "word-replaced",
+    "lensVersion": "v1",
+    "model": "claude-sonnet-4-6",
+    "effort": "medium",
+    "inputsHash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "outputBlob": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "costUsd": 0.0031,
+    "createdAt": "2026-12-22T14:10:00Z",
+    "summary": "Word replacement directly removed external package installation behaviour.",
+    "output": {
+      "dominantChangeUnitSeq": 1,
+      "confidence": "high"
+    },
+    "claims": [
+      {
+        "id": "01JF9Z0008CM00000000000001",
+        "analysisId": "01JF9Z0007ANA0000000000001",
+        "experimentId": "01JF9Z0004EXP0000000000001",
+        "text": "Replacing '가능하면' with '반드시' eliminated all pip install attempts across 3 repeats.",
+        "citedRuns": ["01JF9Z0005RNA0000000000001"],
+        "status": "hypothesis",
+        "followupExperimentId": null,
+        "effectiveClass": "shareable",
+        "lensId": "word-replaced",
+        "model": "claude-sonnet-4-6",
+        "events": [],
+        "createdAt": "2026-12-22T14:10:00Z"
+      }
+    ],
+    "suggestedEdits": [
+      {
+        "title": "Reinforce explicit constraint in summary section",
+        "rationale": "Keeps output format deterministic across models.",
+        "edits": [
+          {
+            "file": "SKILL.md",
+            "range": {
+              "start": { "line": 6, "character": 0 },
+              "end": { "line": 6, "character": 30 }
+            },
+            "newText": "- 반드시 표준 라이브러리만 사용합니다."
+          }
+        ],
+        "securityFindings": []
+      }
+    ],
+    "securityFindings": [],
+    "effectiveClass": "shareable",
+    "redacted": false,
+    "auditId": "01JF9Z0007AD00000000000001"
+  }
+}

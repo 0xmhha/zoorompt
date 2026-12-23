@@ -257,14 +257,16 @@ type RunSpec struct {
 	DataClass        store.DataClass
 	Actor            string
 	Target           string
-	Mode             string // "harness" | "controlled"
-	AuthMode         string // "oauth" | "api_key" | "api_key_helper" | "local"
-	Model            string
-	Effort           string
-	MaxTokens        int
-	MaxBudgetUSD     float64
-	Timeout          time.Duration
-	DisableSlashCmds bool // optional --disable-slash-commands in controlled mode (Spike A)
+	Mode                   string // "harness" | "controlled"
+	AuthMode               string // "oauth" | "api_key" | "api_key_helper" | "local"
+	APIKeyHelper           string // optional helper executable/command when AuthMode == "api_key_helper" (D-09)
+	Model                  string
+	Effort                 string
+	MaxTokens              int
+	MaxBudgetUSD           float64
+	Timeout                time.Duration
+	DisableSlashCmds       bool // optional --disable-slash-commands in controlled mode (Spike A)
+	ExcludeBuiltinBaseline bool // when true, omits Spike A Claude Code built-in baseline skills/plugins from AllowList
 
 	PromptVersionID string
 	PromptKind      string            // "file" | "skill" | "plugin"
@@ -297,6 +299,7 @@ type Prepared struct {
 	PluginDir        string
 	SystemPromptFile string
 	MCPConfigFile    string
+	SettingsFile     string // optional isolated settings.json (e.g., apiKeyHelper under slot-k/home/.claude/settings.json)
 	SkillName        string
 	Spec             RunSpec
 	ExcludedPrivate  []string

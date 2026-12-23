@@ -116,14 +116,26 @@ describe("Boot Auth Discriminated-Union State Machine (bootReducer)", () => {
   });
 });
 
-describe("Workspace State Machine, State-Aware Entry & Offline Degradation", () => {
+describe("Workspace State Machine, State-Aware Entry, Live WS & INF Primitives", () => {
+  it("initializes with zero synthetic defaults (spentUsd=0, costCap=0, auditCount=0, empty lists)", () => {
+    const s = createInitialWorkspaceState();
+    expect(s.projects).toEqual([]);
+    expect(s.versions).toEqual([]);
+    expect(s.experiments).toEqual([]);
+    expect(s.spentUsd).toBe(0);
+    expect(s.costCap).toBe(0);
+    expect(s.auditCount).toBe(0);
+    expect(s.syncedDiff).toBeNull();
+    expect(s.activeTimeline).toBeNull();
+    expect(s.activeContextLedger).toBeNull();
+  });
+
   it("implements state-aware entry: <=1 version opens editor, >=2 versions or >=1 experiment opens timeline", () => {
     expect(resolveInitialNav(0, 0)).toBe("editor");
     expect(resolveInitialNav(1, 0)).toBe("editor");
     expect(resolveInitialNav(2, 0)).toBe("timeline");
     expect(resolveInitialNav(1, 1)).toBe("timeline");
 
-    // Hydrate with 1 version & 0 experiments -> editor
     let state = createInitialWorkspaceState();
     state = workspaceReducer(state, {
       type: "HYDRATE_PROJECT_CONTEXT",
@@ -134,7 +146,6 @@ describe("Workspace State Machine, State-Aware Entry & Offline Degradation", () 
     });
     expect(state.nav).toBe("editor");
 
-    // Hydrate with 2 versions -> timeline
     let state2 = createInitialWorkspaceState();
     state2 = workspaceReducer(state2, {
       type: "HYDRATE_PROJECT_CONTEXT",
@@ -146,7 +157,7 @@ describe("Workspace State Machine, State-Aware Entry & Offline Degradation", () 
     expect(state2.nav).toBe("timeline");
   });
 
-  it("toggles collapsible rail, explorer, inspector, and cycles themes", () => {
+  it("toggles collapsible rail, explorer, inspector, applies INF-13 layout presets, and cycles themes", () => {
     let s = createInitialWorkspaceState();
     expect(s.railCollapsed).toBe(true);
     s = workspaceReducer(s, { type: "TOGGLE_RAIL" });
@@ -154,6 +165,30 @@ describe("Workspace State Machine, State-Aware Entry & Offline Degradation", () 
     s = workspaceReducer(s, { type: "TOGGLE_EXPLORER" });
     expect(s.explorerOpen).toBe(false);
     s = workspaceReducer(s, { type: "TOGGLE_INSPECTOR" });
+    expect(s.inspectorOpen).toBe(false);
+
+    s = workspaceReducer(s, {
+      type: "APPLY_LAYOUT_PRESET",
+      preset: "focus_writing",
+    });
+    expect(s.nav).toBe("editor");
+    expect(s.explorerOpen).toBe(false);
+    expect(s.inspectorOpen).toBe(false);
+
+    s = workspaceReducer(s, {
+      type: "APPLY_LAYOUT_PRESET",
+      preset: "diff_analysis",
+    });
+    expect(s.nav).toBe("timeline");
+    expect(s.explorerOpen).toBe(true);
+    expect(s.inspectorOpen).toBe(true);
+
+    s = workspaceReducer(s, {
+      type: "APPLY_LAYOUT_PRESET",
+      preset: "timeline_fullscreen",
+    });
+    expect(s.nav).toBe("timeline");
+    expect(s.explorerOpen).toBe(false);
     expect(s.inspectorOpen).toBe(false);
 
     expect(s.theme).toBe("auto");
@@ -165,18 +200,151 @@ describe("Workspace State Machine, State-Aware Entry & Offline Degradation", () 
     expect(s.theme).toBe("auto");
   });
 
-  it("handles INF-14 offline / keyless degradation cleanly", () => {
+  it("computes INF-14 offline / keyless mode from actual secretsStatus + capabilities (not !keychainAvailable)", () => {
     let s = createInitialWorkspaceState();
+    // Keychain available, capabilities.offlineMode=false, 0 external keys -> keyless!
     s = workspaceReducer(s, {
       type: "SET_CAPABILITIES",
       capabilities: {
         redactorInstalled: false,
         localModelsAvailable: true,
-        keychainAvailable: false,
+        keychainAvailable: true,
         offlineMode: false,
       },
     });
+    expect(s.offlineMode).toBe(false);
+
+    s = workspaceReducer(s, {
+      type: "SET_SECRETS_STATUS",
+      secretsStatus: [
+        { provider: "anthropic_api_key", configured: false },
+        { provider: "openai_api_key", configured: false },
+        { provider: "github_token", configured: true },
+      ],
+    });
     expect(s.offlineMode).toBe(true);
+
+    // Configuring anthropic_api_key clears keyless mode
+    s = workspaceReducer(s, {
+      type: "SET_SECRETS_STATUS",
+      secretsStatus: [
+        { provider: "anthropic_api_key", configured: true },
+        { provider: "openai_api_key", configured: false },
+      ],
+    });
+    expect(s.offlineMode).toBe(false);
+
+    // Explicit server offlineMode=true still enables offlineMode
+    s = workspaceReducer(s, {
+      type: "SET_CAPABILITIES",
+      capabilities: {
+        redactorInstalled: false,
+        localModelsAvailable: true,
+        keychainAvailable: true,
+        offlineMode: true,
+      },
+    });
+    expect(s.offlineMode).toBe(true);
+  });
+
+  it("updates activeContextLedger on run.context_turn, syncs verdict.updated into both experiments and syncedDiff, and tracks plugin.progress", () => {
+    let s = createInitialWorkspaceState();
+    s = workspaceReducer(s, {
+      type: "HYDRATE_PROJECT_CONTEXT",
+      projects: DEMO_PROJECTS,
+      activeProjectId: DEMO_PROJECTS[0].id,
+      versions: DEMO_VERSIONS,
+      experiments: DEMO_EXPERIMENTS,
+      syncedDiff: DEMO_SYNCED_DIFF,
+    });
+
+    // run.context_turn appends turn into activeContextLedger
+    s = workspaceReducer(s, {
+      type: "WS_EVENT_RECEIVED",
+      event: {
+        type: "run.context_turn",
+        seq: 1003,
+        at: "2026-12-22T14:00:12.150Z",
+        payload: {
+          runId: "01JF9Z0005RNA0000000000001",
+          turnSeq: 1,
+          tokensIn: 2118,
+          tokensCached: 1420,
+          tokensOut: 185,
+          segmentSummary: [
+            { kind: "harness_system", bytes: 5480, estTokens: 1420 },
+            { kind: "author_prompt", bytes: 420, estTokens: 110 },
+          ],
+        },
+      },
+    });
+    expect(s.activeContextLedger?.runId).toBe("01JF9Z0005RNA0000000000001");
+    expect(s.activeContextLedger?.turns).toHaveLength(1);
+    expect(s.activeContextLedger?.turns[0].segments).toHaveLength(2);
+    expect(s.activeContextLedger?.turns[0].tokensCached).toBe(1420);
+
+    // verdict.updated syncs BOTH experiments[] and syncedDiff.verdictDelta.verdicts
+    const updatedVerdict = {
+      caseId: "c333333333333333333333333333333333333333333333333333333333333333",
+      graderId: "stdlib-only",
+      kA: 1,
+      nA: 5,
+      kB: 5,
+      nB: 5,
+      envFailures: 0,
+      result: "B wins" as const,
+      fisherP: 0.0476,
+      adoptionAllowed: true,
+    };
+    s = workspaceReducer(s, {
+      type: "WS_EVENT_RECEIVED",
+      event: {
+        type: "verdict.updated",
+        seq: 1006,
+        at: "2026-12-22T14:00:35.000Z",
+        payload: {
+          experimentId: "01JF9Z0004EXP0000000000001",
+          verdicts: [updatedVerdict],
+        },
+      },
+    });
+    expect(s.experiments[0].verdicts[0].graderId).toBe("stdlib-only");
+    expect(s.syncedDiff?.verdictDelta?.verdicts[0].graderId).toBe("stdlib-only");
+
+    // plugin.progress updates and clears at 100%
+    s = workspaceReducer(s, {
+      type: "WS_EVENT_RECEIVED",
+      event: {
+        type: "plugin.progress",
+        seq: 1007,
+        at: "2026-12-22T14:00:40.000Z",
+        payload: {
+          pluginId: "com.example.ko-clarity-linter",
+          token: "tok-1",
+          message: "Scanning...",
+          percentage: 50,
+          spentUsd: 0,
+        },
+      },
+    });
+    expect(s.pluginProgress?.percentage).toBe(50);
+
+    s = workspaceReducer(s, {
+      type: "WS_EVENT_RECEIVED",
+      event: {
+        type: "plugin.progress",
+        seq: 1008,
+        at: "2026-12-22T14:00:41.000Z",
+        payload: {
+          pluginId: "com.example.ko-clarity-linter",
+          token: "tok-1",
+          message: "Done",
+          percentage: 100,
+          spentUsd: 0,
+        },
+      },
+    });
+    expect(s.pluginProgress).toBeNull();
   });
 
   it("updates telemetry & alerts on WS events and Emergency Stop (INF-04)", () => {
@@ -223,23 +391,42 @@ describe("Workspace State Machine, State-Aware Entry & Offline Degradation", () 
     expect(s.activeRun?.status).toBe("cancelled");
   });
 
-  it("computes INF-05 Fisher power estimate and INF-10 diff noise filtering", () => {
+  it("computes INF-05 Fisher power estimate and INF-10 distinct 5-chip diff noise filtering", () => {
     expect(computeFisherPowerEstimate(3).poweredFor05).toBe(false);
     expect(computeFisherPowerEstimate(4).poweredFor05).toBe(true);
     expect(computeFisherPowerEstimate(5).minPValue).toBeLessThan(0.05);
+
+    const all = filterChangeUnits(DEMO_SYNCED_DIFF.changeUnits, "all");
+    expect(all).toHaveLength(6);
+
+    const hideFormat = filterChangeUnits(
+      DEMO_SYNCED_DIFF.changeUnits,
+      "hide_format",
+    );
+    expect(hideFormat.some((u) => u.kind === "format")).toBe(false);
+    expect(hideFormat.some((u) => u.kind === "reorder")).toBe(true);
+    expect(hideFormat).toHaveLength(5);
 
     const substantive = filterChangeUnits(
       DEMO_SYNCED_DIFF.changeUnits,
       "substantive",
     );
     expect(substantive.some((u) => u.kind === "format")).toBe(false);
-    expect(substantive).toHaveLength(5);
+    expect(substantive.some((u) => u.kind === "reorder")).toBe(false);
+    expect(substantive).toHaveLength(4);
 
     const wordSentence = filterChangeUnits(
       DEMO_SYNCED_DIFF.changeUnits,
       "word_sentence",
     );
     expect(wordSentence.every((u) => u.scope !== "structure")).toBe(true);
+
+    const structure = filterChangeUnits(
+      DEMO_SYNCED_DIFF.changeUnits,
+      "structure",
+    );
+    expect(structure.every((u) => u.scope === "structure")).toBe(true);
+    expect(structure).toHaveLength(2);
   });
 });
 
@@ -286,7 +473,7 @@ describe("Frontend Security Guards & Design Parity (RT-03, N-10, F-13, V-20)", (
     expect(html).not.toContain("allow-same-origin");
   });
 
-  it("BlindVoteModal renders zero arm names or version labels in DOM (F-13)", () => {
+  it("BlindVoteModal renders zero arm names or version labels and supports clean empty queue state (F-13)", () => {
     const html = renderToStaticMarkup(
       React.createElement(BlindVoteModal, {
         open: true,
@@ -298,6 +485,18 @@ describe("Frontend Security Guards & Design Parity (RT-03, N-10, F-13, V-20)", (
     expect(html).toContain("Option Left");
     expect(html).toContain("Option Right");
     expect(html).not.toMatch(/Arm A|Arm B|versionId|v1 baseline|v2 strict/i);
+
+    const emptyHtml = renderToStaticMarkup(
+      React.createElement(BlindVoteModal, {
+        open: true,
+        pair: null,
+        emptyMessage: "No unvoted blind pairs remaining.",
+        onVote: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(emptyHtml).toContain("No Unvoted Blind Pairs Remaining");
+    expect(emptyHtml).not.toMatch(/Arm A|Arm B/i);
   });
 
   it("renders canonical C-2 pawprint BrandMark and 6-item + Settings UnifiedNavRail (V-20)", () => {

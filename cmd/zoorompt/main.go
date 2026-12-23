@@ -51,10 +51,14 @@ type doctorReport struct {
 }
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(runWithIO(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	return runWithIO(args, os.Stdin, stdout, stderr)
+}
+
+func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		printUsage(stdout)
 		return 0
@@ -67,6 +71,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runServe(args[1:], stdout, stderr)
 	case "import":
 		return runImport(args[1:], stdout, stderr)
+	case "case":
+		return runCaseCLI(args[1:], stdout, stderr)
+	case "experiment":
+		return runExperimentCreateCLI(args[1:], stdout, stderr)
 	case "run":
 		return runExperimentCLI(args[1:], stdout, stderr)
 	case "status":
@@ -75,6 +83,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runVerdict(args[1:], stdout, stderr)
 	case "context":
 		return runContext(args[1:], stdout, stderr)
+	case "review":
+		return runReviewCLI(args[1:], stdout, stderr)
+	case "analyse":
+		return runAnalyseCLI(args[1:], stdout, stderr)
+	case "plugin":
+		return runPluginCLI(args[1:], stdout, stderr)
+	case "publish":
+		return runPublishCLI(args[1:], stdout, stderr)
+	case "tutorial":
+		return runTutorialCLI(args[1:], stdout, stderr)
+	case "backup":
+		return runBackupCLI(args[1:], stdin, stdout, stderr)
+	case "sync":
+		return runSyncCLI(args[1:], stdout, stderr)
 	case "doctor":
 		return runDoctor(args[1:], stdout, stderr)
 	case "help", "-h", "--help":
@@ -91,12 +113,26 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "zoorompt — local-first prompt engineering debugger & workbench")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  zoorompt serve [--data-dir PATH] [--concurrency N] [--no-browser]  Launch 127.0.0.1 API + embedded Web UI")
+	fmt.Fprintln(w, "  zoorompt serve [--data-dir PATH] [--concurrency N] [--no-browser] [--offline] [--catalog PATH]")
+	fmt.Fprintln(w, "                                                                     Launch 127.0.0.1 API + embedded Web UI")
 	fmt.Fprintln(w, "  zoorompt import --project NAME --path PATH [--class CLASS]         Import prompt/skill version (F-01, F-37)")
+	fmt.Fprintln(w, "  zoorompt case create --project ID --name NAME (--message TEXT | --eval-dir PATH)")
+	fmt.Fprintln(w, "                                                                     Create test case or import eval suite (F-04)")
+	fmt.Fprintln(w, "  zoorompt experiment create --project ID --a VER --b VER --criteria TEXT --runner R --model M")
+	fmt.Fprintln(w, "                                                                     Create formal A/B experiment (F-09)")
 	fmt.Fprintln(w, "  zoorompt run --experiment ID [--data-dir PATH]                     Execute formal A/B experiment (F-09)")
 	fmt.Fprintln(w, "  zoorompt status [--project ID] [--experiment ID] [--json]          Inspect projects & experiment status")
 	fmt.Fprintln(w, "  zoorompt verdict --experiment ID [--json]                          Display 9-4 & Fisher verdicts (F-11)")
 	fmt.Fprintln(w, "  zoorompt context --run ID [--json]                                 Display per-turn context ledger (F-47)")
+	fmt.Fprintln(w, "  zoorompt review --project ID --version SHA --target-model M --model M [--effort E]")
+	fmt.Fprintln(w, "                                                                     Run isolated guide-cited prompt review (F-17)")
+	fmt.Fprintln(w, "  zoorompt analyse --experiment ID --lens NAME --model M [--effort E]")
+	fmt.Fprintln(w, "                                                                     Run versioned data-only lens analysis (F-20, F-21)")
+	fmt.Fprintln(w, "  zoorompt plugin <list|scan|install|disable|revoke> [flags]         Manage 3-layer guarded stdio plugins (F-28, F-49)")
+	fmt.Fprintln(w, "  zoorompt publish <package|github|live-check> [flags]               Package, publish to GitHub, or inspect live client (F-42..F-44)")
+	fmt.Fprintln(w, "  zoorompt tutorial <list|import|check|export-step> [flags]          Manage interactive prompt workshops (F-45, F-46)")
+	fmt.Fprintln(w, "  zoorompt backup <run|verify|restore|import-key> [flags]            Encrypted age/zstd backup & Tar-Slip-safe restore (F-26)")
+	fmt.Fprintln(w, "  zoorompt sync run [--s3-endpoint URL --s3-bucket NAME ...]         RLS-verified Postgres + S3 cloud sync (F-27)")
 	fmt.Fprintln(w, "  zoorompt doctor [--data-dir PATH] [--clean-slots] [--check-ollama] Environment & security diagnostics (INF-12)")
 	fmt.Fprintln(w, "  zoorompt version                                                   Print binary version and runtime")
 }
@@ -109,6 +145,8 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	dataDir := fs.String("data-dir", defaultDir, "Path to zoorompt data directory")
 	concurrency := fs.Int("concurrency", 2, "Maximum concurrent isolated execution slots")
 	noBrowser := fs.Bool("no-browser", false, "Do not automatically open the system browser")
+	offlineMode := fs.Bool("offline", false, "Start in offline mode (INF-14)")
+	catalogPath := fs.String("catalog", "", "Optional path to commit-pinned plugin catalog JSON (F-41)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -120,6 +158,9 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		DataDir:     *dataDir,
 		Concurrency: *concurrency,
 		StartProxy:  true,
+		OfflineMode: *offlineMode,
+		CatalogPath: *catalogPath,
+		WarnWriter:  stderr,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "zoorompt serve: %v\n", err)

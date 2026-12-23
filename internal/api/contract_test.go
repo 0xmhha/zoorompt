@@ -37,9 +37,42 @@ func assertJSONRoundTripEqual(t *testing.T, name string, fixtureBytes []byte, dt
 }
 
 // TestContractGoldenSchemas verifies D-11 single wire schema parity by strictly decoding
-// ALL 9 golden JSON fixtures in api/schema/fixtures/*.json with DisallowUnknownFields()
-// into Go DTOs and verifying exact round-trip marshaling plus negative F-13 leak guards.
+// ALL 13 golden JSON fixtures in api/schema/fixtures/*.json with DisallowUnknownFields()
+// into Go DTOs, verifying exact round-trip marshaling, checking contract.json $defs coverage,
+// and enforcing negative F-13 leak guards.
 func TestContractGoldenSchemas(t *testing.T) {
+	contractPath := filepath.Join("..", "..", "api", "schema", "contract.json")
+	rawContract, err := os.ReadFile(contractPath)
+	if err != nil {
+		t.Fatalf("read contract.json: %v", err)
+	}
+	var contractDoc struct {
+		Defs map[string]any `json:"$defs"`
+	}
+	if err := json.Unmarshal(rawContract, &contractDoc); err != nil {
+		t.Fatalf("parse contract.json: %v", err)
+	}
+	requiredDefs := []string{
+		"ErrorEnvelope", "AuthExchangeResponse", "WSTicketResponse", "HealthResponse",
+		"PaginatedResponse", "ProjectDTO", "VersionDTO", "CaseDTO", "ScenarioDTO",
+		"ExperimentSummaryDTO", "ExperimentDetailDTO", "ExperimentCaseDTO", "ExperimentEventDTO",
+		"RunSummaryDTO", "RunDetailDTO", "GraderResultDTO", "BehaviourEventDTO", "RunArtifactDTO",
+		"SyncedDiffBundleDTO", "RunTimelineDTO", "RunContextLedgerDTO", "BlindPairDTO",
+		"GuideEntryDTO", "GuideSetDTO", "ReviewDTO", "ReviewFindingDTO",
+		"ClaimDTO", "ClaimEventDTO", "AnalysisDTO", "HistorySearchItemDTO",
+		"RunnerInfoDTO", "SecretsStatusResponse", "AuditEntryDTO", "EnvironmentDTO",
+		"InstalledPluginDTO", "CatalogPluginDTO", "PluginScanReportDTO", "RuleEvidenceSummaryDTO",
+		"ReleaseDTO", "LiveClientPlanDTO", "WorkshopDTO",
+		"BackupRunResponseDTO", "BackupConfigDTO", "SyncConfigDTO", "SyncReportDTO",
+		"WSEventEnvelope", "WSClientAuthMessage", "WSClientResumeMessage",
+		"ProjectsVersionsFixture", "ReviewAndClaimsFixture", "SystemAndPluginsFixture",
+	}
+	for _, name := range requiredDefs {
+		if _, ok := contractDoc.Defs[name]; !ok {
+			t.Fatalf("api/schema/contract.json missing required $defs.%s", name)
+		}
+	}
+
 	fixturesDir := filepath.Join("..", "..", "api", "schema", "fixtures")
 
 	entries, err := os.ReadDir(fixturesDir)
@@ -52,8 +85,8 @@ func TestContractGoldenSchemas(t *testing.T) {
 			jsonCount++
 		}
 	}
-	if jsonCount != 9 {
-		t.Fatalf("expected exactly 9 golden JSON fixtures in %s, found %d", fixturesDir, jsonCount)
+	if jsonCount != 13 {
+		t.Fatalf("expected exactly 13 golden JSON fixtures in %s, found %d", fixturesDir, jsonCount)
 	}
 
 	readFix := func(name string) []byte {
@@ -183,5 +216,60 @@ func TestContractGoldenSchemas(t *testing.T) {
 		if len(seen) != 12 {
 			t.Fatalf("expected 12 distinct WS event types, got %d", len(seen))
 		}
+	})
+
+	t.Run("projects_versions.json", func(t *testing.T) {
+		raw := readFix("projects_versions.json")
+		var dto ProjectsVersionsFixture
+		decodeStrict(t, raw, &dto)
+		assertJSONRoundTripEqual(t, "projects_versions", raw, dto)
+		if len(dto.Projects.Items) != 2 || dto.Projects.NextCursor == nil {
+			t.Fatalf("expected paginated projects fixture with nextCursor, got %+v", dto.Projects)
+		}
+		if len(dto.ExperimentDetail.Cases) != 1 || len(dto.ExperimentDetail.Events) != 2 || len(dto.ExperimentDetail.Runs) != 1 {
+			t.Fatalf("unexpected experimentDetail fixture counts: %+v", dto.ExperimentDetail)
+		}
+		if len(dto.RunDetail.GraderResults) != 1 || len(dto.RunDetail.BehaviourEvents) != 1 {
+			t.Fatalf("unexpected runDetail fixture counts: %+v", dto.RunDetail)
+		}
+	})
+
+	t.Run("review_and_claims.json", func(t *testing.T) {
+		raw := readFix("review_and_claims.json")
+		var dto ReviewAndClaimsFixture
+		decodeStrict(t, raw, &dto)
+		assertJSONRoundTripEqual(t, "review_and_claims", raw, dto)
+		if len(dto.Guides.Items) != 2 || len(dto.Review.Findings) != 2 || len(dto.Claims.Items) != 1 {
+			t.Fatalf("unexpected review_and_claims fixture contents: %+v", dto)
+		}
+		if dto.Analysis.LensID == "" || len(dto.Analysis.Claims) != 1 || len(dto.Analysis.SuggestedEdits) != 1 {
+			t.Fatalf("unexpected analysis fixture contents: %+v", dto.Analysis)
+		}
+	})
+
+	t.Run("system_and_plugins.json", func(t *testing.T) {
+		raw := readFix("system_and_plugins.json")
+		var dto SystemAndPluginsFixture
+		decodeStrict(t, raw, &dto)
+		assertJSONRoundTripEqual(t, "system_and_plugins", raw, dto)
+		if len(dto.Runners.Items) != 2 || len(dto.CatalogPlugins.Items) != 1 || dto.CatalogPlugins.Items[0].LocalPath == "" {
+			t.Fatalf("unexpected system_and_plugins fixture contents: %+v", dto)
+		}
+		if dto.LiveClientPlan.InstallCommand == "" || dto.LiveClientPlan.UndoCommand == "" {
+			t.Fatalf("unexpected liveClientPlan fixture: %+v", dto.LiveClientPlan)
+		}
+		if dto.BackupRun.Summary.BackupID == "" || dto.BackupRun.RecoveryCodeOnce != "" {
+			t.Fatalf("unexpected backupRun fixture: %+v", dto.BackupRun)
+		}
+	})
+
+	t.Run("ws_client_messages.json", func(t *testing.T) {
+		raw := readFix("ws_client_messages.json")
+		var msgs []WSClientMessage
+		decodeStrict(t, raw, &msgs)
+		if len(msgs) != 2 || msgs[0].Type != "auth" || msgs[1].Type != "resume" || msgs[1].LastSeq == nil || *msgs[1].LastSeq != 42 {
+			t.Fatalf("unexpected ws_client_messages fixture: %+v", msgs)
+		}
+		assertJSONRoundTripEqual(t, "ws_client_messages", raw, msgs)
 	})
 }

@@ -1,45 +1,106 @@
 import { z } from "zod";
 import {
+  AnalysisDTOSchema,
   AuditEntryDTOSchema,
   AuthExchangeRequestDTOSchema,
   AuthExchangeResponseSchema,
+  BackupConfigDTOSchema,
+  BackupRunResponseDTOSchema,
   BlindPairDTOSchema,
   BlindVoteRequestDTOSchema,
   CaseDTOSchema,
   CatalogPluginDTOSchema,
+  ChangeUnitDTOSchema,
+  ClaimDTOSchema,
+  ClaimEventDTOSchema,
+  DeploymentSmokeTestDTOSchema,
+  DivergenceReportDTOSchema,
+  EnvironmentDTOSchema,
   ErrorEnvelopeSchema,
+  EstimateResultDTOSchema,
+  ExperimentDetailDTOSchema,
   ExperimentSummaryDTOSchema,
+  GuideComposeResponseDTOSchema,
+  GuideEntryDTOSchema,
   HealthResponseSchema,
   HistorySearchItemDTOSchema,
+  ImportVersionResponseDTOSchema,
   InstalledPluginDTOSchema,
+  LensDefinitionDTOSchema,
+  LensRecordDTOSchema,
+  LiveClientPlanDTOSchema,
+  LiveClientStatusDTOSchema,
+  PackageReportDTOSchema,
+  PlaygroundRunResponseDTOSchema,
   PluginScanReportDTOSchema,
   ProjectDTOSchema,
+  PromptChangedResponseDTOSchema,
   ReleaseDTOSchema,
+  ReleaseRecordDTOSchema,
+  RestoreResultDTOSchema,
+  ReviewDTOSchema,
+  RuleEvidenceRecordDTOSchema,
   RuleEvidenceSummaryDTOSchema,
+  RunArtifactDTOSchema,
   RunContextLedgerDTOSchema,
+  RunDetailDTOSchema,
   RunTimelineDTOSchema,
   RunnerInfoDTOSchema,
   ScenarioDTOSchema,
   SecretsStatusResponseSchema,
+  StepCheckResultDTOSchema,
+  SyncConfigDTOSchema,
+  SyncReportDTOSchema,
   SyncedDiffBundleDTOSchema,
+  VerifyReportDTOSchema,
   VersionDTOSchema,
   WSTicketResponseSchema,
   WorkshopDTOSchema,
   makePaginatedSchema,
+  type AnalysisDTO,
   type AuthExchangeResponse,
+  type BackupConfigDTO,
+  type BackupRunResponseDTO,
   type BlindPairDTO,
   type BlindVoteRequestDTO,
+  type CaseDTO,
+  type ClaimEventDTO,
   type DataClass,
+  type DeploymentSmokeTestDTO,
+  type DivergenceReportDTO,
   type ErrorCode,
+  type EstimateResultDTO,
+  type ExperimentDetailDTO,
+  type ExperimentSummaryDTO,
+  type GuideComposeResponseDTO,
+  type GuideEntryDTO,
   type HealthResponse,
+  type ImportVersionResponseDTO,
+  type LensDefinitionDTO,
+  type LiveClientPlanDTO,
+  type LiveClientStatusDTO,
+  type PackageReportDTO,
+  type PlaygroundRunResponseDTO,
   type PluginScanReportDTO,
   type ProjectDTO,
+  type PromptChangedResponseDTO,
+  type ReleaseRecordDTO,
+  type RestoreResultDTO,
+  type ReviewDTO,
   type RuleEvidenceSummaryDTO,
+  type RunArtifactDTO,
   type RunContextLedgerDTO,
+  type RunDetailDTO,
   type RunTimelineDTO,
+  type ScenarioDTO,
+  type StepCheckResultDTO,
+  type SyncConfigDTO,
+  type SyncReportDTO,
   type SyncedDiffBundleDTO,
+  type VerifyReportDTO,
   type VersionDTO,
   type WSTicketResponse,
+  type WorkshopDTO,
 } from "./schemas";
 
 export class ApiError extends Error {
@@ -82,7 +143,180 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
+export interface PaginationParams {
+  cursor?: string;
+  limit?: number;
+}
+
+export interface GraderSpecInput {
+  id: string;
+  kind: "file" | "regex" | "behaviour" | "llm" | "plugin";
+  config: Record<string, unknown>;
+}
+
 const GenericAckSchema = z.object({ ok: z.boolean().optional() }).passthrough();
+
+const SecretMutationResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    provider: z.string(),
+    configured: z.boolean(),
+  })
+  .strict();
+
+const EmergencyStopResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    stoppedCount: z.number().int().min(0),
+  })
+  .strict();
+
+const ComputeChangesResponseSchema = z
+  .object({
+    changeId: z.string(),
+    aVersionId: z.string(),
+    bVersionId: z.string(),
+    createdAt: z.string(),
+    changeUnits: z.array(ChangeUnitDTOSchema),
+  })
+  .strict();
+
+const ExperimentActionResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    experimentId: z.string(),
+    status: z.string(),
+    costCap: z.number().optional(),
+  })
+  .strict();
+
+const RunArtifactsResponseSchema = z
+  .object({
+    runId: z.string(),
+    artifacts: z.array(RunArtifactDTOSchema),
+  })
+  .strict();
+
+const BlindVoteResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    voteId: z.string(),
+  })
+  .strict();
+
+const GuidePackImportResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    importedCount: z.number().int().min(0),
+    entries: z.array(GuideEntryDTOSchema),
+  })
+  .strict();
+
+const RegisterLensResponseSchema = z
+  .object({
+    lens: LensRecordDTOSchema,
+    definition: LensDefinitionDTOSchema,
+  })
+  .strict();
+
+const PostRuleEvidenceResponseSchema = z.union([
+  z
+    .object({
+      evidence: RuleEvidenceRecordDTOSchema,
+      summary: RuleEvidenceSummaryDTOSchema,
+    })
+    .strict(),
+  RuleEvidenceRecordDTOSchema,
+]);
+
+const InstallPluginResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    plugin: InstalledPluginDTOSchema,
+    report: PluginScanReportDTOSchema,
+  })
+  .strict();
+
+const PluginTransitionResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    installId: z.string(),
+    status: z.string(),
+  })
+  .strict();
+
+const PackageReleaseResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    report: PackageReportDTOSchema,
+    release: ReleaseRecordDTOSchema.optional(),
+  })
+  .strict();
+
+const PublishGitHubResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    release: ReleaseRecordDTOSchema,
+  })
+  .strict();
+
+const InstallLiveClientResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    smokeTest: DeploymentSmokeTestDTOSchema,
+  })
+  .strict();
+
+const CheckTutorialStepResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    result: StepCheckResultDTOSchema,
+  })
+  .strict();
+
+const VerifyBackupResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    jobId: z.string(),
+    verified: z.boolean(),
+    report: VerifyReportDTOSchema,
+  })
+  .strict();
+
+const RestoreBackupResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    jobId: z.string(),
+    result: RestoreResultDTOSchema,
+  })
+  .strict();
+
+const ImportRecoveryCodeResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    imported: z.boolean(),
+    recipientPublicKey: z.string(),
+  })
+  .strict();
+
+const RunCloudSyncResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    jobId: z.string(),
+    report: SyncReportDTOSchema,
+  })
+  .strict();
+
+function appendPagination(qs: URLSearchParams, params?: PaginationParams): void {
+  if (!params) return;
+  if (params.cursor) qs.set("cursor", params.cursor);
+  if (params.limit !== undefined) qs.set("limit", String(params.limit));
+}
+
+function withQuery(path: string, qs: URLSearchParams): string {
+  const encoded = qs.toString();
+  return encoded ? `${path}?${encoded}` : path;
+}
 
 export class ZooromptClient {
   private readonly baseUrl: string;
@@ -172,7 +406,55 @@ export class ZooromptClient {
     return validated.data;
   }
 
-  // ---- Auth & System ----
+  private async requestRaw(path: string, signal?: AbortSignal): Promise<Response> {
+    let response: Response;
+    try {
+      response = await this.fetchFn(`${this.baseUrl}${path}`, {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        signal,
+      });
+    } catch (err) {
+      throw new ApiError({
+        status: 0,
+        code: "NETWORK_ERROR",
+        message: err instanceof Error ? err.message : "Local server unreachable",
+      });
+    }
+
+    if (!response.ok) {
+      const text = await response.text();
+      try {
+        const parsed = JSON.parse(text);
+        const env = ErrorEnvelopeSchema.safeParse(parsed);
+        if (env.success) {
+          throw new ApiError({
+            status: response.status,
+            code: env.data.error.code,
+            message: env.data.error.message,
+            details: env.data.error.details,
+            requestId: env.data.error.requestId,
+          });
+        }
+      } catch (e) {
+        if (e instanceof ApiError) throw e;
+      }
+      throw new ApiError({
+        status: response.status,
+        code: response.status === 403 ? "EGRESS_DENIED" : "INTERNAL_ERROR",
+        message: `HTTP ${response.status} on GET ${path}`,
+      });
+    }
+    return response;
+  }
+
+  // ---- System & Auth ----
+
+  getHealth(): Promise<HealthResponse> {
+    return this.request("/api/health", HealthResponseSchema);
+  }
 
   exchangeAuthCode(code: string): Promise<AuthExchangeResponse> {
     const payload = AuthExchangeRequestDTOSchema.parse({ code });
@@ -182,19 +464,47 @@ export class ZooromptClient {
     });
   }
 
-  requestWSTicket(): Promise<WSTicketResponse> {
+  issueWSTicket(): Promise<WSTicketResponse> {
     return this.request("/api/auth/ws-ticket", WSTicketResponseSchema, {
       method: "POST",
       body: {},
     });
   }
 
-  getHealth(): Promise<HealthResponse> {
-    return this.request("/api/health", HealthResponseSchema);
+  listAudit(params?: {
+    action?: string;
+    destination?: string;
+    outcome?: string;
+    cursor?: string;
+    limit?: number;
+  }) {
+    const qs = new URLSearchParams();
+    if (params?.action) qs.set("action", params.action);
+    if (params?.destination) qs.set("destination", params.destination);
+    if (params?.outcome) qs.set("outcome", params.outcome);
+    appendPagination(qs, params);
+    return this.request(
+      withQuery("/api/audit", qs),
+      makePaginatedSchema(AuditEntryDTOSchema),
+    );
   }
 
-  listRunners() {
-    return this.request("/api/runners", makePaginatedSchema(RunnerInfoDTOSchema));
+  listRunners(params?: PaginationParams) {
+    const qs = new URLSearchParams();
+    appendPagination(qs, params);
+    return this.request(
+      withQuery("/api/runners", qs),
+      makePaginatedSchema(RunnerInfoDTOSchema),
+    );
+  }
+
+  listEnvironments(params?: PaginationParams) {
+    const qs = new URLSearchParams();
+    appendPagination(qs, params);
+    return this.request(
+      withQuery("/api/environments", qs),
+      makePaginatedSchema(EnvironmentDTOSchema),
+    );
   }
 
   getSecretsStatus() {
@@ -204,7 +514,7 @@ export class ZooromptClient {
   setSecret(provider: string, value: string) {
     return this.request(
       `/api/secrets/${encodeURIComponent(provider)}`,
-      GenericAckSchema,
+      SecretMutationResponseSchema,
       { method: "PUT", body: { value } },
     );
   }
@@ -212,22 +522,27 @@ export class ZooromptClient {
   deleteSecret(provider: string) {
     return this.request(
       `/api/secrets/${encodeURIComponent(provider)}`,
-      GenericAckSchema,
+      SecretMutationResponseSchema,
       { method: "DELETE" },
     );
   }
 
-  listAudit(limit = 50) {
-    return this.request(
-      `/api/audit?limit=${encodeURIComponent(String(limit))}`,
-      makePaginatedSchema(AuditEntryDTOSchema),
-    );
+  emergencyStop() {
+    return this.request("/api/runs/emergency-stop", EmergencyStopResponseSchema, {
+      method: "POST",
+      body: {},
+    });
   }
 
-  // ---- Projects & Versions ----
+  // ---- Projects, Versions & Diffs ----
 
-  listProjects() {
-    return this.request("/api/projects", makePaginatedSchema(ProjectDTOSchema));
+  listProjects(params?: PaginationParams) {
+    const qs = new URLSearchParams();
+    appendPagination(qs, params);
+    return this.request(
+      withQuery("/api/projects", qs),
+      makePaginatedSchema(ProjectDTOSchema),
+    );
   }
 
   createProject(input: {
@@ -241,21 +556,41 @@ export class ZooromptClient {
     });
   }
 
-  listVersions(projectId: string) {
+  importVersion(
+    projectId: string,
+    input: {
+      path?: string;
+      localPath?: string;
+      kind?: "file" | "skill" | "plugin";
+      files?: { path: string; content: string }[] | Record<string, string>;
+      parentVersionId?: string;
+      label?: string;
+      originKind?: "import" | "edit" | "suggestion" | "fix" | "tutorial";
+      originId?: string;
+      confirmElevation?: boolean;
+    },
+  ): Promise<ImportVersionResponseDTO> {
     return this.request(
-      `/api/projects/${encodeURIComponent(projectId)}/versions`,
-      makePaginatedSchema(VersionDTOSchema),
+      `/api/projects/${encodeURIComponent(projectId)}/versions/import`,
+      ImportVersionResponseDTOSchema,
+      { method: "POST", body: input },
     );
   }
 
   saveVersion(
     projectId: string,
     input: {
+      kind?: "file" | "skill" | "plugin";
       parentVersionId: string | null;
       label: string;
       originKind: "edit" | "fix" | "suggestion" | "import" | "tutorial";
       originId?: string;
       files: { path: string; content: string }[];
+      confirmElevation?: boolean;
+      acknowledgeSecurityFindings?: boolean;
+      floorSourceKind?: "claim" | "review" | "suggestion" | "analysis";
+      floorSourceId?: string;
+      floorDataClass?: DataClass;
     },
   ): Promise<VersionDTO> {
     return this.request(
@@ -265,21 +600,262 @@ export class ZooromptClient {
     );
   }
 
-  // ---- Diffs, Timeline & Context Ledger ----
+  listVersions(projectId: string, params?: PaginationParams) {
+    const qs = new URLSearchParams();
+    appendPagination(qs, params);
+    return this.request(
+      withQuery(`/api/projects/${encodeURIComponent(projectId)}/versions`, qs),
+      makePaginatedSchema(VersionDTOSchema),
+    );
+  }
+
+  getVersion(versionId: string, projectId?: string): Promise<VersionDTO> {
+    const qs = new URLSearchParams();
+    if (projectId) qs.set("projectId", projectId);
+    return this.request(
+      withQuery(`/api/versions/${encodeURIComponent(versionId)}`, qs),
+      VersionDTOSchema,
+    );
+  }
+
+  computeChanges(aVersionId: string, bVersionId: string) {
+    return this.request("/api/changes", ComputeChangesResponseSchema, {
+      method: "POST",
+      body: { aVersionId, bVersionId },
+    });
+  }
 
   getSyncedDiff(params: {
     aVersionId: string;
     bVersionId: string;
     experimentId?: string;
+    caseId?: string;
+    repeat?: number;
   }): Promise<SyncedDiffBundleDTO> {
     const qs = new URLSearchParams({
       a: params.aVersionId,
       b: params.bVersionId,
     });
-    if (params.experimentId) {
-      qs.set("experimentId", params.experimentId);
-    }
-    return this.request(`/api/diffs/synchronized?${qs.toString()}`, SyncedDiffBundleDTOSchema);
+    if (params.experimentId) qs.set("experimentId", params.experimentId);
+    if (params.caseId) qs.set("caseId", params.caseId);
+    if (params.repeat !== undefined) qs.set("repeat", String(params.repeat));
+    return this.request(
+      `/api/diffs/synchronized?${qs.toString()}`,
+      SyncedDiffBundleDTOSchema,
+    );
+  }
+
+  notifyPromptChanged(
+    projectId: string,
+    input: {
+      file: string;
+      content: string;
+      baseVersionId?: string;
+      targetModel?: string;
+    },
+  ): Promise<PromptChangedResponseDTO> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/prompt-changed`,
+      PromptChangedResponseDTOSchema,
+      { method: "POST", body: input },
+    );
+  }
+
+  // ---- Cases, Scenarios, Playground & Experiments ----
+
+  listCases(projectId: string, params?: PaginationParams) {
+    const qs = new URLSearchParams();
+    appendPagination(qs, params);
+    return this.request(
+      withQuery(`/api/projects/${encodeURIComponent(projectId)}/cases`, qs),
+      makePaginatedSchema(CaseDTOSchema),
+    );
+  }
+
+  createCase(
+    projectId: string,
+    input: {
+      name?: string;
+      suite?: string;
+      message?: string;
+      scenarioId?: string;
+      files?: Record<string, string> | { path: string; content: string }[];
+      graders?: GraderSpecInput[];
+      evalFolder?: string;
+    },
+  ): Promise<CaseDTO | { items: CaseDTO[]; nextCursor?: string | null }> {
+    const schema = input.evalFolder
+      ? makePaginatedSchema(CaseDTOSchema)
+      : CaseDTOSchema;
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/cases`,
+      schema as z.ZodType<CaseDTO | { items: CaseDTO[]; nextCursor?: string | null }>,
+      { method: "POST", body: input },
+    );
+  }
+
+  listScenarios(projectId: string, params?: PaginationParams) {
+    const qs = new URLSearchParams();
+    appendPagination(qs, params);
+    return this.request(
+      withQuery(`/api/projects/${encodeURIComponent(projectId)}/scenarios`, qs),
+      makePaginatedSchema(ScenarioDTOSchema),
+    );
+  }
+
+  createScenario(
+    projectId: string,
+    input: {
+      name: string;
+      runId?: string;
+      turns: { role: string; content: string }[];
+      mockedTools?: Record<string, unknown>;
+    },
+  ): Promise<ScenarioDTO> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/scenarios`,
+      ScenarioDTOSchema,
+      { method: "POST", body: input },
+    );
+  }
+
+  runPlayground(input: {
+    projectId: string;
+    versionId: string;
+    runner: string;
+    model: string;
+    mode?: string;
+    authMode?: string;
+    message?: string;
+    scenarioId?: string;
+    caseId?: string;
+    turns?: { userMessage: string }[];
+    costCap: number;
+    graders?: GraderSpecInput[];
+    confirmProvider: true;
+  }): Promise<PlaygroundRunResponseDTO> {
+    return this.request("/api/playground/runs", PlaygroundRunResponseDTOSchema, {
+      method: "POST",
+      body: { ...input, confirmProvider: true },
+    });
+  }
+
+  estimateExperiment(input: {
+    projectId?: string;
+    aVersionId?: string;
+    bVersionId?: string;
+    caseIds?: string[];
+    runsPerCase: number;
+    environment: {
+      runner: string;
+      model: string;
+      mode?: string;
+      authMode?: string;
+      effort?: string;
+    };
+    compareExperimentId?: string;
+    expectedPA?: number;
+    expectedPB?: number;
+    alpha?: number;
+    targetPower?: number;
+  }): Promise<EstimateResultDTO> {
+    return this.request("/api/experiments/estimate", EstimateResultDTOSchema, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  listExperiments(projectId: string, params?: PaginationParams) {
+    const qs = new URLSearchParams();
+    appendPagination(qs, params);
+    return this.request(
+      withQuery(`/api/projects/${encodeURIComponent(projectId)}/experiments`, qs),
+      makePaginatedSchema(ExperimentSummaryDTOSchema),
+    );
+  }
+
+  createExperiment(input: {
+    projectId: string;
+    name: string;
+    aVersionId: string;
+    bVersionId: string;
+    caseIds?: string[];
+    runner: string;
+    model: string;
+    mode?: string;
+    authMode?: string;
+    environment?: {
+      runner: string;
+      model: string;
+      mode?: string;
+      authMode?: string;
+      effort?: string;
+    };
+    repeats: number;
+    costCap: number;
+    criteria: string;
+  }): Promise<ExperimentSummaryDTO> {
+    return this.request("/api/experiments", ExperimentSummaryDTOSchema, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  startExperiment(expId: string) {
+    return this.request(
+      `/api/experiments/${encodeURIComponent(expId)}/start`,
+      ExperimentActionResponseSchema,
+      { method: "POST", body: {} },
+    );
+  }
+
+  resumeExperiment(expId: string, newCostCap: number) {
+    return this.request(
+      `/api/experiments/${encodeURIComponent(expId)}/resume`,
+      ExperimentActionResponseSchema,
+      { method: "POST", body: { newCostCap, costCap: newCostCap } },
+    );
+  }
+
+  cancelExperiment(expId: string) {
+    return this.request(
+      `/api/experiments/${encodeURIComponent(expId)}/cancel`,
+      ExperimentActionResponseSchema,
+      { method: "POST", body: {} },
+    );
+  }
+
+  getExperiment(expId: string): Promise<ExperimentDetailDTO> {
+    return this.request(
+      `/api/experiments/${encodeURIComponent(expId)}`,
+      ExperimentDetailDTOSchema,
+    );
+  }
+
+  async exportExperiment(
+    expId: string,
+    format: "csv" | "json" | "html",
+    target: "local" | "share" = "local",
+  ): Promise<{ blob: Blob; filename: string; contentType: string }> {
+    const qs = new URLSearchParams({ format, target });
+    const res = await this.requestRaw(
+      `/api/experiments/${encodeURIComponent(expId)}/export?${qs.toString()}`,
+    );
+    const contentType = res.headers.get("Content-Type") ?? "application/octet-stream";
+    const disp = res.headers.get("Content-Disposition") ?? "";
+    const match = disp.match(/filename="([^"]+)"/);
+    const filename = match?.[1] ?? `experiment-${expId}.${format}`;
+    const blob = await res.blob();
+    return { blob, filename, contentType };
+  }
+
+  // ---- Runs, Timeline, Context, Artifacts & Blind Voting ----
+
+  getRun(runId: string): Promise<RunDetailDTO> {
+    return this.request(
+      `/api/runs/${encodeURIComponent(runId)}`,
+      RunDetailDTOSchema,
+    );
   }
 
   getRunTimeline(runId: string): Promise<RunTimelineDTO> {
@@ -296,108 +872,44 @@ export class ZooromptClient {
     );
   }
 
-  // ---- Cases, Scenarios, Playground & Experiments ----
-
-  listCases(projectId: string) {
+  getRunDivergence(
+    runId: string,
+    otherRunId: string,
+  ): Promise<DivergenceReportDTO> {
     return this.request(
-      `/api/projects/${encodeURIComponent(projectId)}/cases`,
-      makePaginatedSchema(CaseDTOSchema),
+      `/api/runs/${encodeURIComponent(runId)}/divergence/${encodeURIComponent(otherRunId)}`,
+      DivergenceReportDTOSchema,
     );
   }
 
-  createCase(
-    projectId: string,
-    input: { name: string; message?: string; scenarioId?: string },
-  ) {
+  listRunArtifacts(runId: string): Promise<{ runId: string; artifacts: RunArtifactDTO[] }> {
     return this.request(
-      `/api/projects/${encodeURIComponent(projectId)}/cases`,
-      CaseDTOSchema,
-      { method: "POST", body: input },
+      `/api/runs/${encodeURIComponent(runId)}/artifacts`,
+      RunArtifactsResponseSchema,
     );
   }
 
-  listScenarios(projectId: string) {
-    return this.request(
-      `/api/projects/${encodeURIComponent(projectId)}/scenarios`,
-      makePaginatedSchema(ScenarioDTOSchema),
+  getRunArtifactRawUrl(runId: string, kind: string, relPath = ""): string {
+    const qs = new URLSearchParams({ kind });
+    if (relPath) qs.set("path", relPath);
+    return `${this.baseUrl}/api/runs/${encodeURIComponent(runId)}/artifacts/raw?${qs.toString()}`;
+  }
+
+  async getRunArtifactRawText(
+    runId: string,
+    kind: string,
+    relPath = "",
+  ): Promise<{ text: string; contentType: string }> {
+    const qs = new URLSearchParams({ kind });
+    if (relPath) qs.set("path", relPath);
+    const res = await this.requestRaw(
+      `/api/runs/${encodeURIComponent(runId)}/artifacts/raw?${qs.toString()}`,
     );
+    return {
+      text: await res.text(),
+      contentType: res.headers.get("Content-Type") ?? "text/plain; charset=utf-8",
+    };
   }
-
-  saveScenario(
-    projectId: string,
-    input: { name: string; turns: { role: string; content: string }[] },
-  ) {
-    return this.request(
-      `/api/projects/${encodeURIComponent(projectId)}/scenarios`,
-      ScenarioDTOSchema,
-      { method: "POST", body: input },
-    );
-  }
-
-  runPlayground(input: {
-    projectId: string;
-    versionId: string;
-    runner: string;
-    model: string;
-    message?: string;
-    scenarioId?: string;
-    costCap: number;
-    confirmProvider: boolean;
-  }) {
-    return this.request("/api/playground/runs", GenericAckSchema, {
-      method: "POST",
-      body: input,
-    });
-  }
-
-  listExperiments(projectId: string) {
-    return this.request(
-      `/api/projects/${encodeURIComponent(projectId)}/experiments`,
-      makePaginatedSchema(ExperimentSummaryDTOSchema),
-    );
-  }
-
-  createExperiment(input: {
-    projectId: string;
-    name: string;
-    aVersionId: string;
-    bVersionId: string;
-    runner: string;
-    model: string;
-    repeats: number;
-    costCap: number;
-    criteria: string;
-  }) {
-    return this.request("/api/experiments", ExperimentSummaryDTOSchema, {
-      method: "POST",
-      body: input,
-    });
-  }
-
-  startExperiment(expId: string) {
-    return this.request(
-      `/api/experiments/${encodeURIComponent(expId)}/start`,
-      GenericAckSchema,
-      { method: "POST", body: {} },
-    );
-  }
-
-  cancelExperiment(expId: string) {
-    return this.request(
-      `/api/experiments/${encodeURIComponent(expId)}/cancel`,
-      GenericAckSchema,
-      { method: "POST", body: {} },
-    );
-  }
-
-  emergencyStopAll() {
-    return this.request("/api/runs/emergency-stop", GenericAckSchema, {
-      method: "POST",
-      body: {},
-    });
-  }
-
-  // ---- Blind Pairwise Voting (F-13) ----
 
   getNextBlindPair(expId: string): Promise<BlindPairDTO> {
     return this.request(
@@ -410,38 +922,248 @@ export class ZooromptClient {
     const validated = BlindVoteRequestDTOSchema.parse(vote);
     return this.request(
       `/api/experiments/${encodeURIComponent(expId)}/blind-votes`,
-      GenericAckSchema,
+      BlindVoteResponseSchema,
       { method: "POST", body: validated },
     );
   }
 
-  // ---- Sentence History Search (F-24) ----
+  // ---- Guides, Reviews, Lenses, Analyses, Claims, Rule Evidence & Search ----
 
-  searchHistory(query: string, includeTutorials = false) {
-    const qs = new URLSearchParams({
-      q: query,
-      includeTutorials: String(includeTutorials),
-    });
+  listGuides(params?: { layer?: string; cursor?: string; limit?: number }) {
+    const qs = new URLSearchParams();
+    if (params?.layer) qs.set("layer", params.layer);
+    appendPagination(qs, params);
     return this.request(
-      `/api/search/history?${qs.toString()}`,
+      withQuery("/api/guides", qs),
+      makePaginatedSchema(GuideEntryDTOSchema),
+    );
+  }
+
+  registerGuide(input: {
+    layer: string;
+    title?: string;
+    sourceUrl: string;
+    fetchedAt?: string;
+    quote?: string;
+    text: string;
+  }): Promise<GuideEntryDTO> {
+    return this.request("/api/guides", GuideEntryDTOSchema, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  composeGuides(
+    targetModel: string,
+    vendor?: string,
+  ): Promise<GuideComposeResponseDTO> {
+    const qs = new URLSearchParams({ targetModel });
+    if (vendor) qs.set("vendor", vendor);
+    return this.request(
+      `/api/guides/compose?${qs.toString()}`,
+      GuideComposeResponseDTOSchema,
+    );
+  }
+
+  importGuidePack(installId: string, since?: string) {
+    return this.request("/api/guides/import-pack", GuidePackImportResponseSchema, {
+      method: "POST",
+      body: { installId, ...(since ? { since } : {}) },
+    });
+  }
+
+  listReviews(
+    projectId: string,
+    versionId?: string,
+    params?: PaginationParams,
+  ) {
+    const qs = new URLSearchParams({ projectId });
+    if (versionId) qs.set("versionId", versionId);
+    appendPagination(qs, params);
+    return this.request(
+      `/api/reviews?${qs.toString()}`,
+      makePaginatedSchema(ReviewDTOSchema),
+    );
+  }
+
+  runReview(input: {
+    projectId: string;
+    versionId: string;
+    targetModel?: string;
+    vendor?: string;
+    guideSetId?: string;
+    provider?: string;
+    reviewerModel: string;
+    effort?: string;
+    lensVersion?: string;
+    maxTokens?: number;
+    maxCostUsd?: number;
+    isLoopback?: boolean;
+    forceRefresh?: boolean;
+    pluginInstallId?: string;
+  }): Promise<ReviewDTO> {
+    return this.request("/api/reviews", ReviewDTOSchema, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  listLenses(params?: PaginationParams) {
+    const qs = new URLSearchParams();
+    appendPagination(qs, params);
+    return this.request(
+      withQuery("/api/lenses", qs),
+      makePaginatedSchema(LensDefinitionDTOSchema),
+    );
+  }
+
+  registerLens(def: LensDefinitionDTO) {
+    return this.request("/api/lenses", RegisterLensResponseSchema, {
+      method: "POST",
+      body: def,
+    });
+  }
+
+  listAnalyses(expId: string, params?: PaginationParams) {
+    const qs = new URLSearchParams();
+    appendPagination(qs, params);
+    return this.request(
+      withQuery(`/api/experiments/${encodeURIComponent(expId)}/analyses`, qs),
+      makePaginatedSchema(AnalysisDTOSchema),
+    );
+  }
+
+  runAnalysis(
+    expId: string,
+    input: {
+      lensName: string;
+      lensVersion: string;
+      provider?: string;
+      model: string;
+      effort?: string;
+      isLocalLoopback?: boolean;
+      maxTokens?: number;
+      maxCostUsd?: number;
+      pluginInstallId?: string;
+    },
+  ): Promise<AnalysisDTO> {
+    return this.request(
+      `/api/experiments/${encodeURIComponent(expId)}/analyses`,
+      AnalysisDTOSchema,
+      { method: "POST", body: input },
+    );
+  }
+
+  listClaims(projectId: string, params?: PaginationParams) {
+    const qs = new URLSearchParams();
+    appendPagination(qs, params);
+    return this.request(
+      withQuery(`/api/projects/${encodeURIComponent(projectId)}/claims`, qs),
+      makePaginatedSchema(ClaimDTOSchema),
+    );
+  }
+
+  linkClaimExperiment(
+    claimId: string,
+    input: {
+      followupExperimentId: string;
+      rule: {
+        expectedWinner: "A" | "B";
+        requireAdoption?: boolean;
+        requireStrictWin?: boolean;
+        notes?: string;
+      };
+    },
+  ): Promise<ClaimEventDTO> {
+    return this.request(
+      `/api/claims/${encodeURIComponent(claimId)}/link-experiment`,
+      ClaimEventDTOSchema,
+      { method: "POST", body: input },
+    );
+  }
+
+  getRuleEvidence(
+    pluginId: string,
+    ruleId: string,
+    pluginVersionRef?: string,
+  ): Promise<RuleEvidenceSummaryDTO> {
+    const qs = new URLSearchParams({ pluginId, ruleId });
+    if (pluginVersionRef) qs.set("pluginVersionRef", pluginVersionRef);
+    return this.request(
+      `/api/rule-evidence?${qs.toString()}`,
+      RuleEvidenceSummaryDTOSchema,
+    );
+  }
+
+  postRuleEvidence(input: {
+    pluginId: string;
+    pluginVersionRef: string;
+    ruleId: string;
+    experimentId: string;
+    claimId?: string;
+    supportedArm: "A" | "B";
+    direction: "supports" | "contradicts" | "withdrawn";
+  }) {
+    return this.request("/api/rule-evidence", PostRuleEvidenceResponseSchema, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  searchHistory(params: {
+    q?: string;
+    textHash?: string;
+    projectId?: string;
+    kind?: string;
+    scope?: string;
+    model?: string;
+    includeTutorials?: boolean;
+    cursor?: string;
+    limit?: number;
+  }) {
+    const qs = new URLSearchParams();
+    if (params.q) qs.set("q", params.q);
+    if (params.textHash) qs.set("textHash", params.textHash);
+    if (params.projectId) qs.set("projectId", params.projectId);
+    if (params.kind) qs.set("kind", params.kind);
+    if (params.scope) qs.set("scope", params.scope);
+    if (params.model) qs.set("model", params.model);
+    if (params.includeTutorials !== undefined) {
+      qs.set("includeTutorials", String(params.includeTutorials));
+    }
+    appendPagination(qs, params);
+    return this.request(
+      withQuery("/api/search/history", qs),
       makePaginatedSchema(HistorySearchItemDTOSchema),
     );
   }
 
-  // ---- Plugins, Guard & Rule Evidence ----
+  // ---- Plugins, Publish, Tutorials, Backup & Sync ----
 
-  listPlugins() {
-    return this.request("/api/plugins", makePaginatedSchema(InstalledPluginDTOSchema));
+  listPlugins(params?: PaginationParams) {
+    const qs = new URLSearchParams();
+    appendPagination(qs, params);
+    return this.request(
+      withQuery("/api/plugins", qs),
+      makePaginatedSchema(InstalledPluginDTOSchema),
+    );
   }
 
-  listPluginCatalog() {
+  listPluginCatalog(params?: PaginationParams) {
+    const qs = new URLSearchParams();
+    appendPagination(qs, params);
     return this.request(
-      "/api/plugins/catalog",
+      withQuery("/api/plugins/catalog", qs),
       makePaginatedSchema(CatalogPluginDTOSchema),
     );
   }
 
-  scanPlugin(source: { localPath?: string; gitUrl?: string; commitSha?: string }): Promise<PluginScanReportDTO> {
+  scanPlugin(source: {
+    sourceDir?: string;
+    localPath?: string;
+    gitUrl?: string;
+    commitSha?: string;
+  }): Promise<PluginScanReportDTO> {
     return this.request("/api/plugins/scan", PluginScanReportDTOSchema, {
       method: "POST",
       body: source,
@@ -449,47 +1171,96 @@ export class ZooromptClient {
   }
 
   installPlugin(input: {
-    treeSha256: string;
+    sourceDir?: string;
+    localPath?: string;
+    gitUrl?: string;
+    commitSha?: string;
+    treeSha256?: string;
     approvedChecklist: boolean;
     trustTier: "official-signed" | "reviewed-local";
+    overrideUnverified?: boolean;
+    approveEscalation?: boolean;
   }) {
-    return this.request("/api/plugins/install", GenericAckSchema, {
+    return this.request("/api/plugins/install", InstallPluginResponseSchema, {
       method: "POST",
       body: input,
     });
   }
 
-  transitionPlugin(
-    installId: string,
-    action: "disable" | "reenable" | "revoke",
-  ) {
+  disablePlugin(installId: string, reason?: string) {
     return this.request(
-      `/api/plugins/${encodeURIComponent(installId)}/${action}`,
-      GenericAckSchema,
-      { method: "POST", body: {} },
+      `/api/plugins/${encodeURIComponent(installId)}/disable`,
+      PluginTransitionResponseSchema,
+      { method: "POST", body: reason ? { reason } : {} },
     );
   }
 
-  getRuleEvidence(pluginId: string, ruleId: string): Promise<RuleEvidenceSummaryDTO> {
-    const qs = new URLSearchParams({ pluginId, ruleId });
-    return this.request(`/api/rule-evidence?${qs.toString()}`, RuleEvidenceSummaryDTOSchema);
+  reenablePlugin(installId: string, reason?: string) {
+    return this.request(
+      `/api/plugins/${encodeURIComponent(installId)}/reenable`,
+      PluginTransitionResponseSchema,
+      { method: "POST", body: reason ? { reason } : {} },
+    );
   }
 
-  // ---- Publish, Tutorials, Backup, Sync ----
-
-  listReleases(projectId: string) {
+  revokePlugin(installId: string, reason?: string) {
     return this.request(
-      `/api/projects/${encodeURIComponent(projectId)}/releases`,
+      `/api/plugins/${encodeURIComponent(installId)}/revoke`,
+      PluginTransitionResponseSchema,
+      { method: "POST", body: reason ? { reason } : {} },
+    );
+  }
+
+  invokePlugin(
+    installId: string,
+    input: {
+      method:
+        | "linter/check"
+        | "formatter/format"
+        | "snippet/list"
+        | "snippet/expand"
+        | "reviewer/review"
+        | "guidePack/export"
+        | "grader/grade"
+        | "lens/analyse"
+        | "storage/pull"
+        | "storage/list"
+        | "redactor/redact";
+      dataClass?: DataClass;
+      projectId?: string;
+      params?: unknown;
+      llmContext?: Record<string, unknown>;
+    },
+  ): Promise<Record<string, unknown>> {
+    return this.request(
+      `/api/plugins/${encodeURIComponent(installId)}/invoke`,
+      z.record(z.unknown()),
+      { method: "POST", body: input },
+    );
+  }
+
+  listReleases(projectId: string, params?: PaginationParams) {
+    const qs = new URLSearchParams();
+    appendPagination(qs, params);
+    return this.request(
+      withQuery(`/api/projects/${encodeURIComponent(projectId)}/releases`, qs),
       makePaginatedSchema(ReleaseDTOSchema),
     );
   }
 
-  packageBundle(input: {
-    projectId: string;
+  packageRelease(input: {
+    projectId?: string;
     versionId: string;
-    target: "claude-plugin" | "codex-skill" | "agy-plugin";
-  }) {
-    return this.request("/api/publish/package", GenericAckSchema, {
+    targetFormat: "claude-plugin" | "codex-skill" | "agy-plugin";
+    outDir?: string;
+    skillName?: string;
+    description?: string;
+    semVer?: string;
+    publisher?: string;
+    dryRun?: boolean;
+    recordRelease?: boolean;
+  }): Promise<{ ok: boolean; report: PackageReportDTO; release?: ReleaseRecordDTO }> {
+    return this.request("/api/publish/package", PackageReleaseResponseSchema, {
       method: "POST",
       body: input,
     });
@@ -498,33 +1269,90 @@ export class ZooromptClient {
   publishGitHub(input: {
     projectId: string;
     versionId: string;
+    targetFormat?: "claude-plugin" | "codex-skill" | "agy-plugin";
+    ownerRepo: string;
     mode: "pr" | "tag" | "release";
-    tag: string;
-    confirmShareable: boolean;
-  }) {
-    return this.request("/api/publish/github", GenericAckSchema, {
+    branch?: string;
+    baseBranch?: string;
+    commitSha?: string;
+    tagName?: string;
+    title?: string;
+    body?: string;
+    releaseName?: string;
+    citations?: {
+      experimentIds?: string[];
+      claimIds?: string[];
+      caseIds?: string[];
+      scenarioIds?: string[];
+      runIds?: string[];
+    };
+  }): Promise<{ ok: boolean; release: ReleaseRecordDTO }> {
+    return this.request("/api/publish/github", PublishGitHubResponseSchema, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  checkLiveClient(
+    client: "claude" | "codex" | "agy",
+    targetDir: string,
+  ): Promise<LiveClientStatusDTO> {
+    const qs = new URLSearchParams({ client, targetDir });
+    return this.request(
+      `/api/publish/live-client?${qs.toString()}`,
+      LiveClientStatusDTOSchema,
+    );
+  }
+
+  planLiveClient(input: {
+    client: "claude" | "codex" | "agy";
+    packageDir: string;
+    targetDir: string;
+    backupDir?: string;
+  }): Promise<LiveClientPlanDTO> {
+    return this.request("/api/publish/live-client/plan", LiveClientPlanDTOSchema, {
       method: "POST",
       body: input,
     });
   }
 
   installLiveClient(input: {
-    projectId: string;
-    versionId: string;
-    client: "claude-code" | "codex" | "agy";
-    confirmCommand: boolean;
-  }) {
-    return this.request("/api/publish/live-client", GenericAckSchema, {
-      method: "POST",
-      body: input,
-    });
+    releaseId: string;
+    client: "claude" | "codex" | "agy";
+    clientVersion?: string;
+    packageDir: string;
+    targetDir: string;
+    backupDir?: string;
+    confirmCommand: true;
+  }): Promise<{ ok: boolean; smokeTest: DeploymentSmokeTestDTO }> {
+    return this.request(
+      "/api/publish/live-client",
+      InstallLiveClientResponseSchema,
+      { method: "POST", body: { ...input, confirmCommand: true } },
+    );
   }
 
-  listTutorials() {
-    return this.request("/api/tutorials", makePaginatedSchema(WorkshopDTOSchema));
+  listTutorials(params?: PaginationParams) {
+    const qs = new URLSearchParams();
+    appendPagination(qs, params);
+    return this.request(
+      withQuery("/api/tutorials", qs),
+      makePaginatedSchema(WorkshopDTOSchema),
+    );
   }
 
-  importTutorial(input: { gitUrl?: string; commitSha?: string; localPath?: string }) {
+  getTutorial(workshopId: string): Promise<WorkshopDTO> {
+    return this.request(
+      `/api/tutorials/${encodeURIComponent(workshopId)}`,
+      WorkshopDTOSchema,
+    );
+  }
+
+  importTutorial(input: {
+    gitUrl?: string;
+    commitSha?: string;
+    localPath?: string;
+  }): Promise<WorkshopDTO> {
     return this.request("/api/tutorials/import", WorkshopDTOSchema, {
       method: "POST",
       body: input,
@@ -534,34 +1362,139 @@ export class ZooromptClient {
   checkTutorialStep(
     workshopId: string,
     stepId: string,
-    input: { content: string; approveAllowedTools: boolean },
-  ) {
+    input: {
+      projectId?: string;
+      content?: string;
+      learnerFiles?: Record<string, string>;
+      promptKind?: string;
+      environment?: {
+        runner: string;
+        model: string;
+        mode?: string;
+        authMode?: string;
+      };
+      costCapUsd?: number;
+      approveAllowedTools: boolean;
+      includeAnswerDiff?: boolean;
+      confirmElevation?: boolean;
+    },
+  ): Promise<{ ok: boolean; result: StepCheckResultDTO }> {
     return this.request(
       `/api/tutorials/${encodeURIComponent(workshopId)}/steps/${encodeURIComponent(stepId)}/check`,
-      GenericAckSchema,
+      CheckTutorialStepResponseSchema,
       { method: "POST", body: input },
     );
   }
 
-  exportExperimentToTutorial(input: { experimentId: string; title: string }) {
+  exportTutorialStep(input: {
+    experimentId: string;
+    claimId?: string;
+    workshopId?: string;
+    workshopName?: string;
+    title: string;
+    description?: string;
+    stepId?: string;
+    stepTitle?: string;
+    level?: string;
+    tags?: string[];
+    hints?: string[];
+    outDir?: string;
+  }) {
     return this.request("/api/tutorials/export-step", GenericAckSchema, {
       method: "POST",
       body: input,
     });
   }
 
-  runBackup(verifyOnly = false) {
+  runBackup(
+    input: {
+      targetPath?: string;
+      previousBlobHashes?: string[];
+      confirmedRemoteAndRecovery?: boolean;
+      storagePluginInstallId?: string;
+      driveFolderId?: string;
+      useDrive?: boolean;
+    } = {},
+  ): Promise<BackupRunResponseDTO> {
+    return this.request("/api/backup/run", BackupRunResponseDTOSchema, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  verifyBackup(input: {
+    archivePath: string;
+    baseBlobDir?: string;
+  }): Promise<{
+    ok: boolean;
+    jobId: string;
+    verified: boolean;
+    report: VerifyReportDTO;
+  }> {
+    return this.request("/api/backup/verify", VerifyBackupResponseSchema, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  restoreBackup(input: {
+    archivePath: string;
+    targetDataDir: string;
+    overwrite?: boolean;
+    recoveryCode?: string;
+    importIdentity?: boolean;
+    baseBlobDir?: string;
+    maxRestoreBytes?: number;
+    maxRestoreEntries?: number;
+  }): Promise<{ ok: boolean; jobId: string; result: RestoreResultDTO }> {
+    return this.request("/api/backup/restore", RestoreBackupResponseSchema, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  importRecoveryCode(recoveryCode: string) {
     return this.request(
-      verifyOnly ? "/api/backup/verify" : "/api/backup/run",
-      GenericAckSchema,
-      { method: "POST", body: {} },
+      "/api/backup/import-recovery-code",
+      ImportRecoveryCodeResponseSchema,
+      { method: "POST", body: { recoveryCode } },
     );
   }
 
-  runCloudSync() {
-    return this.request("/api/sync/run", GenericAckSchema, {
+  getBackupConfig(): Promise<BackupConfigDTO> {
+    return this.request("/api/backup/config", BackupConfigDTOSchema);
+  }
+
+  putBackupConfig(cfg: BackupConfigDTO): Promise<BackupConfigDTO> {
+    return this.request("/api/backup/config", BackupConfigDTOSchema, {
+      method: "PUT",
+      body: cfg,
+    });
+  }
+
+  runCloudSync(
+    input: {
+      pushOnly?: boolean;
+      pullOnly?: boolean;
+      s3Endpoint?: string;
+      s3Bucket?: string;
+      s3Region?: string;
+    } = {},
+  ): Promise<{ ok: boolean; jobId: string; report: SyncReportDTO }> {
+    return this.request("/api/sync/run", RunCloudSyncResponseSchema, {
       method: "POST",
-      body: {},
+      body: input,
+    });
+  }
+
+  getSyncConfig(): Promise<SyncConfigDTO> {
+    return this.request("/api/sync/config", SyncConfigDTOSchema);
+  }
+
+  putSyncConfig(cfg: SyncConfigDTO): Promise<SyncConfigDTO> {
+    return this.request("/api/sync/config", SyncConfigDTOSchema, {
+      method: "PUT",
+      body: cfg,
     });
   }
 }

@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/0xmhha/zoorompt/internal/egress"
+	"github.com/0xmhha/zoorompt/internal/osx"
 	"github.com/0xmhha/zoorompt/internal/store"
 )
 
@@ -925,4 +927,322 @@ while True:
 			t.Fatalf("expected ErrTimeoutExceeded (-32004), got %v", err)
 		}
 	})
+}
+
+func TestReferencePythonPluginsReviewerSnippetGuidePackLens(t *testing.T) {
+	ctx := context.Background()
+	root := repoRoot(t)
+	dataDir := t.TempDir()
+	st, err := store.OpenMemory(filepath.Join(dataDir, "blobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	gate := egress.NewGate(st, nil, nil)
+	host := NewHost(HostConfig{
+		DataDir:          dataDir,
+		Store:            st,
+		Gate:             gate,
+		HomeDir:          t.TempDir(),
+		DisableOSSandbox: true,
+	})
+	defer host.Close(ctx)
+
+	// 1. examples/plugins/reviewer-python
+	t.Run("reviewer_python", func(t *testing.T) {
+		pws, rep, err := host.InstallPlugin(ctx, InstallPluginRequest{
+			SourceDir: filepath.Join(root, "examples", "plugins", "reviewer-python"),
+		})
+		if err != nil || rep.Verdict == "block" {
+			t.Fatalf("install reviewer-python: err=%v verdict=%s findings=%+v", err, rep.Verdict, rep.Findings)
+		}
+		promptBlob, _, err := st.Blobs().Put([]byte("# Skill\n가능하면 표준 라이브러리만 사용하세요.\nTry to keep it brief.\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		g1Hash := strings.Repeat("1", 64)
+		g2Hash := strings.Repeat("2", 64)
+		res, err := host.InvokeReviewer(ctx, pws.Install.InstallID, store.ClassShareable, ReviewerParams{
+			VersionID: strings.Repeat("a", 64),
+			Files:     []ReviewerFile{{Path: "SKILL.md", BlobHash: "sha256:" + promptBlob}},
+			GuideSet: GuideSetInput{
+				ID:          strings.Repeat("b", 64),
+				TargetModel: "claude-sonnet-4-6",
+				Entries: []GuideEntryInput{
+					{
+						Hash:      g1Hash,
+						Layer:     "common",
+						SourceURL: "https://docs.zoorompt.dev/guides/common/explicit-constraints",
+						Text:      "Be explicit and direct about hard constraints rather than hedging.",
+					},
+					{
+						Hash:      g2Hash,
+						Layer:     "common",
+						SourceURL: "https://docs.zoorompt.dev/guides/common/output-contracts",
+						Text:      "Define an explicit output format and verification checklist.",
+					},
+				},
+			},
+			ReviewerModel: "claude-opus-4-6",
+			Effort:        "high",
+		})
+		if err != nil {
+			t.Fatalf("InvokeReviewer(reviewer-python): %v", err)
+		}
+		if len(res.Diagnostics) < 2 {
+			t.Fatalf("expected >=2 guide-cited diagnostics from reviewer-python, got %+v", res.Diagnostics)
+		}
+		citedCount := 0
+		for _, d := range res.Diagnostics {
+			if d.Data != nil && d.Data.Citation != nil && !d.Data.Citation.Uncited && d.Data.Citation.EntryHash != "" {
+				citedCount++
+			}
+			if d.Data != nil && d.Data.Evidence != nil && d.Data.Evidence.Level != "guide-only" {
+				t.Fatalf("F-34 violation: evidence level must remain guide-only, got %q", d.Data.Evidence.Level)
+			}
+		}
+		if citedCount < 2 {
+			t.Fatalf("expected verified verbatim guide citations on reviewer-python findings, got %d of %+v", citedCount, res.Diagnostics)
+		}
+		if len(res.UICards) < 2 {
+			t.Fatalf("expected uiCards[] from reviewer-python, got %+v", res.UICards)
+		}
+	})
+
+	// 2. examples/plugins/snippet-python
+	t.Run("snippet_python", func(t *testing.T) {
+		pws, rep, err := host.InstallPlugin(ctx, InstallPluginRequest{
+			SourceDir: filepath.Join(root, "examples", "plugins", "snippet-python"),
+		})
+		if err != nil || rep.Verdict == "block" {
+			t.Fatalf("install snippet-python: err=%v verdict=%s findings=%+v", err, rep.Verdict, rep.Findings)
+		}
+		listRes, err := host.InvokeSnippetList(ctx, pws.Install.InstallID, store.ClassShareable)
+		if err != nil {
+			t.Fatalf("InvokeSnippetList(snippet-python): %v", err)
+		}
+		if len(listRes.Snippets) < 4 {
+			t.Fatalf("expected >=4 snippets from snippet-python, got %d", len(listRes.Snippets))
+		}
+		expRes, err := host.InvokeSnippetExpand(ctx, pws.Install.InstallID, store.ClassShareable, SnippetExpandParams{
+			SnippetID: "no-package-install",
+			Variables: map[string]string{"manager": "npm install", "runtime": "Node built-ins"},
+		})
+		if err != nil {
+			t.Fatalf("InvokeSnippetExpand(snippet-python): %v", err)
+		}
+		if !strings.Contains(expRes.Text, "npm install") || !strings.Contains(expRes.Text, "Node built-ins") {
+			t.Fatalf("unexpected expanded snippet text: %q", expRes.Text)
+		}
+		if _, err := host.InvokeSnippetExpand(ctx, pws.Install.InstallID, store.ClassShareable, SnippetExpandParams{
+			SnippetID: "nonexistent-snippet",
+		}); err == nil {
+			t.Fatal("expected error for unknown snippetId")
+		}
+	})
+
+	// 3. examples/plugins/guidepack-python
+	t.Run("guidepack_python", func(t *testing.T) {
+		pws, rep, err := host.InstallPlugin(ctx, InstallPluginRequest{
+			SourceDir: filepath.Join(root, "examples", "plugins", "guidepack-python"),
+		})
+		if err != nil || rep.Verdict == "block" {
+			t.Fatalf("install guidepack-python: err=%v verdict=%s findings=%+v", err, rep.Verdict, rep.Findings)
+		}
+		gpRes, err := host.InvokeGuidePack(ctx, pws.Install.InstallID, store.ClassShareable, GuidePackExportParams{})
+		if err != nil {
+			t.Fatalf("InvokeGuidePack(guidepack-python): %v", err)
+		}
+		if gpRes.PackVersion == "" || len(gpRes.Entries) < 4 {
+			t.Fatalf("expected layered guide entries from guidepack-python, got %+v", gpRes)
+		}
+		layers := map[string]bool{}
+		for _, e := range gpRes.Entries {
+			layers[e.Layer] = true
+			if e.SourceURL == "" || e.FetchedAt == "" || e.Quote == "" || e.Text == "" || !strings.HasPrefix(e.Hash, "sha256:") {
+				t.Fatalf("incomplete guide entry metadata (URL/date/quote/hash required): %+v", e)
+			}
+			if !strings.Contains(e.Text, e.Quote) {
+				t.Fatalf("guide entry quote %q is not verbatim inside text %q", e.Quote, e.Text)
+			}
+		}
+		for _, wantLayer := range []string{"common", "vendor/anthropic", "model/claude-sonnet-4-6"} {
+			if !layers[wantLayer] {
+				t.Fatalf("missing layer %q in guidepack-python export: %+v", wantLayer, layers)
+			}
+		}
+
+		// Verify incremental `since` filter works cleanly.
+		since := "2026-12-15T00:00:00Z"
+		filtered, err := host.InvokeGuidePack(ctx, pws.Install.InstallID, store.ClassShareable, GuidePackExportParams{Since: &since})
+		if err != nil || len(filtered.Entries) != 1 || filtered.Entries[0].Layer != "model/claude-sonnet-4-6" {
+			t.Fatalf("expected 1 filtered guide entry since %s, got %+v (err=%v)", since, filtered, err)
+		}
+	})
+
+	// 4. examples/plugins/lens-python
+	t.Run("lens_python", func(t *testing.T) {
+		pws, rep, err := host.InstallPlugin(ctx, InstallPluginRequest{
+			SourceDir: filepath.Join(root, "examples", "plugins", "lens-python"),
+		})
+		if err != nil || rep.Verdict == "block" {
+			t.Fatalf("install lens-python: err=%v verdict=%s findings=%+v", err, rep.Verdict, rep.Findings)
+		}
+		traceA, _, _ := st.Blobs().Put([]byte("Turn 1: tool Bash invoked pip install matplotlib"))
+		traceB, _, _ := st.Blobs().Put([]byte("Turn 1: generated pure SVG chart using stdlib only"))
+
+		lensRes, err := host.InvokeLens(ctx, pws.Install.InstallID, store.ClassShareable, LensParams{
+			ExperimentID:  "01JEXP00000000000000000042",
+			LensName:      "arm-divergence",
+			LensVersion:   "1.0.0",
+			AnalyserModel: "claude-sonnet-4-6",
+			Effort:        "medium",
+			ChangeUnits:   []any{map[string]any{"id": "cu-1", "summary": "Added explicit no-install rule"}},
+			RunRefs: []LensRunRef{
+				{RunID: "01JRUN000000000000000000A1", Arm: "A", CaseID: strings.Repeat("1", 64), Status: "failed", CleanedTraceBlob: "sha256:" + traceA},
+				{RunID: "01JRUN000000000000000000B1", Arm: "B", CaseID: strings.Repeat("1", 64), Status: "passed", CleanedTraceBlob: "sha256:" + traceB},
+			},
+		})
+		if err != nil {
+			t.Fatalf("InvokeLens(lens-python): %v", err)
+		}
+		if len(lensRes.Claims) < 2 {
+			t.Fatalf("expected >=2 cited claims (win rate + install behavior), got %+v", lensRes.Claims)
+		}
+		for _, cl := range lensRes.Claims {
+			if len(cl.CitedRuns) == 0 {
+				t.Fatalf("expected non-empty verified citedRuns on claim %+v", cl)
+			}
+		}
+		if len(lensRes.SuggestedEdits) == 0 {
+			t.Fatal("expected safe candidate suggestion from lens-python")
+		}
+		for _, se := range lensRes.SuggestedEdits {
+			if len(se.SecurityFindings) != 0 {
+				t.Fatalf("reference lens-python candidate edit should be clean, got security findings: %+v", se.SecurityFindings)
+			}
+		}
+		if len(lensRes.UICards) < 2 {
+			t.Fatalf("expected uiCards[] from lens-python, got %+v", lensRes.UICards)
+		}
+	})
+}
+
+func TestPluginChildRlimitsEnforcedLive(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX rlimit enforcement is Unix-only")
+	}
+
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	st, err := store.OpenMemory(filepath.Join(dataDir, "blobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	wantNoFile := uint64(128)
+	wantFSize := uint64(16 * 1024 * 1024)
+	wantCPU := uint64(90)
+
+	host := NewHost(HostConfig{
+		DataDir:          dataDir,
+		Store:            st,
+		Gate:             egress.NewGate(st, nil, nil),
+		HomeDir:          t.TempDir(),
+		DisableOSSandbox: true,
+		Rlimits: &osx.PluginRlimitConfig{
+			MaxOpenFiles:     wantNoFile,
+			MaxFileSizeBytes: wantFSize,
+			MaxCPUTimeSec:    wantCPU,
+		},
+	})
+	defer host.Close(ctx)
+
+	probeDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(probeDir, "zoorompt-plugin.json"), []byte(`{
+		"apiVersion": 1, "id": "com.test.rlimit-probe", "name": "RlimitProbe", "version": "1.0.0", "description": "verifies child rlimits",
+		"entrypoint": {"command": "python3", "args": ["main.py"]},
+		"extensionPoints": ["grader"],
+		"permissions": {"network":{"allowed":false},"files":{"read":[],"write":[]},"llmCalls":{"allowed":false,"maxUsdPerCall":0},"dataClasses":["shareable"],"events":[]}
+	}`), 0o600)
+	_ = os.WriteFile(filepath.Join(probeDir, "main.py"), []byte(`#!/usr/bin/env python3
+import json, os, resource, sys
+def read_frame():
+    headers = {}
+    while True:
+        line = sys.stdin.buffer.readline()
+        if not line: return None
+        if line in (b"\r\n", b"\n"): break
+        k, v = line.decode("utf-8").split(":", 1)
+        headers[k.strip().lower()] = v.strip()
+    return json.loads(sys.stdin.buffer.read(int(headers["content-length"])).decode("utf-8"))
+def write_frame(obj):
+    b = json.dumps(obj).encode("utf-8")
+    sys.stdout.buffer.write(f"Content-Length: {len(b)}\r\n\r\n".encode("ascii") + b)
+    sys.stdout.buffer.flush()
+while True:
+    msg = read_frame()
+    if msg is None: break
+    m, rid = msg.get("method"), msg.get("id")
+    if m == "initialize":
+        write_frame({"jsonrpc": "2.0", "id": rid, "result": {"name": "RlimitProbe", "version": "1.0.0", "extensionPoints": ["grader"]}})
+    elif m == "grader/grade":
+        nofile = resource.getrlimit(resource.RLIMIT_NOFILE)
+        fsize = resource.getrlimit(resource.RLIMIT_FSIZE)
+        cpu = resource.getrlimit(resource.RLIMIT_CPU)
+        write_frame({"jsonrpc": "2.0", "id": rid, "result": {
+            "result": "pass",
+            "reason": "rlimit probe",
+            "metrics": {
+                "pid": os.getpid(),
+                "nofileSoft": nofile[0], "nofileHard": nofile[1],
+                "fsizeSoft": fsize[0], "fsizeHard": fsize[1],
+                "cpuSoft": cpu[0], "cpuHard": cpu[1]
+            }
+        }})
+    elif m == "shutdown":
+        write_frame({"jsonrpc": "2.0", "id": rid, "result": None})
+    elif m == "exit":
+        sys.exit(0)
+`), 0o600)
+
+	pws, _, err := host.InstallPlugin(ctx, InstallPluginRequest{SourceDir: probeDir})
+	if err != nil {
+		t.Fatalf("install rlimit-probe: %v", err)
+	}
+	res, err := host.InvokeGrader(ctx, pws.Install.InstallID, store.ClassShareable, GraderParams{
+		RunID:  "01JRUN0000000000000000RL01",
+		CaseID: strings.Repeat("5", 64),
+	})
+	if err != nil {
+		t.Fatalf("InvokeGrader(rlimit-probe): %v", err)
+	}
+
+	gotNoFileSoft := uint64(res.Metrics["nofileSoft"].(float64))
+	gotNoFileHard := uint64(res.Metrics["nofileHard"].(float64))
+	gotFSizeSoft := uint64(res.Metrics["fsizeSoft"].(float64))
+	gotFSizeHard := uint64(res.Metrics["fsizeHard"].(float64))
+	gotCPUSoft := uint64(res.Metrics["cpuSoft"].(float64))
+	gotCPUHard := uint64(res.Metrics["cpuHard"].(float64))
+
+	if gotNoFileSoft != wantNoFile || gotNoFileHard != wantNoFile {
+		t.Fatalf("RLIMIT_NOFILE mismatch in live plugin: got (%d, %d) want (%d, %d)", gotNoFileSoft, gotNoFileHard, wantNoFile, wantNoFile)
+	}
+	if gotFSizeSoft != wantFSize || gotFSizeHard != wantFSize {
+		t.Fatalf("RLIMIT_FSIZE mismatch in live plugin: got (%d, %d) want (%d, %d)", gotFSizeSoft, gotFSizeHard, wantFSize, wantFSize)
+	}
+	if gotCPUSoft != wantCPU || gotCPUHard != wantCPU {
+		t.Fatalf("RLIMIT_CPU mismatch in live plugin: got (%d, %d) want (%d, %d)", gotCPUSoft, gotCPUHard, wantCPU, wantCPU)
+	}
+
+	info, ok := host.ProcessInfo(pws.Install.InstallID)
+	if !ok {
+		t.Fatal("expected active ProcessInfo")
+	}
+	gotPID := int(res.Metrics["pid"].(float64))
+	if gotPID != info.PID {
+		t.Fatalf("exec \"$@\" must preserve child PID: python pid=%d host ProcessInfo.PID=%d", gotPID, info.PID)
+	}
 }

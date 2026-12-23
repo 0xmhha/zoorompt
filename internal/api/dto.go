@@ -4,11 +4,20 @@ package api
 
 import (
 	"encoding/json"
+	"net/http"
+	"strings"
 
 	"github.com/0xmhha/zoorompt/internal/analyse"
+	"github.com/0xmhha/zoorompt/internal/backup"
 	"github.com/0xmhha/zoorompt/internal/diff"
+	"github.com/0xmhha/zoorompt/internal/engine"
 	"github.com/0xmhha/zoorompt/internal/plugins"
+	"github.com/0xmhha/zoorompt/internal/publish"
+	"github.com/0xmhha/zoorompt/internal/review"
 	"github.com/0xmhha/zoorompt/internal/store"
+	zsync "github.com/0xmhha/zoorompt/internal/sync"
+	"github.com/0xmhha/zoorompt/internal/trace"
+	"github.com/0xmhha/zoorompt/internal/tutorial"
 )
 
 // Canonical wire error codes matching api/schema/contract.json ErrorCode enum.
@@ -141,14 +150,15 @@ type VersionFileDTO struct {
 }
 
 type VersionDTO struct {
-	ID                 string              `json:"id"`
-	Kind               string              `json:"kind"`
-	ManifestBlob       string              `json:"manifestBlob"`
-	EffectiveDataClass string              `json:"effectiveDataClass"`
-	Lineage            []VersionLineageDTO `json:"lineage"`
-	Floors             []VersionFloorDTO   `json:"floors"`
-	Files              []VersionFileDTO    `json:"files,omitempty"`
-	CreatedAt          string              `json:"createdAt"`
+	ID                 string                  `json:"id"`
+	Kind               string                  `json:"kind"`
+	ManifestBlob       string                  `json:"manifestBlob"`
+	EffectiveDataClass string                  `json:"effectiveDataClass"`
+	Lineage            []VersionLineageDTO     `json:"lineage"`
+	Floors             []VersionFloorDTO       `json:"floors"`
+	Files              []VersionFileDTO        `json:"files,omitempty"`
+	SecurityFindings   []FixSecurityFindingDTO `json:"securityFindings,omitempty"`
+	CreatedAt          string                  `json:"createdAt"`
 }
 
 // ============================================================================
@@ -755,6 +765,7 @@ type CatalogPluginDTO struct {
 	Version         string   `json:"version"`
 	Description     string   `json:"description"`
 	CommitSHA       string   `json:"commitSha"`
+	LocalPath       string   `json:"localPath,omitempty"`
 	TrustTier       string   `json:"trustTier"`
 	ExtensionPoints []string `json:"extensionPoints"`
 }
@@ -780,6 +791,7 @@ type WorkshopStepDTO struct {
 	StarterPrompt  string   `json:"starterPrompt"`
 	VerifiedAnswer string   `json:"verifiedAnswer"`
 	ToolsRequested []string `json:"toolsRequested"`
+	Hints          []string `json:"hints,omitempty"`
 	Status         string   `json:"status"`
 }
 
@@ -789,6 +801,423 @@ type WorkshopDTO struct {
 	CommitSHA  string            `json:"commitSha"`
 	LayerTags  []string          `json:"layerTags"`
 	Steps      []WorkshopStepDTO `json:"steps"`
+}
+
+// ============================================================================
+// 11. Full CamelCase Domain DTOs (Eliminating Raw PascalCase store.* Structs)
+// ============================================================================
+
+type GuideEntryDTO struct {
+	Hash      string `json:"hash"`
+	Layer     string `json:"layer"`
+	SourceURL string `json:"sourceUrl"`
+	FetchedAt string `json:"fetchedAt"`
+	Quote     string `json:"quote"`
+	TextBlob  string `json:"textBlob"`
+	Text      string `json:"text,omitempty"`
+}
+
+type GuideSetDTO struct {
+	ID          string   `json:"id"`
+	TargetModel string   `json:"targetModel"`
+	EntryHashes []string `json:"entryHashes"`
+}
+
+type GuideComposeResponseDTO struct {
+	GuideSet GuideSetDTO     `json:"guideSet"`
+	Entries  []GuideEntryDTO `json:"entries"`
+}
+
+type ReviewFindingDTO struct {
+	ReviewID         string                  `json:"reviewId"`
+	Seq              int                     `json:"seq"`
+	File             string                  `json:"file,omitempty"`
+	Range            string                  `json:"range"`
+	Severity         string                  `json:"severity"`
+	EntryHash        string                  `json:"entryHash"`
+	Layer            string                  `json:"layer,omitempty"`
+	SourceURL        string                  `json:"sourceUrl,omitempty"`
+	QuotedSpan       string                  `json:"quotedSpan,omitempty"`
+	Uncited          bool                    `json:"uncited"`
+	UncitedReason    string                  `json:"uncitedReason,omitempty"`
+	Message          string                  `json:"message"`
+	FixVersionID     *string                 `json:"fixVersionId"`
+	CandidateFixes   []CandidateFixDTO       `json:"candidateFixes,omitempty"`
+	SecurityFindings []FixSecurityFindingDTO `json:"securityFindings,omitempty"`
+}
+
+type ReviewDTO struct {
+	ID               string                  `json:"id"`
+	ProjectID        string                  `json:"projectId"`
+	VersionID        string                  `json:"versionId"`
+	GuideSetID       string                  `json:"guideSetId"`
+	Model            string                  `json:"model"`
+	Effort           string                  `json:"effort"`
+	LensVersion      string                  `json:"lensVersion"`
+	OutputBlob       string                  `json:"outputBlob"`
+	CostUSD          float64                 `json:"costUsd"`
+	CreatedAt        string                  `json:"createdAt"`
+	Summary          string                  `json:"summary"`
+	Cached           bool                    `json:"cached"`
+	EffectiveClass   string                  `json:"effectiveClass"`
+	AuditID          string                  `json:"auditId,omitempty"`
+	GuideSet         *GuideSetDTO            `json:"guideSet,omitempty"`
+	Findings         []ReviewFindingDTO      `json:"findings"`
+	SecurityFindings []FixSecurityFindingDTO `json:"securityFindings"`
+	UICards          []UICardDTO             `json:"uiCards,omitempty"`
+}
+
+type LensRecordDTO struct {
+	Name           string `json:"name"`
+	Version        string `json:"version"`
+	DefinitionBlob string `json:"definitionBlob"`
+}
+
+type ClaimEventDTO struct {
+	ID                   string  `json:"id"`
+	ClaimID              string  `json:"claimId"`
+	Status               string  `json:"status"`
+	FollowupExperimentID *string `json:"followupExperimentId"`
+	RuleBlob             string  `json:"ruleBlob"`
+	At                   string  `json:"at"`
+}
+
+type ClaimDTO struct {
+	ID                   string          `json:"id"`
+	AnalysisID           string          `json:"analysisId"`
+	ExperimentID         string          `json:"experimentId"`
+	Text                 string          `json:"text"`
+	CitedRuns            []string        `json:"citedRuns"`
+	Status               string          `json:"status"`
+	FollowupExperimentID *string         `json:"followupExperimentId"`
+	EffectiveClass       string          `json:"effectiveClass"`
+	LensID               string          `json:"lensId,omitempty"`
+	Model                string          `json:"model,omitempty"`
+	LatestEvent          *ClaimEventDTO  `json:"latestEvent,omitempty"`
+	Events               []ClaimEventDTO `json:"events"`
+	CreatedAt            string          `json:"createdAt"`
+}
+
+type AnalysisDTO struct {
+	ID               string                  `json:"id"`
+	ExperimentID     string                  `json:"experimentId"`
+	LensID           string                  `json:"lensId"`
+	LensVersion      string                  `json:"lensVersion"`
+	Model            string                  `json:"model"`
+	Effort           string                  `json:"effort"`
+	InputsHash       string                  `json:"inputsHash"`
+	OutputBlob       string                  `json:"outputBlob"`
+	CostUSD          float64                 `json:"costUsd"`
+	CreatedAt        string                  `json:"createdAt"`
+	Summary          string                  `json:"summary"`
+	Output           json.RawMessage         `json:"output"`
+	Claims           []ClaimDTO              `json:"claims"`
+	SuggestedEdits   []CandidateFixDTO       `json:"suggestedEdits"`
+	SecurityFindings []FixSecurityFindingDTO `json:"securityFindings"`
+	UICards          []UICardDTO             `json:"uiCards,omitempty"`
+	EffectiveClass   string                  `json:"effectiveClass"`
+	Redacted         bool                    `json:"redacted"`
+	AuditID          string                  `json:"auditId,omitempty"`
+}
+
+type RuleEvidenceRecordDTO struct {
+	ID               string  `json:"id"`
+	PluginID         string  `json:"pluginId"`
+	PluginVersionRef string  `json:"pluginVersionRef"`
+	RuleID           string  `json:"ruleId"`
+	ExperimentID     string  `json:"experimentId"`
+	ClaimID          *string `json:"claimId"`
+	SupportedArm     string  `json:"supportedArm"`
+	Direction        string  `json:"direction"`
+	CreatedAt        string  `json:"createdAt"`
+}
+
+type ExperimentCaseDTO struct {
+	ExperimentID string `json:"experimentId"`
+	CaseID       string `json:"caseId"`
+	IsTarget     bool   `json:"isTarget"`
+}
+
+type ExperimentEventDTO struct {
+	ID           string   `json:"id"`
+	ExperimentID string   `json:"experimentId"`
+	Status       string   `json:"status"`
+	CostCap      *float64 `json:"costCap"`
+	Reason       string   `json:"reason"`
+	At           string   `json:"at"`
+}
+
+type RunSummaryDTO struct {
+	ID                   string   `json:"id"`
+	RunKind              string   `json:"runKind"`
+	ExperimentID         *string  `json:"experimentId"`
+	ProjectID            *string  `json:"projectId"`
+	VersionID            *string  `json:"versionId"`
+	EnvironmentID        *string  `json:"environmentId"`
+	CaseID               *string  `json:"caseId"`
+	ScenarioID           *string  `json:"scenarioId"`
+	Arm                  *string  `json:"arm"`
+	Repeat               int      `json:"repeat"`
+	Slot                 int      `json:"slot"`
+	Order                int      `json:"order"`
+	Status               string   `json:"status"`
+	EnvFailureReason     string   `json:"envFailureReason"`
+	ContextCaptureStatus string   `json:"contextCaptureStatus"`
+	SystemPromptHash     string   `json:"systemPromptHash"`
+	ToolsHash            string   `json:"toolsHash"`
+	AnsweredModels       []string `json:"answeredModels"`
+	CostUSD              float64  `json:"costUsd"`
+	CostSource           string   `json:"costSource"`
+	TokensIn             int      `json:"tokensIn"`
+	TokensOut            int      `json:"tokensOut"`
+	DurationMS           int64    `json:"durationMs"`
+	StartedAt            string   `json:"startedAt"`
+}
+
+type ExperimentDetailDTO struct {
+	Experiment       ExperimentSummaryDTO `json:"experiment"`
+	EffectiveClass   string               `json:"effectiveClass"`
+	EnvFailures      int                  `json:"envFailures"`
+	Cases            []ExperimentCaseDTO  `json:"cases"`
+	Events           []ExperimentEventDTO `json:"events"`
+	Runs             []RunSummaryDTO      `json:"runs"`
+	Verdicts         []VerdictDTO         `json:"verdicts"`
+	ConfoundWarnings []string             `json:"confoundWarnings"`
+}
+
+type GraderResultDTO struct {
+	GraderID    string `json:"graderId"`
+	Result      string `json:"result"`
+	Reason      string `json:"reason"`
+	JudgeModel  string `json:"judgeModel,omitempty"`
+	JudgeEffort string `json:"judgeEffort,omitempty"`
+}
+
+type BehaviourEventDTO struct {
+	Seq        int    `json:"seq"`
+	Kind       string `json:"kind"`
+	Subject    string `json:"subject"`
+	DetailHash string `json:"detailHash"`
+	IsError    bool   `json:"isError"`
+}
+
+type RunArtifactDTO struct {
+	Kind        string `json:"kind"`
+	Path        string `json:"path"`
+	Blob        string `json:"blob"`
+	SizeBytes   int64  `json:"sizeBytes"`
+	ContentType string `json:"contentType"`
+}
+
+type RunDetailDTO struct {
+	ID                   string              `json:"id"`
+	RunKind              string              `json:"runKind"`
+	ExperimentID         *string             `json:"experimentId"`
+	ProjectID            *string             `json:"projectId"`
+	VersionID            *string             `json:"versionId"`
+	EnvironmentID        *string             `json:"environmentId"`
+	CaseID               *string             `json:"caseId"`
+	ScenarioID           *string             `json:"scenarioId"`
+	Arm                  *string             `json:"arm"`
+	Repeat               int                 `json:"repeat"`
+	Slot                 int                 `json:"slot"`
+	Order                int                 `json:"order"`
+	Status               string              `json:"status"`
+	EnvFailureReason     string              `json:"envFailureReason"`
+	ContextCaptureStatus string              `json:"contextCaptureStatus"`
+	SystemPromptHash     string              `json:"systemPromptHash"`
+	ToolsHash            string              `json:"toolsHash"`
+	AnsweredModels       []string            `json:"answeredModels"`
+	CostUSD              float64             `json:"costUsd"`
+	CostSource           string              `json:"costSource"`
+	TokensIn             int                 `json:"tokensIn"`
+	TokensOut            int                 `json:"tokensOut"`
+	DurationMS           int64               `json:"durationMs"`
+	StartedAt            string              `json:"startedAt"`
+	GraderResults        []GraderResultDTO   `json:"graderResults"`
+	BehaviourEvents      []BehaviourEventDTO `json:"behaviourEvents"`
+	Artifacts            []RunArtifactDTO    `json:"artifacts"`
+}
+
+type AlignedStepPairDTO struct {
+	Index        int           `json:"index"`
+	TurnSeq      int           `json:"turnSeq"`
+	ArmA         *TraceStepDTO `json:"armA,omitempty"`
+	ArmB         *TraceStepDTO `json:"armB,omitempty"`
+	Matches      bool          `json:"matches"`
+	IsDivergence bool          `json:"isDivergence"`
+	Reason       string        `json:"reason,omitempty"`
+}
+
+type DivergenceReportDTO struct {
+	ArmARunID            string               `json:"armARunId"`
+	ArmBRunID            string               `json:"armBRunId"`
+	HasDivergence        bool                 `json:"hasDivergence"`
+	FirstDivergenceTurn  int                  `json:"firstDivergenceTurn"`
+	FirstDivergenceStep  int                  `json:"firstDivergenceStep"`
+	ArmAAction           string               `json:"armAAction"`
+	ArmBAction           string               `json:"armBAction"`
+	LinkedChangeUnitSeqs []int                `json:"linkedChangeUnitSeqs"`
+	AlignedSteps         []AlignedStepPairDTO `json:"alignedSteps"`
+}
+
+type EstimateResultDTO struct {
+	TotalRuns               int            `json:"totalRuns"`
+	PerRunEstimateUSD       float64        `json:"perRunEstimateUsd"`
+	PerPairEstimateUSD      float64        `json:"perPairEstimateUsd"`
+	TotalEstimateUSD        float64        `json:"totalEstimateUsd"`
+	EstimateSource          string         `json:"estimateSource"`
+	HistoricalSampleCount   int            `json:"historicalSampleCount"`
+	Environment             EnvironmentDTO `json:"environment"`
+	AuthModeConfound        bool           `json:"authModeConfound"`
+	AuthModeConfoundWarning string         `json:"authModeConfoundWarning,omitempty"`
+	RecommendedRepeats      int            `json:"recommendedRepeats"`
+	PowerAtRequestedRepeats float64        `json:"powerAtRequestedRepeats"`
+}
+
+type ReleaseRecordDTO struct {
+	ID             string `json:"id"`
+	ProjectID      string `json:"projectId"`
+	VersionID      string `json:"versionId"`
+	TargetFormat   string `json:"targetFormat"`
+	RepoURL        string `json:"repoUrl"`
+	GitRef         string `json:"gitRef"`
+	CommitSHA      string `json:"commitSha"`
+	ProvenanceBlob string `json:"provenanceBlob"`
+	PublishedAt    string `json:"publishedAt"`
+}
+
+type DeploymentSmokeTestDTO struct {
+	ID            string `json:"id"`
+	ReleaseID     string `json:"releaseId"`
+	ClientName    string `json:"clientName"`
+	ClientVersion string `json:"clientVersion"`
+	PriorState    string `json:"priorState"`
+	UndoCommand   string `json:"undoCommand"`
+	Status        string `json:"status"`
+	LogBlob       string `json:"logBlob"`
+	TestedAt      string `json:"testedAt"`
+}
+
+type LiveClientPlanDTO struct {
+	ClientName     string `json:"clientName"`
+	TargetFormat   string `json:"targetFormat"`
+	TargetDir      string `json:"targetDir"`
+	PriorState     string `json:"priorState"`
+	InstallCommand string `json:"installCommand"`
+	UndoCommand    string `json:"undoCommand"`
+	BackupDir      string `json:"backupDir,omitempty"`
+}
+
+type TutorialProgressDTO struct {
+	ID         string `json:"id"`
+	WorkshopID string `json:"workshopId"`
+	StepID     string `json:"stepId"`
+	VersionID  string `json:"versionId"`
+	RunID      string `json:"runId"`
+	Status     string `json:"status"`
+	RecordedAt string `json:"recordedAt"`
+}
+
+type CaseCheckResultDTO struct {
+	CaseID        string            `json:"caseId"`
+	RunID         string            `json:"runId"`
+	RunKind       string            `json:"runKind"`
+	Status        string            `json:"status"`
+	Passed        bool              `json:"passed"`
+	FinalReply    string            `json:"finalReply"`
+	GraderResults []GraderResultDTO `json:"graderResults"`
+	CostUSD       float64           `json:"costUsd"`
+	Feedback      []string          `json:"feedback"`
+}
+
+type StepCheckResultDTO struct {
+	WorkshopID   string                      `json:"workshopId"`
+	StepID       string                      `json:"stepId"`
+	VersionID    string                      `json:"versionId"`
+	Status       string                      `json:"status"`
+	Passed       bool                        `json:"passed"`
+	Progress     TutorialProgressDTO         `json:"progress"`
+	Diagnostics  []diff.StructuralDiagnostic `json:"diagnostics"`
+	CaseResults  []CaseCheckResultDTO        `json:"caseResults"`
+	Feedback     []string                    `json:"feedback"`
+	TotalCostUSD float64                     `json:"totalCostUsd"`
+	AnswerDiff   *tutorial.AnswerDiff        `json:"answerDiff,omitempty"`
+}
+
+type BackupRunResponseDTO struct {
+	OK               bool                 `json:"ok"`
+	JobID            string               `json:"jobId"`
+	Summary          backup.BackupSummary `json:"summary"`
+	RecoveryCodeOnce string               `json:"recoveryCodeOnce,omitempty"`
+}
+
+type BackupConfigDTO struct {
+	TargetPath      string `json:"targetPath"`
+	UseDrive        bool   `json:"useDrive"`
+	DriveFolderID   string `json:"driveFolderId,omitempty"`
+	IntervalMinutes int    `json:"intervalMinutes"`
+	RemoteActive    bool   `json:"remoteActive"`
+}
+
+type SyncConfigDTO struct {
+	S3Endpoint string `json:"s3Endpoint"`
+	S3Bucket   string `json:"s3Bucket"`
+	S3Region   string `json:"s3Region,omitempty"`
+}
+
+type SyncReportDTO struct {
+	RLSVerified         bool           `json:"rlsVerified"`
+	TablesChecked       int            `json:"tablesChecked"`
+	RowsPushed          int            `json:"rowsPushed"`
+	BlobsPushed         int            `json:"blobsPushed"`
+	RedactedRowsPushed  int            `json:"redactedRowsPushed"`
+	RedactedBlobsPushed int            `json:"redactedBlobsPushed"`
+	RowsPulled          int            `json:"rowsPulled"`
+	BlobsPulled         int            `json:"blobsPulled"`
+	SkippedLocalOnly    int            `json:"skippedLocalOnly"`
+	SkippedRedactedPull int            `json:"skippedRedactedPull"`
+	PushedByTable       map[string]int `json:"pushedByTable"`
+	PulledByTable       map[string]int `json:"pulledByTable"`
+}
+
+// ============================================================================
+// 12. Composite Golden Fixture Containers (api/schema/fixtures/*.json)
+// ============================================================================
+
+type ProjectsVersionsFixture struct {
+	Projects         PaginatedResponse[ProjectDTO]           `json:"projects"`
+	Versions         PaginatedResponse[VersionDTO]           `json:"versions"`
+	VersionDetail    VersionDTO                              `json:"versionDetail"`
+	Cases            PaginatedResponse[CaseDTO]              `json:"cases"`
+	Scenarios        PaginatedResponse[ScenarioDTO]          `json:"scenarios"`
+	Experiments      PaginatedResponse[ExperimentSummaryDTO] `json:"experiments"`
+	ExperimentDetail ExperimentDetailDTO                     `json:"experimentDetail"`
+	RunDetail        RunDetailDTO                            `json:"runDetail"`
+	HistorySearch    PaginatedResponse[HistorySearchItemDTO] `json:"historySearch"`
+}
+
+type ReviewAndClaimsFixture struct {
+	Guides     PaginatedResponse[GuideEntryDTO] `json:"guides"`
+	GuideSet   GuideSetDTO                      `json:"guideSet"`
+	Review     ReviewDTO                        `json:"review"`
+	Claims     PaginatedResponse[ClaimDTO]      `json:"claims"`
+	ClaimEvent ClaimEventDTO                    `json:"claimEvent"`
+	Analysis   AnalysisDTO                      `json:"analysis"`
+}
+
+type SystemAndPluginsFixture struct {
+	WSTicket         WSTicketResponse                      `json:"wsTicket"`
+	Runners          PaginatedResponse[RunnerInfoDTO]      `json:"runners"`
+	SecretsStatus    SecretsStatusResponse                 `json:"secretsStatus"`
+	Audit            PaginatedResponse[AuditEntryDTO]      `json:"audit"`
+	Environments     PaginatedResponse[EnvironmentDTO]     `json:"environments"`
+	InstalledPlugins PaginatedResponse[InstalledPluginDTO] `json:"installedPlugins"`
+	CatalogPlugins   PaginatedResponse[CatalogPluginDTO]   `json:"catalogPlugins"`
+	Releases         PaginatedResponse[ReleaseDTO]         `json:"releases"`
+	Workshops        PaginatedResponse[WorkshopDTO]        `json:"workshops"`
+	LiveClientPlan   LiveClientPlanDTO                     `json:"liveClientPlan"`
+	BackupRun        BackupRunResponseDTO                  `json:"backupRun"`
 }
 
 // ============================================================================
@@ -1129,4 +1558,616 @@ func toDiagnosticDTOs(diags []plugins.Diagnostic) []DiagnosticDTO {
 		})
 	}
 	return out
+}
+
+func toFixSecurityFindingDTOs(in []plugins.FixSecurityFinding) []FixSecurityFindingDTO {
+	out := make([]FixSecurityFindingDTO, 0, len(in))
+	for _, sf := range in {
+		out = append(out, FixSecurityFindingDTO{
+			Severity: sf.Severity,
+			Rule:     sf.Rule,
+			File:     sf.File,
+			Line:     sf.Line,
+			Detail:   sf.Detail,
+		})
+	}
+	return out
+}
+
+func toCandidateFixDTOs(in []plugins.CandidateFix) []CandidateFixDTO {
+	out := make([]CandidateFixDTO, 0, len(in))
+	for _, fx := range in {
+		edits := make([]TextEditDTO, 0, len(fx.Edits))
+		for _, e := range fx.Edits {
+			edits = append(edits, TextEditDTO{
+				File: e.File,
+				Range: LSPRangeDTO{
+					Start: LSPPositionDTO{Line: e.Range.Start.Line, Character: e.Range.Start.Character},
+					End:   LSPPositionDTO{Line: e.Range.End.Line, Character: e.Range.End.Character},
+				},
+				NewText: e.NewText,
+			})
+		}
+		out = append(out, CandidateFixDTO{
+			Title:            fx.Title,
+			Rationale:        fx.Rationale,
+			Edits:            edits,
+			SecurityFindings: toFixSecurityFindingDTOs(fx.SecurityFindings),
+		})
+	}
+	return out
+}
+
+func toGuideEntryDTO(st *store.Store, g store.GuideEntry, includeText bool) GuideEntryDTO {
+	dto := GuideEntryDTO{
+		Hash:      g.Hash,
+		Layer:     g.Layer,
+		SourceURL: g.SourceURL,
+		FetchedAt: g.FetchedAt,
+		Quote:     g.Quote,
+		TextBlob:  g.TextBlob,
+	}
+	if includeText && st != nil && g.TextBlob != "" {
+		if norm, err := store.NormalizeBlobHash(g.TextBlob); err == nil {
+			if raw, err := st.Blobs().Get(norm); err == nil {
+				dto.Text = string(raw)
+			}
+		}
+	}
+	return dto
+}
+
+func toGuideSetDTO(gs store.GuideSet) GuideSetDTO {
+	var hashes []string
+	if strings.TrimSpace(gs.EntryHashes) != "" {
+		_ = json.Unmarshal([]byte(gs.EntryHashes), &hashes)
+	}
+	if hashes == nil {
+		hashes = []string{}
+	}
+	return GuideSetDTO{
+		ID:          gs.ID,
+		TargetModel: gs.TargetModel,
+		EntryHashes: hashes,
+	}
+}
+
+func toReviewFindingDTOFromVerified(reviewID string, vf review.VerifiedFinding) ReviewFindingDTO {
+	var fixes []CandidateFixDTO
+	if len(vf.CandidateFixes) > 0 {
+		fixes = toCandidateFixDTOs(vf.CandidateFixes)
+	}
+	var secFindings []FixSecurityFindingDTO
+	if len(vf.SecurityFindings) > 0 {
+		secFindings = toFixSecurityFindingDTOs(vf.SecurityFindings)
+	}
+	return ReviewFindingDTO{
+		ReviewID:         reviewID,
+		Seq:              vf.Seq,
+		File:             vf.File,
+		Range:            vf.Range,
+		Severity:         vf.Severity,
+		EntryHash:        vf.EntryHash,
+		Layer:            vf.Layer,
+		SourceURL:        vf.SourceURL,
+		QuotedSpan:       vf.QuotedSpan,
+		Uncited:          vf.Uncited,
+		UncitedReason:    vf.UncitedReason,
+		Message:          vf.Message,
+		FixVersionID:     strPtrOrNil(vf.FixVersionID),
+		CandidateFixes:   fixes,
+		SecurityFindings: secFindings,
+	}
+}
+
+func toReviewFindingDTOFromStore(f store.ReviewFinding) ReviewFindingDTO {
+	return ReviewFindingDTO{
+		ReviewID:     f.ReviewID,
+		Seq:          f.Seq,
+		Range:        f.Range,
+		Severity:     f.Severity,
+		EntryHash:    f.EntryHash,
+		Uncited:      f.EntryHash == "" || f.EntryHash == review.UncitedEntryHash,
+		Message:      f.Message,
+		FixVersionID: strPtrOrNil(f.FixVersionID),
+	}
+}
+
+func toReviewDTOFromResult(res review.ReviewResult) ReviewDTO {
+	var gsPtr *GuideSetDTO
+	if res.GuideSet.ID != "" {
+		gs := toGuideSetDTO(res.GuideSet)
+		gsPtr = &gs
+	}
+	findings := make([]ReviewFindingDTO, 0, len(res.VerifiedFindings))
+	if len(res.VerifiedFindings) > 0 {
+		for _, vf := range res.VerifiedFindings {
+			findings = append(findings, toReviewFindingDTOFromVerified(res.Review.ID, vf))
+		}
+	} else {
+		for _, f := range res.Findings {
+			findings = append(findings, toReviewFindingDTOFromStore(f))
+		}
+	}
+	var cards []UICardDTO
+	if len(res.UICards) > 0 {
+		cards = toUICardDTOs(res.UICards)
+	}
+	return ReviewDTO{
+		ID:               res.Review.ID,
+		ProjectID:        res.Review.ProjectID,
+		VersionID:        res.Review.VersionID,
+		GuideSetID:       res.Review.GuideSetID,
+		Model:            res.Review.Model,
+		Effort:           res.Review.Effort,
+		LensVersion:      res.Review.LensVersion,
+		OutputBlob:       res.Review.OutputBlob,
+		CostUSD:          res.Review.CostUSD,
+		CreatedAt:        res.Review.CreatedAt,
+		Summary:          res.Summary,
+		Cached:           res.Cached,
+		EffectiveClass:   string(res.EffectiveClass),
+		AuditID:          res.AuditID,
+		GuideSet:         gsPtr,
+		Findings:         findings,
+		SecurityFindings: toFixSecurityFindingDTOs(res.SecurityFindings),
+		UICards:          cards,
+	}
+}
+
+func toClaimEventDTO(ev store.ClaimEvent) ClaimEventDTO {
+	return ClaimEventDTO{
+		ID:                   ev.ID,
+		ClaimID:              ev.ClaimID,
+		Status:               ev.Status,
+		FollowupExperimentID: strPtrOrNil(ev.FollowupExperimentID),
+		RuleBlob:             ev.RuleBlob,
+		At:                   ev.At,
+	}
+}
+
+func parseCitedRunsJSON(raw string) []string {
+	var cited []string
+	if strings.TrimSpace(raw) != "" {
+		_ = json.Unmarshal([]byte(raw), &cited)
+	}
+	if cited == nil {
+		cited = []string{}
+	}
+	return cited
+}
+
+func toClaimDTOFromStore(c store.Claim, expID string, effClass store.DataClass, lensID, model string) ClaimDTO {
+	return ClaimDTO{
+		ID:                   c.ID,
+		AnalysisID:           c.AnalysisID,
+		ExperimentID:         expID,
+		Text:                 c.Text,
+		CitedRuns:            parseCitedRunsJSON(c.CitedRuns),
+		Status:               analyse.ClaimStatusHypothesis,
+		FollowupExperimentID: nil,
+		EffectiveClass:       string(effClass),
+		LensID:               lensID,
+		Model:                model,
+		Events:               []ClaimEventDTO{},
+		CreatedAt:            c.CreatedAt,
+	}
+}
+
+func toClaimDTOFromWithStatus(cws store.ClaimWithStatus, lensID, model string) ClaimDTO {
+	events := make([]ClaimEventDTO, 0, len(cws.Events))
+	for _, ev := range cws.Events {
+		events = append(events, toClaimEventDTO(ev))
+	}
+	var latest *ClaimEventDTO
+	if cws.LatestEvent != nil {
+		l := toClaimEventDTO(*cws.LatestEvent)
+		latest = &l
+	}
+	status := cws.Status
+	if status == "" {
+		status = analyse.ClaimStatusHypothesis
+	}
+	return ClaimDTO{
+		ID:                   cws.Claim.ID,
+		AnalysisID:           cws.Claim.AnalysisID,
+		ExperimentID:         cws.ExperimentID,
+		Text:                 cws.Claim.Text,
+		CitedRuns:            parseCitedRunsJSON(cws.Claim.CitedRuns),
+		Status:               status,
+		FollowupExperimentID: strPtrOrNil(cws.FollowupExperimentID),
+		EffectiveClass:       string(cws.EffectiveClass),
+		LensID:               lensID,
+		Model:                model,
+		LatestEvent:          latest,
+		Events:               events,
+		CreatedAt:            cws.Claim.CreatedAt,
+	}
+}
+
+func toAnalysisDTO(res analyse.AnalysisResult) AnalysisDTO {
+	claims := make([]ClaimDTO, 0, len(res.Claims))
+	for _, c := range res.Claims {
+		claims = append(claims, toClaimDTOFromStore(c, res.Analysis.ExperimentID, res.EffectiveClass, res.Analysis.Lens, res.Analysis.Model))
+	}
+	output := res.Output
+	if len(strings.TrimSpace(string(output))) == 0 {
+		output = json.RawMessage("{}")
+	}
+	var cards []UICardDTO
+	if len(res.UICards) > 0 {
+		cards = toUICardDTOs(res.UICards)
+	}
+	return AnalysisDTO{
+		ID:               res.Analysis.ID,
+		ExperimentID:     res.Analysis.ExperimentID,
+		LensID:           res.Analysis.Lens,
+		LensVersion:      res.Analysis.LensVersion,
+		Model:            res.Analysis.Model,
+		Effort:           res.Analysis.Effort,
+		InputsHash:       res.Analysis.InputsHash,
+		OutputBlob:       res.Analysis.OutputBlob,
+		CostUSD:          res.Analysis.CostUSD,
+		CreatedAt:        res.Analysis.CreatedAt,
+		Summary:          res.Summary,
+		Output:           output,
+		Claims:           claims,
+		SuggestedEdits:   toCandidateFixDTOs(res.SuggestedEdits),
+		SecurityFindings: toFixSecurityFindingDTOs(res.SecurityFindings),
+		UICards:          cards,
+		EffectiveClass:   string(res.EffectiveClass),
+		Redacted:         res.Redacted,
+		AuditID:          res.AuditID,
+	}
+}
+
+func toRuleEvidenceRecordDTO(ev store.RuleEvidence) RuleEvidenceRecordDTO {
+	return RuleEvidenceRecordDTO{
+		ID:               ev.ID,
+		PluginID:         ev.PluginID,
+		PluginVersionRef: ev.PluginVersionRef,
+		RuleID:           ev.RuleID,
+		ExperimentID:     ev.ExperimentID,
+		ClaimID:          strPtrOrNil(ev.ClaimID),
+		SupportedArm:     ev.SupportedArm,
+		Direction:        ev.Direction,
+		CreatedAt:        ev.CreatedAt,
+	}
+}
+
+func toExperimentCaseDTOs(cases []store.ExperimentCase) []ExperimentCaseDTO {
+	out := make([]ExperimentCaseDTO, 0, len(cases))
+	for _, ec := range cases {
+		out = append(out, ExperimentCaseDTO{
+			ExperimentID: ec.ExperimentID,
+			CaseID:       ec.CaseID,
+			IsTarget:     ec.IsTarget,
+		})
+	}
+	return out
+}
+
+func toExperimentEventDTOs(events []store.ExperimentEvent) []ExperimentEventDTO {
+	out := make([]ExperimentEventDTO, 0, len(events))
+	for _, ev := range events {
+		out = append(out, ExperimentEventDTO{
+			ID:           ev.ID,
+			ExperimentID: ev.ExperimentID,
+			Status:       ev.Status,
+			CostCap:      ev.CostCap,
+			Reason:       ev.Reason,
+			At:           ev.At,
+		})
+	}
+	return out
+}
+
+func parseAnsweredModelsJSON(raw string) []string {
+	var models []string
+	if strings.TrimSpace(raw) != "" {
+		_ = json.Unmarshal([]byte(raw), &models)
+	}
+	if models == nil {
+		models = []string{}
+	}
+	return models
+}
+
+func toRunSummaryDTO(run store.Run) RunSummaryDTO {
+	return RunSummaryDTO{
+		ID:                   run.ID,
+		RunKind:              run.RunKind,
+		ExperimentID:         strPtrOrNil(run.ExperimentID),
+		ProjectID:            strPtrOrNil(run.ProjectID),
+		VersionID:            strPtrOrNil(run.VersionID),
+		EnvironmentID:        strPtrOrNil(run.EnvironmentID),
+		CaseID:               strPtrOrNil(run.CaseID),
+		ScenarioID:           strPtrOrNil(run.ScenarioID),
+		Arm:                  strPtrOrNil(run.Arm),
+		Repeat:               run.Repeat,
+		Slot:                 run.Slot,
+		Order:                run.Order,
+		Status:               run.Status,
+		EnvFailureReason:     run.EnvFailureReason,
+		ContextCaptureStatus: run.ContextCaptureStatus,
+		SystemPromptHash:     run.SystemPromptHash,
+		ToolsHash:            run.ToolsHash,
+		AnsweredModels:       parseAnsweredModelsJSON(run.AnsweredModels),
+		CostUSD:              run.CostUSD,
+		CostSource:           run.CostSource,
+		TokensIn:             run.TokensIn,
+		TokensOut:            run.TokensOut,
+		DurationMS:           run.DurationMS,
+		StartedAt:            run.StartedAt,
+	}
+}
+
+func toRunSummaryDTOs(runs []store.Run) []RunSummaryDTO {
+	out := make([]RunSummaryDTO, 0, len(runs))
+	for _, r := range runs {
+		out = append(out, toRunSummaryDTO(r))
+	}
+	return out
+}
+
+func toGraderResultDTOs(results []store.GraderResult) []GraderResultDTO {
+	out := make([]GraderResultDTO, 0, len(results))
+	for _, gr := range results {
+		out = append(out, GraderResultDTO{
+			GraderID:    gr.GraderID,
+			Result:      gr.Result,
+			Reason:      gr.Reason,
+			JudgeModel:  gr.JudgeModel,
+			JudgeEffort: gr.JudgeEffort,
+		})
+	}
+	return out
+}
+
+func toBehaviourEventDTOs(events []store.BehaviourEvent) []BehaviourEventDTO {
+	out := make([]BehaviourEventDTO, 0, len(events))
+	for _, be := range events {
+		out = append(out, BehaviourEventDTO{
+			Seq:        be.Seq,
+			Kind:       be.Kind,
+			Subject:    be.Subject,
+			DetailHash: be.DetailHash,
+			IsError:    be.IsError,
+		})
+	}
+	return out
+}
+
+func toDivergenceReportDTO(rep trace.DivergenceReport) DivergenceReportDTO {
+	linked := rep.LinkedChangeUnitSeqs
+	if linked == nil {
+		linked = []int{}
+	}
+	aligned := make([]AlignedStepPairDTO, 0, len(rep.AlignedSteps))
+	for _, pair := range rep.AlignedSteps {
+		var aPtr, bPtr *TraceStepDTO
+		if pair.ArmA != nil {
+			a := toTraceStepDTO(*pair.ArmA)
+			aPtr = &a
+		}
+		if pair.ArmB != nil {
+			b := toTraceStepDTO(*pair.ArmB)
+			bPtr = &b
+		}
+		aligned = append(aligned, AlignedStepPairDTO{
+			Index:        pair.Index,
+			TurnSeq:      pair.TurnSeq,
+			ArmA:         aPtr,
+			ArmB:         bPtr,
+			Matches:      pair.Matches,
+			IsDivergence: pair.IsDivergence,
+			Reason:       pair.Reason,
+		})
+	}
+	return DivergenceReportDTO{
+		ArmARunID:            rep.ArmARunID,
+		ArmBRunID:            rep.ArmBRunID,
+		HasDivergence:        rep.HasDivergence,
+		FirstDivergenceTurn:  rep.FirstDivergenceTurn,
+		FirstDivergenceStep:  rep.FirstDivergenceStep,
+		ArmAAction:           rep.ArmAAction,
+		ArmBAction:           rep.ArmBAction,
+		LinkedChangeUnitSeqs: linked,
+		AlignedSteps:         aligned,
+	}
+}
+
+func toEnvironmentDTO(e store.Environment) EnvironmentDTO {
+	return EnvironmentDTO{
+		ID:            e.ID,
+		Runner:        e.Runner,
+		RunnerVersion: e.RunnerVersion,
+		Mode:          e.Mode,
+		AuthMode:      e.AuthMode,
+		Model:         e.Model,
+		Effort:        e.Effort,
+		Tools:         e.Tools,
+		SettingsHash:  e.SettingsHash,
+		AllowListHash: e.AllowListHash,
+		OS:            e.OS,
+	}
+}
+
+func toEstimateResultDTO(res engine.EstimateResult) EstimateResultDTO {
+	return EstimateResultDTO{
+		TotalRuns:               res.TotalRuns,
+		PerRunEstimateUSD:       res.PerRunEstimateUSD,
+		PerPairEstimateUSD:      res.PerPairEstimateUSD,
+		TotalEstimateUSD:        res.TotalEstimateUSD,
+		EstimateSource:          res.EstimateSource,
+		HistoricalSampleCount:   res.HistoricalSampleCount,
+		Environment:             toEnvironmentDTO(res.Environment),
+		AuthModeConfound:        res.AuthModeConfound,
+		AuthModeConfoundWarning: res.AuthModeConfoundWarning,
+		RecommendedRepeats:      res.RecommendedRepeats,
+		PowerAtRequestedRepeats: res.PowerAtRequestedRepeats,
+	}
+}
+
+func toReleaseRecordDTO(rel store.Release) ReleaseRecordDTO {
+	return ReleaseRecordDTO{
+		ID:             rel.ID,
+		ProjectID:      rel.ProjectID,
+		VersionID:      rel.VersionID,
+		TargetFormat:   rel.TargetFormat,
+		RepoURL:        rel.RepoURL,
+		GitRef:         rel.GitRef,
+		CommitSHA:      rel.CommitSHA,
+		ProvenanceBlob: rel.ProvenanceBlob,
+		PublishedAt:    rel.PublishedAt,
+	}
+}
+
+func toDeploymentSmokeTestDTO(sm store.DeploymentSmokeTest) DeploymentSmokeTestDTO {
+	return DeploymentSmokeTestDTO{
+		ID:            sm.ID,
+		ReleaseID:     sm.ReleaseID,
+		ClientName:    sm.ClientName,
+		ClientVersion: sm.ClientVersion,
+		PriorState:    sm.PriorState,
+		UndoCommand:   sm.UndoCommand,
+		Status:        sm.Status,
+		LogBlob:       sm.LogBlob,
+		TestedAt:      sm.TestedAt,
+	}
+}
+
+func toLiveClientPlanDTO(plan publish.LiveInstallPlan) LiveClientPlanDTO {
+	return LiveClientPlanDTO{
+		ClientName:     plan.ClientName,
+		TargetFormat:   plan.TargetFormat,
+		TargetDir:      plan.TargetDir,
+		PriorState:     plan.PriorState,
+		InstallCommand: plan.InstallCommand,
+		UndoCommand:    plan.UndoCommand,
+		BackupDir:      plan.BackupDir,
+	}
+}
+
+func toStepCheckResultDTO(res tutorial.StepCheckResult) StepCheckResultDTO {
+	diags := res.Diagnostics
+	if diags == nil {
+		diags = []diff.StructuralDiagnostic{}
+	}
+	feedback := res.Feedback
+	if feedback == nil {
+		feedback = []string{}
+	}
+	caseResults := make([]CaseCheckResultDTO, 0, len(res.CaseResults))
+	for _, cr := range res.CaseResults {
+		fb := cr.Feedback
+		if fb == nil {
+			fb = []string{}
+		}
+		caseResults = append(caseResults, CaseCheckResultDTO{
+			CaseID:        cr.CaseID,
+			RunID:         cr.RunID,
+			RunKind:       cr.RunKind,
+			Status:        cr.Status,
+			Passed:        cr.Passed,
+			FinalReply:    cr.FinalReply,
+			GraderResults: toGraderResultDTOs(cr.GraderResults),
+			CostUSD:       cr.CostUSD,
+			Feedback:      fb,
+		})
+	}
+	return StepCheckResultDTO{
+		WorkshopID: res.WorkshopID,
+		StepID:     res.StepID,
+		VersionID:  res.VersionID,
+		Status:     res.Status,
+		Passed:     res.Passed,
+		Progress: TutorialProgressDTO{
+			ID:         res.Progress.ID,
+			WorkshopID: res.Progress.WorkshopID,
+			StepID:     res.Progress.StepID,
+			VersionID:  res.Progress.VersionID,
+			RunID:      res.Progress.RunID,
+			Status:     res.Progress.Status,
+			RecordedAt: res.Progress.RecordedAt,
+		},
+		Diagnostics:  diags,
+		CaseResults:  caseResults,
+		Feedback:     feedback,
+		TotalCostUSD: res.TotalCostUSD,
+		AnswerDiff:   res.AnswerDiff,
+	}
+}
+
+func toSyncReportDTO(rep zsync.SyncReport) SyncReportDTO {
+	pushed := rep.PushedByTable
+	if pushed == nil {
+		pushed = map[string]int{}
+	}
+	pulled := rep.PulledByTable
+	if pulled == nil {
+		pulled = map[string]int{}
+	}
+	return SyncReportDTO{
+		RLSVerified:         rep.RLSVerified,
+		TablesChecked:       rep.TablesChecked,
+		RowsPushed:          rep.RowsPushed,
+		BlobsPushed:         rep.BlobsPushed,
+		RedactedRowsPushed:  rep.RedactedRowsPushed,
+		RedactedBlobsPushed: rep.RedactedBlobsPushed,
+		RowsPulled:          rep.RowsPulled,
+		BlobsPulled:         rep.BlobsPulled,
+		SkippedLocalOnly:    rep.SkippedLocalOnly,
+		SkippedRedactedPull: rep.SkippedRedactedPull,
+		PushedByTable:       pushed,
+		PulledByTable:       pulled,
+	}
+}
+
+// paginateSlice applies deterministic keyset pagination (?cursor=<id>&limit=<1..maxLimit>)
+// across any ordered slice of DTOs (05-api-contract.md §3).
+func paginateSlice[T any](items []T, idFn func(T) string, r *http.Request, defaultLimit, maxLimit int) ([]T, *string) {
+	if items == nil {
+		items = []T{}
+	}
+	if defaultLimit <= 0 {
+		defaultLimit = 50
+	}
+	if maxLimit <= 0 {
+		maxLimit = 100
+	}
+	q := r.URL.Query()
+	cursor := strings.TrimSpace(q.Get("cursor"))
+	limit := parseIntQuery(q.Get("limit"), defaultLimit, 1, maxLimit)
+
+	startIdx := 0
+	if cursor != "" {
+		found := false
+		for i, item := range items {
+			if idFn(item) == cursor {
+				startIdx = i + 1
+				found = true
+				break
+			}
+		}
+		if !found {
+			return []T{}, nil
+		}
+	}
+
+	if startIdx >= len(items) {
+		return []T{}, nil
+	}
+
+	remaining := items[startIdx:]
+	if len(remaining) <= limit {
+		page := make([]T, len(remaining))
+		copy(page, remaining)
+		return page, nil
+	}
+
+	page := make([]T, limit)
+	copy(page, remaining[:limit])
+	next := idFn(page[len(page)-1])
+	return page, &next
 }

@@ -1393,3 +1393,355 @@ func TestReadContainedDirRejectsSymlinkAndPrivate(t *testing.T) {
 		t.Fatalf("expected osx.ErrPrivatePathRefused, got: %v", err)
 	}
 }
+
+func writePublishTestScript(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.WriteFile(p, []byte(body), 0o700); err != nil {
+		t.Fatalf("write script %s: %v", name, err)
+	}
+	return p
+}
+
+// TestExecCLIValidator_RealAndFallback verifies ExecCLIValidator executes `claude plugin validate <dir>`
+// in a clean environment for claude-plugin and gracefully falls back (UsedCLI: false) for missing binaries
+// or codex-skill / agy-plugin targets per D-14.
+func TestExecCLIValidator_RealAndFallback(t *testing.T) {
+	ctx := context.Background()
+	st := newTestStore(t)
+	gate := egress.NewGate(st, nil, nil)
+
+	proj, err := st.CreateProject(ctx, "cli-val-proj", store.ClassShareable)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	imp := importSkillVersion(t, st, proj.ID, map[string][]byte{
+		"SKILL.md":            []byte(sampleSkillV1),
+		"resources/helper.py": []byte("print('ok')\n"),
+	}, "v1")
+
+	// Poison parent env to verify ExecCLIValidator strips ambient secrets (N-08).
+	t.Setenv("ZOOROMPT_SECRET_CANARY", "must-not-reach-cli-validator")
+
+	binDir := t.TempDir()
+	callLog := filepath.Join(binDir, "validate-calls.log")
+	okClaude := writePublishTestScript(t, binDir, "fake-claude-ok", `#!/bin/sh
+if [ -n "$ZOOROMPT_SECRET_CANARY" ]; then
+  echo "LEAKED_ENV_CANARY" >&2
+  exit 99
+fi
+printf '%s\n' "$@" > "`+callLog+`"
+if [ "$1" = "plugin" ] && [ "$2" = "validate" ] && [ -d "$3" ]; then
+  echo "Plugin manifest valid."
+  exit 0
+fi
+echo "unexpected args: $*" >&2
+exit 2
+`)
+
+	t.Run("claude-plugin uses real CLI validator when binary exists", func(t *testing.T) {
+		outDir := filepath.Join(t.TempDir(), "claude-ok")
+		val := publish.NewExecCLIValidator(okClaude)
+
+		rep, err := publish.BuildPackage(ctx, st, gate, publish.BuildPackageRequest{
+			VersionID:    imp.VersionID,
+			TargetFormat: publish.TargetClaudePlugin,
+			OutDir:       outDir,
+			CLIValidator: val,
+		})
+		if err != nil {
+			t.Fatalf("BuildPackage with ExecCLIValidator: %v", err)
+		}
+		if !rep.Validation.Valid || !rep.Validation.UsedCLI || rep.Validation.Validator != "builtin+claude-cli" {
+			t.Fatalf("expected valid UsedCLI=true builtin+claude-cli, got %+v", rep.Validation)
+		}
+
+		loggedBytes, err := os.ReadFile(callLog)
+		if err != nil {
+			t.Fatalf("read validate call log: %v", err)
+		}
+		logged := strings.TrimSpace(string(loggedBytes))
+		if !strings.Contains(logged, "plugin\nvalidate\n") || !strings.Contains(logged, outDir) {
+			t.Fatalf("unexpected CLI validator args:\n%s", logged)
+		}
+	})
+
+	t.Run("claude-plugin reports CLI_VALIDATION_FAILED on non-zero exit", func(t *testing.T) {
+		failClaude := writePublishTestScript(t, binDir, "fake-claude-fail", `#!/bin/sh
+echo "invalid plugin.json field: skills" >&2
+exit 1
+`)
+		outDir := filepath.Join(t.TempDir(), "claude-fail")
+		rep, err := publish.BuildPackage(ctx, st, gate, publish.BuildPackageRequest{
+			VersionID:    imp.VersionID,
+			TargetFormat: publish.TargetClaudePlugin,
+			OutDir:       outDir,
+			CLIValidator: publish.NewExecCLIValidator(failClaude),
+		})
+		if !errors.Is(err, publish.ErrInvalidPackage) {
+			t.Fatalf("expected ErrInvalidPackage on CLI validation failure, got %v", err)
+		}
+		if rep.Validation.Valid || !rep.Validation.UsedCLI || rep.Validation.Validator != "builtin+claude-cli" {
+			t.Fatalf("expected invalid UsedCLI=true report, got %+v", rep.Validation)
+		}
+		foundCode := false
+		for _, iss := range rep.Validation.Issues {
+			if iss.Code == "CLI_VALIDATION_FAILED" && strings.Contains(iss.Message, "invalid plugin.json field") {
+				foundCode = true
+			}
+		}
+		if !foundCode {
+			t.Fatalf("expected CLI_VALIDATION_FAILED issue in %+v", rep.Validation.Issues)
+		}
+	})
+
+	t.Run("missing binary falls back gracefully to builtin (UsedCLI=false, D-14)", func(t *testing.T) {
+		outDir := filepath.Join(t.TempDir(), "claude-fallback")
+		rep, err := publish.BuildPackage(ctx, st, gate, publish.BuildPackageRequest{
+			VersionID:    imp.VersionID,
+			TargetFormat: publish.TargetClaudePlugin,
+			OutDir:       outDir,
+			CLIValidator: publish.NewExecCLIValidator(filepath.Join(binDir, "does-not-exist-claude")),
+		})
+		if err != nil {
+			t.Fatalf("expected graceful fallback when claude binary is missing, got: %v", err)
+		}
+		if !rep.Validation.Valid || rep.Validation.UsedCLI || rep.Validation.Validator != "builtin" {
+			t.Fatalf("expected valid builtin fallback (UsedCLI=false), got %+v", rep.Validation)
+		}
+	})
+
+	t.Run("codex-skill and agy-plugin fall back gracefully to builtin (UsedCLI=false, D-14)", func(t *testing.T) {
+		val := publish.NewExecCLIValidator(okClaude)
+		for _, format := range []string{publish.TargetCodexSkill, publish.TargetAgyPlugin} {
+			outDir := filepath.Join(t.TempDir(), "fallback-"+format)
+			rep, err := publish.BuildPackage(ctx, st, gate, publish.BuildPackageRequest{
+				VersionID:    imp.VersionID,
+				TargetFormat: format,
+				OutDir:       outDir,
+				CLIValidator: val,
+			})
+			if err != nil {
+				t.Fatalf("BuildPackage(%s) with ExecCLIValidator: %v", format, err)
+			}
+			if !rep.Validation.Valid || rep.Validation.UsedCLI || rep.Validation.Validator != "builtin" {
+				t.Fatalf("%s expected UsedCLI=false builtin fallback, got %+v", format, rep.Validation)
+			}
+		}
+	})
+}
+
+// TestExecLiveInstaller_CLIScriptAndFSFallback verifies ExecLiveInstaller with a real executable
+// script in t.TempDir() (dry-run preview, clean env, fresh install, upgrade backup snapshot,
+// exact undo command, failure recording, and defaultFSInstaller fallback).
+func TestExecLiveInstaller_CLIScriptAndFSFallback(t *testing.T) {
+	ctx := context.Background()
+	st := newTestStore(t)
+	gate := egress.NewGate(st, nil, nil)
+
+	proj, err := st.CreateProject(ctx, "exec-live-proj", store.ClassShareable)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	v1 := importSkillVersion(t, st, proj.ID, map[string][]byte{
+		"SKILL.md":              []byte(sampleSkillV1),
+		"resources/helper.py":   []byte("print('v1')\n"),
+		"resources/v1_only.txt": []byte("v1-only\n"),
+	}, "v1")
+	v2 := importSkillVersion(t, st, proj.ID, map[string][]byte{
+		"SKILL.md":            []byte(sampleSkillV2),
+		"resources/helper.py": []byte("print('v2')\n"),
+	}, "v2")
+
+	pkgDirV1 := filepath.Join(t.TempDir(), "pkg-v1")
+	pkgV1, err := publish.BuildPackage(ctx, st, gate, publish.BuildPackageRequest{
+		VersionID:    v1.VersionID,
+		TargetFormat: publish.TargetClaudePlugin,
+		OutDir:       pkgDirV1,
+	})
+	if err != nil {
+		t.Fatalf("BuildPackage(v1): %v", err)
+	}
+	relV1, err := publish.RecordLocalRelease(ctx, st, proj.ID, pkgV1)
+	if err != nil {
+		t.Fatalf("RecordLocalRelease(v1): %v", err)
+	}
+
+	pkgDirV2 := filepath.Join(t.TempDir(), "pkg-v2")
+	pkgV2, err := publish.BuildPackage(ctx, st, gate, publish.BuildPackageRequest{
+		VersionID:    v2.VersionID,
+		TargetFormat: publish.TargetClaudePlugin,
+		OutDir:       pkgDirV2,
+	})
+	if err != nil {
+		t.Fatalf("BuildPackage(v2): %v", err)
+	}
+	relV2, err := publish.RecordLocalRelease(ctx, st, proj.ID, pkgV2)
+	if err != nil {
+		t.Fatalf("RecordLocalRelease(v2): %v", err)
+	}
+
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-api"+"03-MUSTNOTLEAKTOLIVEINSTALLER12345")
+
+	binDir := t.TempDir()
+	invokeLog := filepath.Join(binDir, "live-install.log")
+	fakeClaude := writePublishTestScript(t, binDir, "fake-claude-live", `#!/bin/sh
+set -eu
+if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+  echo "SECRET_LEAKED_TO_LIVE_CLI" >&2
+  exit 99
+fi
+printf '%s\n' "$*" >> "`+invokeLog+`"
+if [ "$1" = "plugin" ] && [ "$2" = "validate" ]; then
+  echo "validated $3"
+  exit 0
+fi
+if [ "$1" = "plugin" ] && [ "$2" = "install" ]; then
+  SRC="$3"
+  DST="$ZOOROMPT_LIVE_TARGET_DIR"
+  rm -rf "$DST"
+  mkdir -p "$DST"
+  cp -R "$SRC"/. "$DST"/
+  echo "installed plugin from $SRC"
+  exit 0
+fi
+echo "unsupported subcommand: $*" >&2
+exit 2
+`)
+
+	execInstaller := publish.NewExecLiveInstaller()
+	execInstaller.BinaryPaths[publish.ClientClaude] = fakeClaude
+	execValidator := publish.NewExecCLIValidator(fakeClaude)
+
+	liveRoot := t.TempDir()
+	targetDir := filepath.Join(liveRoot, "claude-live-exec")
+
+	// 1. Dry-run PlanLiveInstall produces exact CLI command & undo preview without mutating disk.
+	planV1, err := publish.PlanLiveInstall(ctx, publish.LiveInstallRequest{
+		ReleaseID:  relV1.ID,
+		ClientName: publish.ClientClaude,
+		PackageDir: pkgDirV1,
+		TargetDir:  targetDir,
+		Installer:  execInstaller,
+	})
+	if err != nil {
+		t.Fatalf("PlanLiveInstall(exec v1): %v", err)
+	}
+	if planV1.PriorState != "absent" {
+		t.Fatalf("expected PriorState=absent, got %q", planV1.PriorState)
+	}
+	if !strings.Contains(planV1.InstallCommand, fakeClaude) || !strings.Contains(planV1.InstallCommand, "plugin") || !strings.Contains(planV1.InstallCommand, "install") {
+		t.Fatalf("expected CLI command preview, got %q", planV1.InstallCommand)
+	}
+	if !strings.Contains(planV1.UndoCommand, "plugin") || !strings.Contains(planV1.UndoCommand, "uninstall") || !strings.Contains(planV1.UndoCommand, targetDir) {
+		t.Fatalf("expected CLI undo preview, got %q", planV1.UndoCommand)
+	}
+	if _, statErr := os.Stat(targetDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("PlanLiveInstall must not create targetDir")
+	}
+
+	// 2. Confirmed install of v1 via ExecLiveInstaller + ExecCLIValidator.
+	smV1, err := publish.InstallLiveClient(ctx, st, publish.LiveInstallRequest{
+		ReleaseID:      relV1.ID,
+		ClientName:     publish.ClientClaude,
+		ClientVersion:  "2.1.354",
+		PackageDir:     pkgDirV1,
+		TargetDir:      targetDir,
+		ConfirmCommand: true,
+		Installer:      execInstaller,
+		CLIValidator:   execValidator,
+	})
+	if err != nil {
+		t.Fatalf("InstallLiveClient(exec v1): %v", err)
+	}
+	if smV1.Status != "passed" || smV1.PriorState != "absent" || smV1.UndoCommand != planV1.UndoCommand {
+		t.Fatalf("unexpected v1 smoke test: %+v", smV1)
+	}
+	logRaw, err := st.Blobs().Get(smV1.LogBlob)
+	if err != nil {
+		t.Fatalf("read smoke log blob: %v", err)
+	}
+	if !strings.Contains(string(logRaw), `"usedCli": true`) || !strings.Contains(string(logRaw), "installed plugin from") {
+		t.Fatalf("expected CLI install & validator details in smoke log blob:\n%s", string(logRaw))
+	}
+
+	// 3. Confirmed upgrade to v2 snapshots prior v1 files into backupDir and emits restore UndoCommand.
+	backupDir := filepath.Join(liveRoot, "undo-exec-v1")
+	smV2, err := publish.InstallLiveClient(ctx, st, publish.LiveInstallRequest{
+		ReleaseID:      relV2.ID,
+		ClientName:     publish.ClientClaude,
+		ClientVersion:  "2.1.354",
+		PackageDir:     pkgDirV2,
+		TargetDir:      targetDir,
+		BackupDir:      backupDir,
+		ConfirmCommand: true,
+		Installer:      execInstaller,
+		CLIValidator:   execValidator,
+	})
+	if err != nil {
+		t.Fatalf("InstallLiveClient(exec v2): %v", err)
+	}
+	if smV2.Status != "passed" || !strings.Contains(smV2.PriorState, "installed:sample-chart-skill@1.0.0") {
+		t.Fatalf("unexpected v2 upgrade smoke test: %+v", smV2)
+	}
+	if !strings.Contains(smV2.UndoCommand, backupDir) || !strings.Contains(smV2.UndoCommand, "cp -R --") {
+		t.Fatalf("expected upgrade undo command to reference backupDir, got %q", smV2.UndoCommand)
+	}
+	if _, err := os.Stat(filepath.Join(backupDir, "skills", "sample-chart-skill", "resources", "v1_only.txt")); err != nil {
+		t.Fatalf("expected ExecLiveInstaller upgrade to snapshot v1_only.txt into backupDir: %v", err)
+	}
+
+	// 4. Failing CLI script records failed DeploymentSmokeTest.
+	failingClaude := writePublishTestScript(t, binDir, "fake-claude-err", `#!/bin/sh
+echo "install boom" >&2
+exit 1
+`)
+	failInstaller := publish.NewExecLiveInstaller()
+	failInstaller.BinaryPaths[publish.ClientClaude] = failingClaude
+	smFail, failErr := publish.InstallLiveClient(ctx, st, publish.LiveInstallRequest{
+		ReleaseID:      relV1.ID,
+		ClientName:     publish.ClientClaude,
+		PackageDir:     pkgDirV1,
+		TargetDir:      filepath.Join(liveRoot, "claude-fail-target"),
+		ConfirmCommand: true,
+		Installer:      failInstaller,
+	})
+	if failErr == nil || !strings.Contains(failErr.Error(), "install boom") {
+		t.Fatalf("expected CLI install failure error, got %v", failErr)
+	}
+	if smFail.Status != "failed" || smFail.ID == "" {
+		t.Fatalf("expected persisted failed smoke test, got %+v", smFail)
+	}
+
+	// 5. Missing CLI binary gracefully falls back to defaultFSInstaller (and DisableFallback refuses).
+	missingInstaller := publish.NewExecLiveInstaller()
+	missingInstaller.BinaryPaths[publish.ClientClaude] = filepath.Join(binDir, "nonexistent-claude")
+	if _, ok := missingInstaller.UsesCLI(publish.ClientClaude); ok {
+		t.Fatalf("expected UsesCLI=false for missing binary")
+	}
+	fbTarget := filepath.Join(liveRoot, "claude-fs-fallback")
+	smFB, err := publish.InstallLiveClient(ctx, st, publish.LiveInstallRequest{
+		ReleaseID:      relV1.ID,
+		ClientName:     publish.ClientClaude,
+		PackageDir:     pkgDirV1,
+		TargetDir:      fbTarget,
+		ConfirmCommand: true,
+		Installer:      missingInstaller,
+	})
+	if err != nil || smFB.Status != "passed" {
+		t.Fatalf("expected FS fallback install to succeed, err=%v sm=%+v", err, smFB)
+	}
+
+	missingInstaller.DisableFallback = true
+	_, strictErr := publish.InstallLiveClient(ctx, st, publish.LiveInstallRequest{
+		ReleaseID:      relV1.ID,
+		ClientName:     publish.ClientClaude,
+		PackageDir:     pkgDirV1,
+		TargetDir:      filepath.Join(liveRoot, "claude-no-fallback"),
+		ConfirmCommand: true,
+		Installer:      missingInstaller,
+	})
+	if strictErr == nil || !strings.Contains(strictErr.Error(), "not available") {
+		t.Fatalf("expected error when DisableFallback=true and CLI missing, got %v", strictErr)
+	}
+}

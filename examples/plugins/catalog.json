@@ -1,0 +1,184 @@
+{
+  "plugins": [
+    {
+      "id": "com.zoorompt.example.linter-python",
+      "name": "Korean Clarity, Token Budget & Cross-Harness Linter",
+      "version": "1.0.0",
+      "description": "Deterministic Python 3 linter flagging Korean hedging, token budget overruns, and cross-harness incompatibilities (F-29, F-37).",
+      "repoUrl": "https://github.com/0xmhha/zoorompt.git",
+      "commitSha": "0212c481519f7c2bb8fd4b9b5c7e77159d0db5cf",
+      "localPath": "examples/plugins/linter-python",
+      "apiVersion": 1,
+      "extensionPoints": ["linter"],
+      "requestedPermissions": {
+        "network": { "allowed": false },
+        "files": { "read": [], "write": [] },
+        "llmCalls": { "allowed": false, "maxUsdPerCall": 0 },
+        "dataClasses": ["local-only", "redacted", "shareable"],
+        "events": ["prompt.changed", "prompt.saved"]
+      },
+      "publisher": null,
+      "signature": null
+    },
+    {
+      "id": "com.zoorompt.example.formatter-python",
+      "name": "Markdown & Frontmatter Candidate Formatter",
+      "version": "1.0.0",
+      "description": "Candidate-only formatter normalizing YAML frontmatter spacing and trailing whitespace without in-place mutation (F-33).",
+      "repoUrl": "https://github.com/0xmhha/zoorompt.git",
+      "commitSha": "0212c481519f7c2bb8fd4b9b5c7e77159d0db5cf",
+      "localPath": "examples/plugins/formatter-python",
+      "apiVersion": 1,
+      "extensionPoints": ["formatter"],
+      "requestedPermissions": {
+        "network": { "allowed": false },
+        "files": { "read": [], "write": [] },
+        "llmCalls": { "allowed": false, "maxUsdPerCall": 0 },
+        "dataClasses": ["local-only", "redacted", "shareable"],
+        "events": ["prompt.saved"]
+      },
+      "publisher": null,
+      "signature": null
+    },
+    {
+      "id": "com.zoorompt.example.reviewer-python",
+      "name": "Guide-Cited Prompt Reviewer",
+      "version": "1.0.0",
+      "description": "Pure-Python 3 reference reviewer plugin producing structured findings citing verbatim spans from the active guide set plus declarative uiCards (F-17, F-30).",
+      "repoUrl": "https://github.com/0xmhha/zoorompt.git",
+      "commitSha": "0212c481519f7c2bb8fd4b9b5c7e77159d0db5cf",
+      "localPath": "examples/plugins/reviewer-python",
+      "apiVersion": 1,
+      "extensionPoints": ["reviewer"],
+      "requestedPermissions": {
+        "network": { "allowed": false },
+        "files": { "read": [], "write": [] },
+        "llmCalls": { "allowed": false, "maxUsdPerCall": 0 },
+        "dataClasses": ["local-only", "redacted", "shareable"],
+        "events": []
+      },
+      "publisher": null,
+      "signature": null
+    },
+    {
+      "id": "com.zoorompt.example.snippet-python",
+      "name": "Prompt & Skill Reusable Snippets",
+      "version": "1.0.0",
+      "description": "Pure-Python 3 reference snippet plugin providing reusable constraint, output-contract, and grounding prompt blocks (F-30).",
+      "repoUrl": "https://github.com/0xmhha/zoorompt.git",
+      "commitSha": "0212c481519f7c2bb8fd4b9b5c7e77159d0db5cf",
+      "localPath": "examples/plugins/snippet-python",
+      "apiVersion": 1,
+      "extensionPoints": ["snippet"],
+      "requestedPermissions": {
+        "network": { "allowed": false },
+        "files": { "read": [], "write": [] },
+        "llmCalls": { "allowed": false, "maxUsdPerCall": 0 },
+        "dataClasses": ["local-only", "redacted", "shareable"],
+        "events": []
+      },
+      "publisher": null,
+      "signature": null
+    },
+    {
+      "id": "com.zoorompt.example.guidepack-python",
+      "name": "Layered Prompt Engineering Guide Pack",
+      "version": "1.0.0",
+      "description": "Pure-Python 3 reference guidePack plugin exporting layered common, vendor, and model prompt guidelines with URL, date, quote, and SHA-256 hash (F-16, F-30).",
+      "repoUrl": "https://github.com/0xmhha/zoorompt.git",
+      "commitSha": "0212c481519f7c2bb8fd4b9b5c7e77159d0db5cf",
+      "localPath": "examples/plugins/guidepack-python",
+      "apiVersion": 1,
+      "extensionPoints": ["guidePack"],
+      "requestedPermissions": {
+        "network": { "allowed": false },
+        "files": { "read": [], "write": [] },
+        "llmCalls": { "allowed": false, "maxUsdPerCall": 0 },
+        "dataClasses": ["local-only", "redacted", "shareable"],
+        "events": []
+      },
+      "publisher": null,
+      "signature": null
+    },
+    {
+      "id": "com.zoorompt.example.grader-python",
+      "name": "Cleaned-Trace Constraint Grader",
+      "version": "1.0.0",
+      "description": "Post-run deterministic grader reading cleanedTraceBlob via host/readBlob (F-30, F-32, D-10a).",
+      "repoUrl": "https://github.com/0xmhha/zoorompt.git",
+      "commitSha": "0212c481519f7c2bb8fd4b9b5c7e77159d0db5cf",
+      "localPath": "examples/plugins/grader-python",
+      "apiVersion": 1,
+      "extensionPoints": ["grader"],
+      "requestedPermissions": {
+        "network": { "allowed": false },
+        "files": { "read": [], "write": [] },
+        "llmCalls": { "allowed": false, "maxUsdPerCall": 0 },
+        "dataClasses": ["local-only", "redacted", "shareable"],
+        "events": ["run.completed"]
+      },
+      "publisher": null,
+      "signature": null
+    },
+    {
+      "id": "com.zoorompt.example.lens-python",
+      "name": "Deterministic Arm Divergence & Claim Lens",
+      "version": "1.0.0",
+      "description": "Pure-Python 3 reference lens plugin comparing Arm A vs Arm B outcomes and cleaned traces to emit cited claims, safe candidate edits, and uiCards (F-20, F-30).",
+      "repoUrl": "https://github.com/0xmhha/zoorompt.git",
+      "commitSha": "0212c481519f7c2bb8fd4b9b5c7e77159d0db5cf",
+      "localPath": "examples/plugins/lens-python",
+      "apiVersion": 1,
+      "extensionPoints": ["lens"],
+      "requestedPermissions": {
+        "network": { "allowed": false },
+        "files": { "read": [], "write": [] },
+        "llmCalls": { "allowed": false, "maxUsdPerCall": 0 },
+        "dataClasses": ["local-only", "redacted", "shareable"],
+        "events": ["experiment.completed"]
+      },
+      "publisher": null,
+      "signature": null
+    },
+    {
+      "id": "com.zoorompt.example.storage-python",
+      "name": "Local Encrypted Archive Storage Backend",
+      "version": "1.0.0",
+      "description": "Reference storage plugin storing age-encrypted backup archives (forbids plaintext local-only per D-10b/D-10e).",
+      "repoUrl": "https://github.com/0xmhha/zoorompt.git",
+      "commitSha": "0212c481519f7c2bb8fd4b9b5c7e77159d0db5cf",
+      "localPath": "examples/plugins/storage-python",
+      "apiVersion": 1,
+      "extensionPoints": ["storage"],
+      "requestedPermissions": {
+        "network": { "allowed": false },
+        "files": { "read": [], "write": [] },
+        "llmCalls": { "allowed": false, "maxUsdPerCall": 0 },
+        "dataClasses": ["shareable", "redacted"],
+        "events": ["backup.scheduled"]
+      },
+      "publisher": null,
+      "signature": null
+    },
+    {
+      "id": "com.zoorompt.example.redactor-python",
+      "name": "Local Deterministic PII Redactor",
+      "version": "1.0.0",
+      "description": "Fail-closed local redactor plugin masking email addresses, phone numbers, and ID patterns (D-12).",
+      "repoUrl": "https://github.com/0xmhha/zoorompt.git",
+      "commitSha": "0212c481519f7c2bb8fd4b9b5c7e77159d0db5cf",
+      "localPath": "examples/plugins/redactor-python",
+      "apiVersion": 1,
+      "extensionPoints": ["redactor"],
+      "requestedPermissions": {
+        "network": { "allowed": false },
+        "files": { "read": [], "write": [] },
+        "llmCalls": { "allowed": false, "maxUsdPerCall": 0 },
+        "dataClasses": ["redacted"],
+        "events": []
+      },
+      "publisher": null,
+      "signature": null
+    }
+  ]
+}

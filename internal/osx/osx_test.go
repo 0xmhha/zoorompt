@@ -1,9 +1,12 @@
 package osx
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -224,6 +227,97 @@ func TestValidateKeychainIdent(t *testing.T) {
 	for _, bad := range []string{"", "bad space", "bad\nnewline", `bad"quote`, "bad;cmd"} {
 		if err := validateKeychainIdent(bad); !errors.Is(err, ErrInvalidKeychainIdentifier) {
 			t.Fatalf("expected ErrInvalidKeychainIdentifier for %q, got %v", bad, err)
+		}
+	}
+}
+
+func TestPluginRlimitCommandEnforcedInChildPython(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX rlimit wrapper is Unix-only")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+
+	// Default config populates expected bounds.
+	def := DefaultPluginRlimitConfig()
+	if def.MaxOpenFiles != DefaultPluginMaxOpenFiles || def.MaxFileSizeBytes != DefaultPluginMaxFileSizeBytes || def.MaxCPUTimeSec != DefaultPluginMaxCPUTimeSec {
+		t.Fatalf("unexpected DefaultPluginRlimitConfig: %+v", def)
+	}
+
+	// Disabled skips wrapping completely.
+	rawCmd, rawArgs := BuildPluginRlimitCommand(PluginRlimitConfig{Disabled: true}, "python3", []string{"main.py"})
+	if rawCmd != "python3" || len(rawArgs) != 1 || rawArgs[0] != "main.py" {
+		t.Fatalf("disabled rlimit should not wrap command: %q %v", rawCmd, rawArgs)
+	}
+
+	// Live Python 3 subprocess verifies exact RLIMIT_NOFILE, RLIMIT_FSIZE, RLIMIT_CPU,
+	// PID preservation via `exec "$@"`, and verbatim argument passing containing shell metacharacters.
+	rlimitCfg := PluginRlimitConfig{
+		MaxOpenFiles:     128,
+		MaxFileSizeBytes: 16 * 1024 * 1024, // 16 MiB
+		MaxCPUTimeSec:    90,
+	}
+	weirdArg := "hello; $(echo INJECTED) 'quoted' $HOME"
+	pyCode := `import json, os, resource, sys
+print(json.dumps({
+    "pid": os.getpid(),
+    "nofile": list(resource.getrlimit(resource.RLIMIT_NOFILE)),
+    "fsize": list(resource.getrlimit(resource.RLIMIT_FSIZE)),
+    "cpu": list(resource.getrlimit(resource.RLIMIT_CPU)),
+    "arg1": sys.argv[1],
+}))`
+	cmdPath, cmdArgs := BuildPluginExecCommand(PluginSandboxConfig{
+		Rlimits: &rlimitCfg,
+	}, true, "python3", []string{"-c", pyCode, weirdArg})
+
+	cmd := exec.Command(cmdPath, cmdArgs...)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("rlimit-wrapped python3 failed: %v (out=%q)", err, string(out))
+	}
+	var got struct {
+		PID    int      `json:"pid"`
+		NoFile []uint64 `json:"nofile"`
+		FSize  []uint64 `json:"fsize"`
+		CPU    []uint64 `json:"cpu"`
+		Arg1   string   `json:"arg1"`
+	}
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("decode python rlimit probe: %v (raw=%q)", err, string(out))
+	}
+	if got.NoFile[0] != 128 || got.NoFile[1] != 128 {
+		t.Fatalf("RLIMIT_NOFILE not enforced: got %v want [128 128]", got.NoFile)
+	}
+	wantFSize := uint64(16 * 1024 * 1024)
+	if got.FSize[0] != wantFSize || got.FSize[1] != wantFSize {
+		t.Fatalf("RLIMIT_FSIZE not enforced: got %v want [%d %d]", got.FSize, wantFSize, wantFSize)
+	}
+	if got.CPU[0] != 90 || got.CPU[1] != 90 {
+		t.Fatalf("RLIMIT_CPU not enforced: got %v want [90 90]", got.CPU)
+	}
+	if got.Arg1 != weirdArg {
+		t.Fatalf("argument was mutated by shell wrapper: got %q want %q", got.Arg1, weirdArg)
+	}
+
+	// BuildPluginSandboxCommand with Rlimits wraps rlimit inside sandbox-exec on darwin.
+	sbCmd, sbArgs := BuildPluginSandboxCommand(PluginSandboxConfig{
+		DataDir:        t.TempDir(),
+		InstallDir:     t.TempDir(),
+		StateDir:       t.TempDir(),
+		TempDir:        t.TempDir(),
+		NetworkAllowed: false,
+		Rlimits:        &rlimitCfg,
+	}, "python3", []string{"main.py"})
+	if runtime.GOOS == "darwin" {
+		if !strings.HasSuffix(sbCmd, "sandbox-exec") {
+			t.Fatalf("expected sandbox-exec wrapper, got %q", sbCmd)
+		}
+		if len(sbArgs) < 6 || sbArgs[0] != "-p" || !strings.HasSuffix(sbArgs[2], "sh") || sbArgs[3] != "-c" {
+			t.Fatalf("expected sandbox-exec wrapping /bin/sh rlimit launcher, got %v", sbArgs)
+		}
+		if !strings.Contains(sbArgs[4], "ulimit -n 128") || !strings.Contains(sbArgs[4], `exec "$@"`) {
+			t.Fatalf("expected ulimit + exec in rlimit script, got %q", sbArgs[4])
 		}
 	}
 }

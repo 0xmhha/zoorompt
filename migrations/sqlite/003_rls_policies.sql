@@ -1,0 +1,3 @@
+-- zoorompt SQLite migration 003: no-op parity twin of migrations/postgres/003_rls_policies.sql.
+-- Row-Level Security (RLS) policies apply strictly to cloud Postgres sync (F-27, D-07);
+-- local SQLite databases reside in a 0700 per-user data directory outside git (N-07, N-12).

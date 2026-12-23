@@ -202,6 +202,9 @@ func NewHTTPObjectStore(cfg HTTPObjectStoreConfig) (*HTTPObjectStore, error) {
 	if err != nil || parsed.Host == "" {
 		return nil, fmt.Errorf("invalid object store endpoint URL")
 	}
+	if parsed.User != nil {
+		return nil, errors.New("object store endpoint URL must not embed credentials (N-08)")
+	}
 	if parsed.Scheme != "https" {
 		if !(cfg.AllowInsecureLoopback && parsed.Scheme == "http" && isLoopbackHost(parsed.Hostname())) {
 			return nil, fmt.Errorf("object store endpoint must use https (got %q)", parsed.Scheme)
@@ -217,6 +220,7 @@ func NewHTTPObjectStore(cfg HTTPObjectStoreConfig) (*HTTPObjectStore, error) {
 		client = &http.Client{
 			Timeout: 60 * time.Second,
 			Transport: &http.Transport{
+				Proxy: nil, // SEC-04: never obey ambient HTTP_PROXY for authenticated S3 calls
 				TLSClientConfig: &tls.Config{
 					MinVersion: tls.VersionTLS12,
 				},
@@ -322,7 +326,7 @@ func (s *HTTPObjectStore) HasBlob(ctx context.Context, key string) (bool, error)
 	s.signSigV4(req, nil)
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return false, errors.New(secrets.RedactText(err.Error(), []secrets.Value{s.accessKey, s.secretKey}))
+		return false, errors.New(redactSyncText(err.Error(), s.accessKey, s.secretKey))
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -356,7 +360,7 @@ func (s *HTTPObjectStore) PutBlob(ctx context.Context, key string, data []byte) 
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return errors.New(secrets.RedactText(err.Error(), []secrets.Value{s.accessKey, s.secretKey}))
+		return errors.New(redactSyncText(err.Error(), s.accessKey, s.secretKey))
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -384,7 +388,7 @@ func (s *HTTPObjectStore) GetBlob(ctx context.Context, key string) ([]byte, erro
 
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return nil, errors.New(secrets.RedactText(err.Error(), []secrets.Value{s.accessKey, s.secretKey}))
+		return nil, errors.New(redactSyncText(err.Error(), s.accessKey, s.secretKey))
 	}
 	defer resp.Body.Close()
 
@@ -397,7 +401,7 @@ func (s *HTTPObjectStore) GetBlob(ctx context.Context, key string) ([]byte, erro
 	limited := io.LimitReader(resp.Body, maxObjectBlobBytes+1)
 	data, err := io.ReadAll(limited)
 	if err != nil {
-		return nil, err
+		return nil, errors.New(redactSyncText(err.Error(), s.accessKey, s.secretKey))
 	}
 	if int64(len(data)) > maxObjectBlobBytes {
 		return nil, fmt.Errorf("s3 GET %s exceeded maximum blob size (%d bytes)", key, maxObjectBlobBytes)

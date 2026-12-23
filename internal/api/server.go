@@ -52,6 +52,8 @@ type Dependencies struct {
 	ReviewLLM          review.LLMCompleter
 	AnalyseLLM         analyse.LLMCompleter
 	GitHubClient       publish.GitHubClient
+	CLIValidator       publish.CLIValidator
+	LiveInstaller      publish.LiveInstaller
 	SyncRemote         zsync.RemoteDB
 	SyncObjects        zsync.ObjectStore
 	DriveUploader      backup.DriveUploader
@@ -133,6 +135,10 @@ type Server struct {
 
 	scanMu         sync.Mutex
 	scannedPlugins map[string]scannedPluginRecord
+
+	cfgMu     sync.RWMutex
+	backupCfg *BackupConfigDTO
+	syncCfg   *SyncConfigDTO
 }
 
 // NewServer constructs a configured local API server (call Start to bind 127.0.0.1:0).
@@ -177,6 +183,27 @@ func NewServer(deps Dependencies) (*Server, error) {
 	if deps.Engine != nil {
 		s.wireEngineTelemetry(deps.Engine)
 	}
+	// Automatically wire egress.Gate.AlertSink -> WS security.alert (05-api-contract.md §5).
+	if deps.Gate != nil {
+		prevAlert := deps.Gate.AlertSink
+		deps.Gate.AlertSink = func(code, message string, auditSeq int64) {
+			if prevAlert != nil {
+				prevAlert(code, message, auditSeq)
+			}
+			s.PublishSecurityAlert(code, "", message, auditSeq)
+		}
+	}
+	// Automatically wire plugins.Host progress & security alert sinks -> WS plugin.progress / security.alert.
+	if deps.Plugins != nil {
+		deps.Plugins.SetProgressSink(func(up plugins.ProgressUpdate) {
+			s.PublishPluginProgress(up)
+		})
+		deps.Plugins.SetSecurityAlertSink(func(code, pluginID, message string, auditSeq int64) {
+			s.PublishSecurityAlert(code, pluginID, message, auditSeq)
+		})
+	}
+	// Load any persisted non-secret backup/sync configs from DataDir.
+	s.loadPersistedConfigs()
 
 	mux := http.NewServeMux()
 	s.registerRoutes(mux)
@@ -415,6 +442,186 @@ func (s *Server) Addr() string {
 // Hub exposes the WebSocket event hub for publishing live events or inspecting telemetry.
 func (s *Server) Hub() *WSHub { return s.hub }
 
+// PublishPluginProgress forwards a plugin $/progress notification onto the live WebSocket stream.
+func (s *Server) PublishPluginProgress(up plugins.ProgressUpdate) WSEventEnvelope {
+	return s.hub.Publish("plugin.progress", WSPluginProgressPayload{
+		PluginID:   up.PluginID,
+		Token:      up.Token,
+		Message:    up.Message,
+		Percentage: up.Percentage,
+		SpentUSD:   up.SpentUSD,
+	})
+}
+
+// PublishSecurityAlert emits a live security.alert WebSocket frame (integrity failure, egress block, N-11 scan).
+func (s *Server) PublishSecurityAlert(code, pluginID, message string, auditSeq int64) WSEventEnvelope {
+	return s.hub.Publish("security.alert", WSSecurityAlertPayload{
+		Code:     code,
+		PluginID: pluginID,
+		Message:  message,
+		AuditSeq: auditSeq,
+	})
+}
+
+// PublishBackupProgress emits a backup.progress WebSocket frame (for API handlers or background backup.Scheduler).
+func (s *Server) PublishBackupProgress(jobID, phase string, verified *bool, errMsg string) WSEventEnvelope {
+	if jobID == "" {
+		jobID = store.NewULID()
+	}
+	return s.hub.Publish("backup.progress", WSBackupProgressPayload{
+		JobID:    jobID,
+		Phase:    phase,
+		Verified: verified,
+		Error:    errMsg,
+	})
+}
+
+// PublishSyncProgress emits a sync.progress WebSocket frame.
+func (s *Server) PublishSyncProgress(jobID, phase string, verified *bool, errMsg string) WSEventEnvelope {
+	if jobID == "" {
+		jobID = store.NewULID()
+	}
+	return s.hub.Publish("sync.progress", WSSyncProgressPayload{
+		JobID:    jobID,
+		Phase:    phase,
+		Verified: verified,
+		Error:    errMsg,
+	})
+}
+
+func (s *Server) cliValidator() publish.CLIValidator {
+	if s.deps.CLIValidator != nil {
+		return s.deps.CLIValidator
+	}
+	return publish.NewExecCLIValidator("")
+}
+
+func (s *Server) liveInstaller() publish.LiveInstaller {
+	if s.deps.LiveInstaller != nil {
+		return s.deps.LiveInstaller
+	}
+	return publish.NewExecLiveInstaller()
+}
+
+func (s *Server) loadPersistedConfigs() {
+	if strings.TrimSpace(s.deps.DataDir) == "" {
+		return
+	}
+	if raw, err := os.ReadFile(filepath.Join(s.deps.DataDir, "backup_config.json")); err == nil {
+		var cfg BackupConfigDTO
+		if json.Unmarshal(raw, &cfg) == nil {
+			s.cfgMu.Lock()
+			s.backupCfg = &cfg
+			s.cfgMu.Unlock()
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(s.deps.DataDir, "sync_config.json")); err == nil {
+		var cfg SyncConfigDTO
+		if json.Unmarshal(raw, &cfg) == nil {
+			s.cfgMu.Lock()
+			s.syncCfg = &cfg
+			s.cfgMu.Unlock()
+		}
+	}
+}
+
+func (s *Server) loadBackupConfig() BackupConfigDTO {
+	s.cfgMu.RLock()
+	if s.backupCfg != nil {
+		cp := *s.backupCfg
+		s.cfgMu.RUnlock()
+		return cp
+	}
+	s.cfgMu.RUnlock()
+
+	if strings.TrimSpace(s.deps.DataDir) != "" {
+		if raw, err := os.ReadFile(filepath.Join(s.deps.DataDir, "backup_config.json")); err == nil {
+			var cfg BackupConfigDTO
+			if json.Unmarshal(raw, &cfg) == nil {
+				s.cfgMu.Lock()
+				s.backupCfg = &cfg
+				s.cfgMu.Unlock()
+				return cfg
+			}
+		}
+	}
+	return BackupConfigDTO{
+		RemoteActive: s.deps.RemoteBackupActive,
+	}
+}
+
+func (s *Server) saveBackupConfig(cfg BackupConfigDTO) error {
+	if cfg.UseDrive {
+		cfg.RemoteActive = true
+	} else if strings.TrimSpace(cfg.TargetPath) != "" {
+		if res, err := osx.IsRemoteOrSyncedPath(cfg.TargetPath, ""); err == nil && res.IsRemote {
+			cfg.RemoteActive = true
+		}
+	}
+	if strings.TrimSpace(s.deps.DataDir) != "" {
+		raw, err := json.MarshalIndent(cfg, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := osx.WriteFileAtomic0600(filepath.Join(s.deps.DataDir, "backup_config.json"), raw); err != nil {
+			return err
+		}
+	}
+	s.cfgMu.Lock()
+	cp := cfg
+	s.backupCfg = &cp
+	s.cfgMu.Unlock()
+	return nil
+}
+
+func (s *Server) isRemoteBackupActive() bool {
+	if s.deps.RemoteBackupActive {
+		return true
+	}
+	cfg := s.loadBackupConfig()
+	return cfg.RemoteActive || cfg.UseDrive
+}
+
+func (s *Server) loadSyncConfig() SyncConfigDTO {
+	s.cfgMu.RLock()
+	if s.syncCfg != nil {
+		cp := *s.syncCfg
+		s.cfgMu.RUnlock()
+		return cp
+	}
+	s.cfgMu.RUnlock()
+
+	if strings.TrimSpace(s.deps.DataDir) != "" {
+		if raw, err := os.ReadFile(filepath.Join(s.deps.DataDir, "sync_config.json")); err == nil {
+			var cfg SyncConfigDTO
+			if json.Unmarshal(raw, &cfg) == nil {
+				s.cfgMu.Lock()
+				s.syncCfg = &cfg
+				s.cfgMu.Unlock()
+				return cfg
+			}
+		}
+	}
+	return SyncConfigDTO{}
+}
+
+func (s *Server) saveSyncConfig(cfg SyncConfigDTO) error {
+	if strings.TrimSpace(s.deps.DataDir) != "" {
+		raw, err := json.MarshalIndent(cfg, "", "  ")
+		if err != nil {
+			return err
+		}
+		if err := osx.WriteFileAtomic0600(filepath.Join(s.deps.DataDir, "sync_config.json"), raw); err != nil {
+			return err
+		}
+	}
+	s.cfgMu.Lock()
+	cp := cfg
+	s.syncCfg = &cp
+	s.cfgMu.Unlock()
+	return nil
+}
+
 func (s *Server) pluginInvoker() plugins.PluginInvoker {
 	if s.deps.Plugins != nil {
 		return s.deps.Plugins
@@ -441,6 +648,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/projects", s.handleCreateProject)
 	mux.HandleFunc("POST /api/projects/{projectId}/versions/import", s.handleImportVersion)
 	mux.HandleFunc("POST /api/projects/{projectId}/versions", s.handleSaveVersion)
+	mux.HandleFunc("POST /api/projects/{projectId}/prompt-changed", s.handlePromptChanged)
 	mux.HandleFunc("GET /api/projects/{projectId}/versions", s.handleListVersions)
 	mux.HandleFunc("GET /api/versions/{versionId}", s.handleGetVersion)
 	mux.HandleFunc("POST /api/changes", s.handleComputeChanges)
@@ -477,6 +685,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/guides", s.handleListGuides)
 	mux.HandleFunc("POST /api/guides", s.handleRegisterGuide)
 	mux.HandleFunc("GET /api/guides/compose", s.handleComposeGuideSet)
+	mux.HandleFunc("POST /api/guides/import-pack", s.handleImportGuidePack)
 	mux.HandleFunc("GET /api/reviews", s.handleListReviews)
 	mux.HandleFunc("POST /api/reviews", s.handleRunReview)
 	mux.HandleFunc("GET /api/lenses", s.handleListLenses)
@@ -503,6 +712,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/publish/package", s.handlePublishPackage)
 	mux.HandleFunc("POST /api/publish/github", s.handlePublishGitHub)
 	mux.HandleFunc("GET /api/publish/live-client", s.handleCheckLiveClient)
+	mux.HandleFunc("POST /api/publish/live-client/plan", s.handlePlanLiveClient)
 	mux.HandleFunc("POST /api/publish/live-client", s.handleInstallLiveClient)
 
 	mux.HandleFunc("GET /api/tutorials", s.handleListTutorials)
@@ -513,6 +723,12 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("POST /api/backup/run", s.handleRunBackup)
 	mux.HandleFunc("POST /api/backup/verify", s.handleVerifyBackup)
+	mux.HandleFunc("POST /api/backup/import-recovery-code", s.handleImportRecoveryCode)
+	mux.HandleFunc("POST /api/backup/restore", s.handleRestoreBackup)
+	mux.HandleFunc("GET /api/backup/config", s.handleGetBackupConfig)
+	mux.HandleFunc("PUT /api/backup/config", s.handlePutBackupConfig)
+	mux.HandleFunc("GET /api/sync/config", s.handleGetSyncConfig)
+	mux.HandleFunc("PUT /api/sync/config", s.handlePutSyncConfig)
 	mux.HandleFunc("POST /api/sync/run", s.handleRunSync)
 
 	// --- WebSocket Endpoint ---
@@ -562,12 +778,41 @@ func (s *Server) handleStaticSPA(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if servedPath == "index.html" {
+		data = injectCSPNonceMeta(data, cspNonceFromContext(r.Context()))
+	}
+
 	ct := detectStaticContentType(servedPath, data)
 	w.Header().Set("Content-Type", ct)
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
 		_, _ = w.Write(data)
 	}
+}
+
+// injectCSPNonceMeta embeds <meta name="csp-nonce" content="<nonce>"> immediately after <head>
+// so CodeMirror 6 and runtime style modules can attach the per-request CSP nonce without 'unsafe-inline' (N-03, N-10).
+func injectCSPNonceMeta(htmlBytes []byte, nonce string) []byte {
+	if nonce == "" {
+		return htmlBytes
+	}
+	s := string(htmlBytes)
+	if strings.Contains(s, `name="csp-nonce"`) {
+		return htmlBytes
+	}
+	metaTag := fmt.Sprintf(`<meta name="csp-nonce" content="%s" />`, nonce)
+	lower := strings.ToLower(s)
+	if idx := strings.Index(lower, "<head>"); idx >= 0 {
+		insertAt := idx + len("<head>")
+		return []byte(s[:insertAt] + "\n    " + metaTag + s[insertAt:])
+	}
+	if idx := strings.Index(lower, "<head "); idx >= 0 {
+		if closeIdx := strings.IndexByte(lower[idx:], '>'); closeIdx >= 0 {
+			insertAt := idx + closeIdx + 1
+			return []byte(s[:insertAt] + "\n    " + metaTag + s[insertAt:])
+		}
+	}
+	return htmlBytes
 }
 
 func detectStaticContentType(filePath string, data []byte) string {

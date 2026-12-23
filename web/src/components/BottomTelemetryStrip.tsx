@@ -1,12 +1,16 @@
 import React from "react";
 import type { WSConnectionState } from "../api/ws";
-import type { ActiveRunTelemetry } from "../state/workspaceReducer";
+import type {
+  ActiveRunTelemetry,
+  PluginProgressTelemetry,
+} from "../state/workspaceReducer";
 import { IconStop } from "./Icons";
 
 export interface BottomTelemetryStripProps {
   wsState: WSConnectionState;
   lastSeq: number;
   activeRun: ActiveRunTelemetry | null;
+  pluginProgress?: PluginProgressTelemetry | null;
   auditCount: number;
   emergencyStopActive: boolean;
   onEmergencyStop: () => void;
@@ -17,6 +21,7 @@ export const BottomTelemetryStrip: React.FC<BottomTelemetryStripProps> = ({
   wsState,
   lastSeq,
   activeRun,
+  pluginProgress = null,
   auditCount,
   emergencyStopActive,
   onEmergencyStop,
@@ -43,6 +48,15 @@ export const BottomTelemetryStrip: React.FC<BottomTelemetryStripProps> = ({
           </span>
         ) : (
           <span>slots:idle</span>
+        )}
+        {pluginProgress && (
+          <span>
+            plugin:{pluginProgress.pluginId} ({pluginProgress.message}
+            {pluginProgress.percentage !== undefined
+              ? ` ${Math.round(pluginProgress.percentage)}%`
+              : ""}
+            )
+          </span>
         )}
       </div>
 

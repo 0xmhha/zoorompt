@@ -1,8 +1,11 @@
 import React, { useState } from "react";
+import { apiClient } from "../api/client";
 import type {
   ContextSegmentKind,
+  RunArtifactDTO,
   RunContextLedgerDTO,
 } from "../api/schemas";
+import { SandboxedArtifactFrame } from "./SandboxedArtifactFrame";
 
 const SEGMENT_META: Record<
   ContextSegmentKind,
@@ -25,24 +28,99 @@ const SEGMENT_META: Record<
 
 export interface ContextLedgerPanelProps {
   ledger: RunContextLedgerDTO | null;
+  artifacts?: RunArtifactDTO[];
+  runId?: string | null;
 }
 
 export const ContextLedgerPanel: React.FC<ContextLedgerPanelProps> = ({
   ledger,
+  artifacts = [],
+  runId = null,
 }) => {
   const [selectedTurnIdx, setSelectedTurnIdx] = useState(0);
+  const [selectedSegIdx, setSelectedSegIdx] = useState<number | null>(null);
+  const [previewArtifact, setPreviewArtifact] = useState<{
+    title: string;
+    content: string;
+    contentType: string;
+  } | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  const resolvedRunId = runId ?? ledger?.runId ?? null;
+
+  const handlePreviewArtifact = async (art: RunArtifactDTO) => {
+    if (!resolvedRunId) return;
+    setPreviewLoading(true);
+    setPreviewError(null);
+    try {
+      const { text, contentType } = await apiClient.getRunArtifactRawText(
+        resolvedRunId,
+        art.kind,
+        art.path,
+      );
+      setPreviewArtifact({
+        title: art.path || art.kind,
+        content: text,
+        contentType,
+      });
+    } catch (err) {
+      setPreviewError(
+        err instanceof Error ? err.message : "Failed to load artifact raw content.",
+      );
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
 
   if (!ledger || ledger.turns.length === 0) {
     return (
-      <p className="prose muted">
-        No captured outbound context turns yet. Run Playground or an Experiment to
-        inspect exact per-turn segments.
-      </p>
+      <div className="stack-md" data-testid="context-ledger-panel">
+        <p className="prose muted">
+          No captured outbound context turns yet. Run Playground or select a
+          completed experiment run to inspect exact per-turn segments.
+        </p>
+        {artifacts.length > 0 && resolvedRunId && (
+          <div className="hairline-row stack-sm">
+            <h4 className="type-heading">Run Artifacts ({artifacts.length})</h4>
+            {artifacts.map((art, idx) => (
+              <div key={`${art.kind}-${art.path}-${idx}`} className="row-between">
+                <span className="mono type-micro">
+                  {art.path || art.kind} ({art.sizeBytes}B)
+                </span>
+                <div className="row-inline">
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => void handlePreviewArtifact(art)}
+                  >
+                    <span>Preview</span>
+                  </button>
+                  <a
+                    className="btn btn-sm"
+                    href={apiClient.getRunArtifactRawUrl(
+                      resolvedRunId,
+                      art.kind,
+                      art.path,
+                    )}
+                    download={art.path || `${art.kind}.txt`}
+                  >
+                    <span>Raw</span>
+                  </a>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     );
   }
 
   const clampedIdx = Math.min(selectedTurnIdx, ledger.turns.length - 1);
   const turn = ledger.turns[clampedIdx];
+  const activeSeg =
+    selectedSegIdx !== null ? turn.segments[selectedSegIdx] ?? null : null;
+
   const totalEstTokens = Math.max(
     1,
     turn.segments.reduce((acc, seg) => acc + seg.estTokens, 0),
@@ -55,7 +133,6 @@ export const ContextLedgerPanel: React.FC<ContextLedgerPanelProps> = ({
     (s) => s.kind === "excluded_private",
   );
 
-  // Build stacked bar rectangles in 0..1000 SVG coordinate space (zero inline width styles)
   let cursorX = 0;
   const barRects = turn.segments
     .filter((s) => s.estTokens > 0)
@@ -87,7 +164,10 @@ export const ContextLedgerPanel: React.FC<ContextLedgerPanelProps> = ({
               key={t.turnSeq}
               type="button"
               className={`filter-chip mono${idx === clampedIdx ? " active" : ""}`}
-              onClick={() => setSelectedTurnIdx(idx)}
+              onClick={() => {
+                setSelectedTurnIdx(idx);
+                setSelectedSegIdx(null);
+              }}
             >
               T{t.turnSeq}
             </button>
@@ -132,12 +212,18 @@ export const ContextLedgerPanel: React.FC<ContextLedgerPanelProps> = ({
         </div>
       )}
 
-      {/* Segment Breakdown Table */}
+      {/* Clickable Segment Breakdown Table (F-47 Drill-Down) */}
       <div className="ledger-legend">
         {turn.segments.map((seg, idx) => {
           const meta = SEGMENT_META[seg.kind];
+          const isSelected = selectedSegIdx === idx;
           return (
-            <div key={`${seg.kind}-${idx}`} className="ledger-seg-row">
+            <button
+              key={`${seg.kind}-${idx}`}
+              type="button"
+              className={`ledger-seg-btn${isSelected ? " active" : ""}`}
+              onClick={() => setSelectedSegIdx(isSelected ? null : idx)}
+            >
               <div className="row-inline minw-0">
                 <span
                   className={
@@ -155,10 +241,59 @@ export const ContextLedgerPanel: React.FC<ContextLedgerPanelProps> = ({
               <span className="mono tnum secondary">
                 {seg.estTokens.toLocaleString()} tok
               </span>
-            </div>
+            </button>
           );
         })}
       </div>
+
+      {/* Segment Detail Drill-Down */}
+      {activeSeg && (
+        <div className="ui-card" data-testid="context-segment-drilldown">
+          <div className="row-between">
+            <strong className="type-heading">
+              {SEGMENT_META[activeSeg.kind].label}
+            </strong>
+            <span className="mono type-micro muted">{activeSeg.kind}</span>
+          </div>
+          <div className="kv-grid">
+            <span className="kv-key">sourcePath</span>
+            <span className="kv-val mono">{activeSeg.sourcePath}</span>
+            <span className="kv-key">bytes / estTok</span>
+            <span className="kv-val mono">
+              {activeSeg.bytes.toLocaleString()} B /{" "}
+              {activeSeg.estTokens.toLocaleString()} tok
+            </span>
+            {activeSeg.role && (
+              <>
+                <span className="kv-key">role</span>
+                <span className="kv-val mono">{activeSeg.role}</span>
+              </>
+            )}
+            {activeSeg.skillName && (
+              <>
+                <span className="kv-key">skillName</span>
+                <span className="kv-val mono">{activeSeg.skillName}</span>
+              </>
+            )}
+            {activeSeg.blockCount !== undefined && (
+              <>
+                <span className="kv-key">blockCount</span>
+                <span className="kv-val mono">{activeSeg.blockCount}</span>
+              </>
+            )}
+            {activeSeg.toolCount !== undefined && (
+              <>
+                <span className="kv-key">toolCount</span>
+                <span className="kv-val mono">{activeSeg.toolCount}</span>
+              </>
+            )}
+            <span className="kv-key">cached</span>
+            <span className="kv-val mono">
+              {activeSeg.cached ? "yes (cache hit)" : "no"}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Prompt & Tool Fingerprints */}
       <div className="hairline-row">
@@ -173,8 +308,82 @@ export const ContextLedgerPanel: React.FC<ContextLedgerPanelProps> = ({
           </span>
           <span className="kv-key">messagesBlob</span>
           <span className="kv-val mono">{turn.messagesBlob.slice(0, 14)}</span>
+          <span className="kv-key">recordedAt</span>
+          <span className="kv-val mono">{turn.recordedAt}</span>
         </div>
       </div>
+
+      {/* Run Artifacts with Sandboxed Preview & Raw Download (F-10, N-10) */}
+      {artifacts.length > 0 && resolvedRunId && (
+        <div className="hairline-row stack-sm">
+          <h4 className="type-heading">Run Artifacts ({artifacts.length})</h4>
+          {artifacts.map((art, idx) => (
+            <div key={`${art.kind}-${art.path}-${idx}`} className="row-between">
+              <div className="minw-0">
+                <div className="mono type-micro">
+                  {art.path || art.kind}
+                </div>
+                <div className="mono type-micro muted">
+                  {art.kind} · {art.sizeBytes.toLocaleString()}B ·{" "}
+                  {art.blob.slice(0, 10)}
+                </div>
+              </div>
+              <div className="row-inline">
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  disabled={previewLoading}
+                  onClick={() => void handlePreviewArtifact(art)}
+                >
+                  <span>Preview</span>
+                </button>
+                <a
+                  className="btn btn-sm"
+                  href={apiClient.getRunArtifactRawUrl(
+                    resolvedRunId,
+                    art.kind,
+                    art.path,
+                  )}
+                  download={art.path || `${art.kind}.txt`}
+                >
+                  <span>Raw</span>
+                </a>
+              </div>
+            </div>
+          ))}
+
+          {previewError && (
+            <div className="banner-notice fail">{previewError}</div>
+          )}
+
+          {previewArtifact && (
+            <div className="stack-sm">
+              <div className="row-between">
+                <span className="type-micro mono muted">
+                  Sandboxed Preview: {previewArtifact.title}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-ghost"
+                  onClick={() => setPreviewArtifact(null)}
+                >
+                  <span>Close</span>
+                </button>
+              </div>
+              {previewArtifact.contentType.includes("html") ||
+              previewArtifact.contentType.includes("svg") ? (
+                <SandboxedArtifactFrame
+                  title={previewArtifact.title}
+                  content={previewArtifact.content}
+                  contentType={previewArtifact.contentType}
+                />
+              ) : (
+                <pre className="code-block">{previewArtifact.content}</pre>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

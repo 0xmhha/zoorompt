@@ -4,7 +4,9 @@ import type {
   ExperimentSummaryDTO,
   ProjectDTO,
   RunContextLedgerDTO,
+  RunContextTurnDTO,
   RunTimelineDTO,
+  SecretStatusItem,
   SyncedDiffBundleDTO,
   TraceStepDTO,
   UICardDTO,
@@ -26,6 +28,14 @@ export type ThemeMode = "auto" | "light" | "dark";
 
 export type InspectorTab = "context" | "step" | "review" | "claims" | "cards";
 
+export type RunnerHarnessMode = "harness" | "controlled";
+export type EffortLevel = "low" | "medium" | "high";
+export type LayoutPreset =
+  | "default"
+  | "focus_writing"
+  | "diff_analysis"
+  | "timeline_fullscreen";
+
 export interface ActiveRunTelemetry {
   runId: string;
   experimentId?: string;
@@ -35,12 +45,26 @@ export interface ActiveRunTelemetry {
   status: string;
 }
 
+export interface PluginProgressTelemetry {
+  pluginId: string;
+  token: string;
+  message: string;
+  percentage?: number;
+  spentUsd?: number;
+}
+
 export interface SecurityAlertEntry {
   code: string;
   pluginId?: string;
   message: string;
   auditSeq: number;
   at: string;
+}
+
+export interface PromptJumpTarget {
+  file?: string;
+  line?: number;
+  nonce: number;
 }
 
 export interface WorkspaceState {
@@ -52,9 +76,11 @@ export interface WorkspaceState {
   activeFilePath: string;
   experiments: ExperimentSummaryDTO[];
   activeExperimentId: string | null;
+  activeRunId: string | null;
 
   nav: NavDestination;
   hasUserChosenNav: boolean;
+  layoutPreset: LayoutPreset;
   railCollapsed: boolean;
   explorerOpen: boolean;
   inspectorOpen: boolean;
@@ -65,19 +91,24 @@ export interface WorkspaceState {
 
   selectedRunner: string;
   selectedModel: string;
+  selectedMode: RunnerHarnessMode;
+  selectedEffort: EffortLevel;
   spentUsd: number;
   costCap: number;
   auditCount: number;
   wsState: WSConnectionState;
   lastSeq: number;
   activeRun: ActiveRunTelemetry | null;
+  pluginProgress: PluginProgressTelemetry | null;
   emergencyStopActive: boolean;
 
   capabilities: CapabilitiesDTO;
+  hasExternalKeysConfigured: boolean | null;
   offlineMode: boolean;
 
   selectedChangeUnitSeq: number | null;
   selectedStep: TraceStepDTO | null;
+  jumpTarget: PromptJumpTarget | null;
   syncedDiff: SyncedDiffBundleDTO | null;
   activeTimeline: RunTimelineDTO | null;
   activeContextLedger: RunContextLedgerDTO | null;
@@ -86,6 +117,39 @@ export interface WorkspaceState {
   uiCards: UICardDTO[];
   securityAlerts: SecurityAlertEntry[];
   toastMessage: { kind: "info" | "warn" | "fail" | "pass"; text: string } | null;
+}
+
+const EXTERNAL_LLM_SECRET_KEYS = new Set([
+  "anthropic",
+  "anthropic_api_key",
+  "openai",
+  "openai_api_key",
+]);
+
+/**
+ * INF-14: Compute offline / keyless degradation strictly from `/api/health`
+ * capabilities + `/api/secrets/status` (0 configured external LLM keys),
+ * rather than `!capabilities.keychainAvailable`.
+ */
+export function computeKeylessOfflineMode(
+  capabilities: CapabilitiesDTO,
+  secretsStatus: SecretStatusItem[] | null,
+): { offlineMode: boolean; hasExternalKeysConfigured: boolean | null } {
+  if (secretsStatus === null) {
+    return {
+      offlineMode: capabilities.offlineMode,
+      hasExternalKeysConfigured: null,
+    };
+  }
+  const hasExternalKey = secretsStatus.some(
+    (s) =>
+      s.configured &&
+      EXTERNAL_LLM_SECRET_KEYS.has(s.provider.toLowerCase()),
+  );
+  return {
+    offlineMode: capabilities.offlineMode || !hasExternalKey,
+    hasExternalKeysConfigured: hasExternalKey,
+  };
 }
 
 /**
@@ -113,9 +177,11 @@ export function createInitialWorkspaceState(): WorkspaceState {
     activeFilePath: "SKILL.md",
     experiments: [],
     activeExperimentId: null,
+    activeRunId: null,
 
     nav: "editor",
     hasUserChosenNav: false,
+    layoutPreset: "default",
     railCollapsed: true,
     explorerOpen: true,
     inspectorOpen: true,
@@ -126,24 +192,29 @@ export function createInitialWorkspaceState(): WorkspaceState {
 
     selectedRunner: "claudecode",
     selectedModel: "claude-sonnet-4-6",
-    spentUsd: 0.042,
-    costCap: 1.0,
-    auditCount: 14,
+    selectedMode: "harness",
+    selectedEffort: "medium",
+    spentUsd: 0,
+    costCap: 0,
+    auditCount: 0,
     wsState: "idle",
     lastSeq: 0,
     activeRun: null,
+    pluginProgress: null,
     emergencyStopActive: false,
 
     capabilities: {
       redactorInstalled: false,
-      localModelsAvailable: true,
+      localModelsAvailable: false,
       keychainAvailable: true,
       offlineMode: false,
     },
+    hasExternalKeysConfigured: null,
     offlineMode: false,
 
     selectedChangeUnitSeq: null,
     selectedStep: null,
+    jumpTarget: null,
     syncedDiff: null,
     activeTimeline: null,
     activeContextLedger: null,
@@ -168,13 +239,23 @@ export type WorkspaceAction =
       diagnostics?: DiagnosticDTO[];
       uiCards?: UICardDTO[];
     }
-  | { type: "SELECT_PROJECT"; projectId: string }
-  | { type: "SELECT_VERSION"; versionId: string }
-  | { type: "SELECT_COMPARE_VERSION"; versionId: string }
+  | { type: "SET_PROJECTS"; projects: ProjectDTO[] }
+  | { type: "APPEND_PROJECT"; project: ProjectDTO }
+  | { type: "SELECT_PROJECT"; projectId: string | null }
+  | { type: "SET_VERSIONS"; versions: VersionDTO[] }
+  | { type: "SELECT_VERSION"; versionId: string | null }
+  | { type: "SELECT_COMPARE_VERSION"; versionId: string | null }
   | { type: "SELECT_FILE"; path: string }
-  | { type: "SELECT_EXPERIMENT"; experimentId: string }
+  | { type: "SET_EXPERIMENTS"; experiments: ExperimentSummaryDTO[] }
+  | { type: "UPSERT_EXPERIMENT"; experiment: ExperimentSummaryDTO }
+  | { type: "SELECT_EXPERIMENT"; experimentId: string | null }
+  | { type: "SELECT_RUN"; runId: string | null }
   | { type: "APPEND_VERSION"; version: VersionDTO }
+  | { type: "SET_SYNCED_DIFF"; syncedDiff: SyncedDiffBundleDTO | null }
+  | { type: "SET_ACTIVE_TIMELINE"; timeline: RunTimelineDTO | null }
+  | { type: "SET_ACTIVE_CONTEXT_LEDGER"; contextLedger: RunContextLedgerDTO | null }
   | { type: "SET_NAV"; nav: NavDestination }
+  | { type: "APPLY_LAYOUT_PRESET"; preset: LayoutPreset }
   | { type: "TOGGLE_RAIL" }
   | { type: "SET_RAIL_COLLAPSED"; collapsed: boolean }
   | { type: "TOGGLE_EXPLORER" }
@@ -184,11 +265,20 @@ export type WorkspaceAction =
   | { type: "CYCLE_THEME" }
   | { type: "SET_COMMAND_PALETTE"; open: boolean }
   | { type: "SET_BLIND_VOTE_OPEN"; open: boolean }
-  | { type: "SET_RUNNER"; runner: string; model?: string }
+  | {
+      type: "SET_RUNNER";
+      runner: string;
+      model?: string;
+      mode?: RunnerHarnessMode;
+      effort?: EffortLevel;
+    }
   | { type: "SET_CAPABILITIES"; capabilities: CapabilitiesDTO }
+  | { type: "SET_SECRETS_STATUS"; secretsStatus: SecretStatusItem[] }
+  | { type: "SET_AUDIT_COUNT"; count: number }
   | { type: "SET_WS_STATE"; wsState: WSConnectionState }
   | { type: "SELECT_CHANGE_UNIT"; seq: number | null }
   | { type: "SELECT_STEP"; step: TraceStepDTO | null }
+  | { type: "JUMP_TO_PROMPT_REF"; file?: string; line?: number }
   | { type: "SET_DIAGNOSTICS"; diagnostics: DiagnosticDTO[]; uiCards: UICardDTO[] }
   | { type: "EMERGENCY_STOP_TRIGGERED" }
   | { type: "EMERGENCY_STOP_CLEARED" }
@@ -214,7 +304,9 @@ export function workspaceReducer(
         : resolveInitialNav(action.versions.length, action.experiments.length);
       const firstFile =
         action.versions[action.versions.length - 1]?.files?.[0]?.path ??
-        state.activeFilePath;
+        "SKILL.md";
+      const totalSpent = action.experiments.reduce((sum, e) => sum + e.spentUsd, 0);
+      const activeCap = action.experiments[0]?.costCap ?? 0;
 
       return {
         ...state,
@@ -226,24 +318,108 @@ export function workspaceReducer(
         activeFilePath: firstFile,
         experiments: action.experiments,
         activeExperimentId,
+        activeRunId: null,
+        spentUsd: Number(totalSpent.toFixed(4)),
+        costCap: activeCap,
         nav: nextNav,
-        syncedDiff: action.syncedDiff ?? state.syncedDiff,
-        activeTimeline: action.timeline ?? state.activeTimeline,
-        activeContextLedger: action.contextLedger ?? state.activeContextLedger,
-        diagnostics: action.diagnostics ?? state.diagnostics,
-        uiCards: action.uiCards ?? state.uiCards,
+        syncedDiff: action.syncedDiff !== undefined ? action.syncedDiff : null,
+        activeTimeline: action.timeline !== undefined ? action.timeline : null,
+        activeContextLedger:
+          action.contextLedger !== undefined ? action.contextLedger : null,
+        selectedStep: null,
+        selectedChangeUnitSeq: null,
+        diagnostics: action.diagnostics ?? [],
+        uiCards: action.uiCards ?? [],
       };
     }
 
-    case "SELECT_PROJECT":
+    case "SET_PROJECTS":
+      return { ...state, projects: action.projects };
+
+    case "APPEND_PROJECT":
       return {
         ...state,
-        activeProjectId: action.projectId,
+        projects: [action.project, ...state.projects],
+        activeProjectId: action.project.id,
+        versions: [],
+        activeVersionId: null,
+        compareVersionId: null,
+        activeFilePath: "SKILL.md",
+        experiments: [],
+        activeExperimentId: null,
+        activeRunId: null,
+        syncedDiff: null,
+        activeTimeline: null,
+        activeContextLedger: null,
+        selectedStep: null,
+        selectedChangeUnitSeq: null,
+        diagnostics: [],
+        uiCards: [],
+        nav: "editor",
         hasUserChosenNav: false,
       };
 
-    case "SELECT_VERSION":
-      return { ...state, activeVersionId: action.versionId };
+    case "SELECT_PROJECT":
+      if (action.projectId === state.activeProjectId) return state;
+      return {
+        ...state,
+        activeProjectId: action.projectId,
+        versions: [],
+        activeVersionId: null,
+        compareVersionId: null,
+        activeFilePath: "SKILL.md",
+        experiments: [],
+        activeExperimentId: null,
+        activeRunId: null,
+        syncedDiff: null,
+        activeTimeline: null,
+        activeContextLedger: null,
+        selectedStep: null,
+        selectedChangeUnitSeq: null,
+        diagnostics: [],
+        uiCards: [],
+        hasUserChosenNav: false,
+      };
+
+    case "SET_VERSIONS": {
+      const latestId = action.versions[action.versions.length - 1]?.id ?? null;
+      const baseId = action.versions.length >= 2 ? action.versions[0].id : null;
+      const keepActive =
+        state.activeVersionId &&
+        action.versions.some((v) => v.id === state.activeVersionId)
+          ? state.activeVersionId
+          : latestId;
+      const keepCompare =
+        state.compareVersionId &&
+        action.versions.some((v) => v.id === state.compareVersionId)
+          ? state.compareVersionId
+          : baseId;
+      const activeVer = action.versions.find((v) => v.id === keepActive);
+      const firstFile =
+        activeVer?.files?.some((f) => f.path === state.activeFilePath)
+          ? state.activeFilePath
+          : activeVer?.files?.[0]?.path ?? state.activeFilePath;
+      return {
+        ...state,
+        versions: action.versions,
+        activeVersionId: keepActive,
+        compareVersionId: keepCompare,
+        activeFilePath: firstFile,
+      };
+    }
+
+    case "SELECT_VERSION": {
+      const chosen = state.versions.find((v) => v.id === action.versionId);
+      const nextFile =
+        chosen?.files?.some((f) => f.path === state.activeFilePath)
+          ? state.activeFilePath
+          : chosen?.files?.[0]?.path ?? state.activeFilePath;
+      return {
+        ...state,
+        activeVersionId: action.versionId,
+        activeFilePath: nextFile,
+      };
+    }
 
     case "SELECT_COMPARE_VERSION":
       return { ...state, compareVersionId: action.versionId };
@@ -251,21 +427,129 @@ export function workspaceReducer(
     case "SELECT_FILE":
       return { ...state, activeFilePath: action.path };
 
-    case "SELECT_EXPERIMENT":
-      return { ...state, activeExperimentId: action.experimentId };
-
-    case "APPEND_VERSION": {
-      const nextVersions = [...state.versions, action.version];
+    case "SET_EXPERIMENTS": {
+      const keepExp =
+        state.activeExperimentId &&
+        action.experiments.some((e) => e.id === state.activeExperimentId)
+          ? state.activeExperimentId
+          : action.experiments[0]?.id ?? null;
+      const totalSpent = action.experiments.reduce((sum, e) => sum + e.spentUsd, 0);
+      const activeExp = action.experiments.find((e) => e.id === keepExp);
       return {
         ...state,
-        versions: nextVersions,
-        compareVersionId: state.activeVersionId ?? state.compareVersionId,
-        activeVersionId: action.version.id,
+        experiments: action.experiments,
+        activeExperimentId: keepExp,
+        spentUsd: Number(totalSpent.toFixed(4)),
+        costCap: activeExp?.costCap ?? state.costCap,
       };
     }
 
+    case "UPSERT_EXPERIMENT": {
+      const exists = state.experiments.some((e) => e.id === action.experiment.id);
+      const nextExps = exists
+        ? state.experiments.map((e) =>
+            e.id === action.experiment.id ? action.experiment : e,
+          )
+        : [action.experiment, ...state.experiments];
+      const totalSpent = nextExps.reduce((sum, e) => sum + e.spentUsd, 0);
+      return {
+        ...state,
+        experiments: nextExps,
+        activeExperimentId: action.experiment.id,
+        spentUsd: Number(totalSpent.toFixed(4)),
+        costCap: action.experiment.costCap,
+      };
+    }
+
+    case "SELECT_EXPERIMENT": {
+      const chosen = state.experiments.find((e) => e.id === action.experimentId);
+      return {
+        ...state,
+        activeExperimentId: action.experimentId,
+        activeRunId: null,
+        selectedStep: null,
+        costCap: chosen?.costCap ?? state.costCap,
+      };
+    }
+
+    case "SELECT_RUN":
+      return { ...state, activeRunId: action.runId, selectedStep: null };
+
+    case "APPEND_VERSION": {
+      const exists = state.versions.some((v) => v.id === action.version.id);
+      const nextVersions = exists
+        ? state.versions.map((v) =>
+            v.id === action.version.id ? action.version : v,
+          )
+        : [...state.versions, action.version];
+      const prevActive = state.activeVersionId;
+      return {
+        ...state,
+        versions: nextVersions,
+        compareVersionId:
+          prevActive && prevActive !== action.version.id
+            ? prevActive
+            : state.compareVersionId,
+        activeVersionId: action.version.id,
+        activeFilePath:
+          action.version.files?.[0]?.path ?? state.activeFilePath,
+      };
+    }
+
+    case "SET_SYNCED_DIFF":
+      return { ...state, syncedDiff: action.syncedDiff };
+
+    case "SET_ACTIVE_TIMELINE":
+      return { ...state, activeTimeline: action.timeline };
+
+    case "SET_ACTIVE_CONTEXT_LEDGER":
+      return { ...state, activeContextLedger: action.contextLedger };
+
     case "SET_NAV":
       return { ...state, nav: action.nav, hasUserChosenNav: true };
+
+    case "APPLY_LAYOUT_PRESET": {
+      switch (action.preset) {
+        case "focus_writing":
+          return {
+            ...state,
+            layoutPreset: action.preset,
+            nav: "editor",
+            hasUserChosenNav: true,
+            railCollapsed: true,
+            explorerOpen: false,
+            inspectorOpen: false,
+          };
+        case "diff_analysis":
+          return {
+            ...state,
+            layoutPreset: action.preset,
+            nav: "timeline",
+            hasUserChosenNav: true,
+            railCollapsed: true,
+            explorerOpen: true,
+            inspectorOpen: true,
+          };
+        case "timeline_fullscreen":
+          return {
+            ...state,
+            layoutPreset: action.preset,
+            nav: "timeline",
+            hasUserChosenNav: true,
+            railCollapsed: true,
+            explorerOpen: false,
+            inspectorOpen: false,
+          };
+        default:
+          return {
+            ...state,
+            layoutPreset: "default",
+            railCollapsed: true,
+            explorerOpen: true,
+            inspectorOpen: true,
+          };
+      }
+    }
 
     case "TOGGLE_RAIL":
       return { ...state, railCollapsed: !state.railCollapsed };
@@ -274,10 +558,10 @@ export function workspaceReducer(
       return { ...state, railCollapsed: action.collapsed };
 
     case "TOGGLE_EXPLORER":
-      return { ...state, explorerOpen: !state.explorerOpen };
+      return { ...state, explorerOpen: !state.explorerOpen, layoutPreset: "default" };
 
     case "TOGGLE_INSPECTOR":
-      return { ...state, inspectorOpen: !state.inspectorOpen };
+      return { ...state, inspectorOpen: !state.inspectorOpen, layoutPreset: "default" };
 
     case "SET_INSPECTOR_TAB":
       return { ...state, inspectorTab: action.tab, inspectorOpen: true };
@@ -302,15 +586,36 @@ export function workspaceReducer(
         ...state,
         selectedRunner: action.runner,
         selectedModel: action.model ?? state.selectedModel,
+        selectedMode: action.mode ?? state.selectedMode,
+        selectedEffort: action.effort ?? state.selectedEffort,
       };
 
-    case "SET_CAPABILITIES":
+    case "SET_CAPABILITIES": {
+      const offline =
+        action.capabilities.offlineMode ||
+        (state.hasExternalKeysConfigured !== null &&
+          !state.hasExternalKeysConfigured);
       return {
         ...state,
         capabilities: action.capabilities,
-        offlineMode:
-          action.capabilities.offlineMode || !action.capabilities.keychainAvailable,
+        offlineMode: offline,
       };
+    }
+
+    case "SET_SECRETS_STATUS": {
+      const computed = computeKeylessOfflineMode(
+        state.capabilities,
+        action.secretsStatus,
+      );
+      return {
+        ...state,
+        hasExternalKeysConfigured: computed.hasExternalKeysConfigured,
+        offlineMode: computed.offlineMode,
+      };
+    }
+
+    case "SET_AUDIT_COUNT":
+      return { ...state, auditCount: action.count };
 
     case "SET_WS_STATE":
       return { ...state, wsState: action.wsState };
@@ -324,6 +629,19 @@ export function workspaceReducer(
         selectedStep: action.step,
         inspectorTab: action.step ? "step" : state.inspectorTab,
         inspectorOpen: action.step ? true : state.inspectorOpen,
+      };
+
+    case "JUMP_TO_PROMPT_REF":
+      return {
+        ...state,
+        nav: "editor",
+        hasUserChosenNav: true,
+        activeFilePath: action.file ?? state.activeFilePath,
+        jumpTarget: {
+          file: action.file,
+          line: action.line,
+          nonce: (state.jumpTarget?.nonce ?? 0) + 1,
+        },
       };
 
     case "SET_DIAGNOSTICS":
@@ -384,29 +702,40 @@ export function workspaceReducer(
                   status: p.status,
                 }
               : null;
+          const updatedExps = state.experiments.map((exp) =>
+            exp.id === p.experimentId
+              ? {
+                  ...exp,
+                  status: p.status,
+                  completedRuns: p.completedRuns,
+                  totalRuns: p.totalRuns,
+                  spentUsd: p.spentUsd,
+                  costCap: p.costCap,
+                }
+              : exp,
+          );
           return {
             ...state,
             lastSeq: nextSeq,
             spentUsd: p.spentUsd,
             costCap: p.costCap,
             activeRun,
-            experiments: state.experiments.map((exp) =>
-              exp.id === p.experimentId
+            experiments: updatedExps,
+            toastMessage:
+              p.status === "paused_cost_cap"
                 ? {
-                    ...exp,
-                    status: p.status,
-                    completedRuns: p.completedRuns,
-                    totalRuns: p.totalRuns,
-                    spentUsd: p.spentUsd,
-                    costCap: p.costCap,
+                    kind: "warn",
+                    text: `Experiment ${p.experimentId.slice(0, 8)} paused at cost cap $${p.costCap.toFixed(2)}. Use Resume to raise the cap.`,
                   }
-                : exp,
-            ),
+                : state.toastMessage,
           };
         }
 
         case "run.timeline_step": {
-          const prevSteps = state.activeTimeline?.steps ?? [];
+          const prevSteps =
+            state.activeTimeline?.runId === ev.payload.runId
+              ? state.activeTimeline.steps
+              : [];
           const filtered = prevSteps.filter(
             (s) => s.stepSeq !== ev.payload.step.stepSeq,
           );
@@ -418,14 +747,62 @@ export function workspaceReducer(
             lastSeq: nextSeq,
             activeTimeline: {
               runId: ev.payload.runId,
-              status: state.activeTimeline?.status ?? "passed",
+              status:
+                state.activeTimeline?.runId === ev.payload.runId
+                  ? state.activeTimeline.status
+                  : "passed",
               steps,
             },
           };
         }
 
-        case "run.context_turn":
-          return { ...state, lastSeq: nextSeq };
+        case "run.context_turn": {
+          const p = ev.payload;
+          const baseLedger: RunContextLedgerDTO =
+            state.activeContextLedger &&
+            state.activeContextLedger.runId === p.runId
+              ? state.activeContextLedger
+              : {
+                  runId: p.runId,
+                  contextCaptureStatus: "full",
+                  turns: [],
+                };
+          const existing = baseLedger.turns.find((t) => t.turnSeq === p.turnSeq);
+          const updatedTurn: RunContextTurnDTO = {
+            runId: p.runId,
+            turnSeq: p.turnSeq,
+            systemPromptHash: existing?.systemPromptHash ?? "",
+            toolsHash: existing?.toolsHash ?? "",
+            messagesBlob: existing?.messagesBlob ?? "0".repeat(64),
+            segments: p.segmentSummary.map((seg, idx) => ({
+              kind: seg.kind,
+              sourcePath:
+                existing?.segments[idx]?.sourcePath ?? `${seg.kind}[${idx}]`,
+              bytes: seg.bytes,
+              estTokens: seg.estTokens,
+              cached: existing?.segments[idx]?.cached,
+              role: existing?.segments[idx]?.role,
+              skillName: existing?.segments[idx]?.skillName,
+            })),
+            tokensIn: p.tokensIn,
+            tokensCached: p.tokensCached,
+            tokensOut: p.tokensOut,
+            recordedAt: ev.at,
+          };
+          const nextTurns = [
+            ...baseLedger.turns.filter((t) => t.turnSeq !== p.turnSeq),
+            updatedTurn,
+          ].sort((a, b) => a.turnSeq - b.turnSeq);
+
+          return {
+            ...state,
+            lastSeq: nextSeq,
+            activeContextLedger: {
+              ...baseLedger,
+              turns: nextTurns,
+            },
+          };
+        }
 
         case "run.completed":
           return {
@@ -434,9 +811,33 @@ export function workspaceReducer(
             spentUsd: Number((state.spentUsd + ev.payload.costUsd).toFixed(4)),
             activeRun:
               state.activeRun?.runId === ev.payload.runId ? null : state.activeRun,
+            activeTimeline:
+              state.activeTimeline?.runId === ev.payload.runId
+                ? { ...state.activeTimeline, status: ev.payload.status }
+                : state.activeTimeline,
           };
 
-        case "verdict.updated":
+        case "verdict.updated": {
+          const nextSyncedDiff =
+            state.syncedDiff &&
+            state.syncedDiff.experimentId === ev.payload.experimentId
+              ? {
+                  ...state.syncedDiff,
+                  verdictDelta: state.syncedDiff.verdictDelta
+                    ? {
+                        ...state.syncedDiff.verdictDelta,
+                        verdicts: ev.payload.verdicts,
+                      }
+                    : {
+                        verdicts: ev.payload.verdicts,
+                        costDeltaUsd: 0,
+                        durationDeltaMs: 0,
+                        tokensInDelta: 0,
+                        tokensOutDelta: 0,
+                        confoundWarnings: [],
+                      },
+                }
+              : state.syncedDiff;
           return {
             ...state,
             lastSeq: nextSeq,
@@ -445,7 +846,9 @@ export function workspaceReducer(
                 ? { ...exp, verdicts: ev.payload.verdicts }
                 : exp,
             ),
+            syncedDiff: nextSyncedDiff,
           };
+        }
 
         case "plugin.diagnostics":
           return {
@@ -455,15 +858,23 @@ export function workspaceReducer(
             uiCards: ev.payload.uiCards,
           };
 
-        case "plugin.progress":
+        case "plugin.progress": {
+          const done =
+            ev.payload.percentage !== undefined && ev.payload.percentage >= 100;
           return {
             ...state,
             lastSeq: nextSeq,
+            pluginProgress: done ? null : ev.payload,
             toastMessage: {
               kind: "info",
-              text: `${ev.payload.pluginId}: ${ev.payload.message}`,
+              text: `${ev.payload.pluginId}: ${ev.payload.message}${
+                ev.payload.percentage !== undefined
+                  ? ` (${Math.round(ev.payload.percentage)}%)`
+                  : ""
+              }`,
             },
           };
+        }
 
         case "security.alert":
           return {

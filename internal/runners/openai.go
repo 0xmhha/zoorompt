@@ -220,6 +220,9 @@ func (r *OpenAIRunner) Run(ctx context.Context, p Prepared, sink EventSink) (Run
 				"max_tokens": maxTokens,
 				"messages":   conversation,
 			}
+			if effort := strings.TrimSpace(p.Spec.Effort); effort != "" {
+				bodyObj["reasoning_effort"] = effort
+			}
 			if len(p.Spec.ToolDefs) > 0 {
 				bodyObj["tools"] = buildOpenAIToolDefs(p.Spec.ToolDefs)
 			}
@@ -473,6 +476,9 @@ func (r *OpenAIRunner) Complete(ctx context.Context, req DirectRequest) (DirectR
 		"model":      req.Model,
 		"max_tokens": maxTokens,
 		"messages":   msgs,
+	}
+	if effort := strings.TrimSpace(req.Effort); effort != "" {
+		bodyObj["reasoning_effort"] = effort
 	}
 	if req.Temperature != nil {
 		bodyObj["temperature"] = *req.Temperature

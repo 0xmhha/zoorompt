@@ -1122,3 +1122,84 @@ func TestReviewPrecomposedGuideSetAndSecretBlocking(t *testing.T) {
 	}
 }
 
+// --- 10. POST /api/reviews JSON `reviewerModel` Alias Parity (05-api-contract.md §4.6, F-17) ---
+
+func TestReviewReviewerModelJSONAlias(t *testing.T) {
+	ctx := context.Background()
+	st, gate := newTestEnv(t)
+
+	proj, err := st.CreateProject(ctx, "alias-proj", store.ClassShareable)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	verID := importSampleSkill(t, ctx, st, proj.ID, "---\nname: alias-skill\ndescription: test\n---\nEmit deterministic JSON.\n")
+
+	if _, err := RegisterGuideEntry(ctx, st, RegisterGuideInput{
+		Layer:     "common",
+		SourceURL: "https://docs.example/common",
+		Text:      "Specify output schemas clearly.",
+	}); err != nil {
+		t.Fatalf("RegisterGuideEntry: %v", err)
+	}
+
+	llm := &stubLLM{
+		replyFn: func(req LLMRequest) (LLMResponse, error) {
+			return LLMResponse{
+				Text:          `{"summary":"reviewerModel alias ok","findings":[]}`,
+				AnsweredModel: req.Model,
+				CostUSD:       0.01,
+			}, nil
+		},
+	}
+
+	// Decode strictly as POST /api/reviews would with DisallowUnknownFields using `reviewerModel` (05-api-contract.md:162).
+	postBody := `{"projectId":"` + proj.ID + `","versionId":"` + verID + `","targetModel":"claude-sonnet-4-6","reviewerModel":"claude-opus-4-6","effort":"high"}`
+	var req ReviewRequest
+	dec := json.NewDecoder(strings.NewReader(postBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		t.Fatalf("decode POST /api/reviews JSON with reviewerModel: %v", err)
+	}
+
+	res1, err := RunReview(ctx, st, gate, llm, req)
+	if err != nil {
+		t.Fatalf("RunReview with reviewerModel: %v", err)
+	}
+	if res1.Cached {
+		t.Fatalf("first review expected Cached=false")
+	}
+	if res1.Review.Model != "claude-opus-4-6" {
+		t.Fatalf("expected Review.Model=claude-opus-4-6, got %q", res1.Review.Model)
+	}
+	if got := llm.LastRequest().Model; got != "claude-opus-4-6" {
+		t.Fatalf("expected LLMRequest.Model=claude-opus-4-6, got %q", got)
+	}
+	if res1.GuideSet.TargetModel != "claude-sonnet-4-6" {
+		t.Fatalf("expected GuideSet.TargetModel=claude-sonnet-4-6, got %q", res1.GuideSet.TargetModel)
+	}
+
+	// Subsequent request using canonical `model` field hits the exact same per-project cache (0 extra LLM calls).
+	modelBody := `{"projectId":"` + proj.ID + `","versionId":"` + verID + `","targetModel":"claude-sonnet-4-6","model":"claude-opus-4-6","effort":"high"}`
+	var req2 ReviewRequest
+	dec2 := json.NewDecoder(strings.NewReader(modelBody))
+	dec2.DisallowUnknownFields()
+	if err := dec2.Decode(&req2); err != nil {
+		t.Fatalf("decode POST /api/reviews JSON with model: %v", err)
+	}
+	res2, err := RunReview(ctx, st, gate, llm, req2)
+	if err != nil {
+		t.Fatalf("RunReview with model: %v", err)
+	}
+	if !res2.Cached || llm.CallCount() != 1 || res2.Review.ID != res1.Review.ID {
+		t.Fatalf("expected model request to hit reviewerModel cache: cached=%v calls=%d id1=%s id2=%s", res2.Cached, llm.CallCount(), res1.Review.ID, res2.Review.ID)
+	}
+
+	// Missing both model and reviewerModel still fails with ErrInvalidReviewRequest.
+	if _, err := RunReview(ctx, st, gate, llm, ReviewRequest{
+		ProjectID: proj.ID,
+		VersionID: verID,
+	}); !errors.Is(err, ErrInvalidReviewRequest) {
+		t.Fatalf("expected ErrInvalidReviewRequest when both model and reviewerModel are empty, got %v", err)
+	}
+}
+

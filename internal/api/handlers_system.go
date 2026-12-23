@@ -270,18 +270,17 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	limit := parseIntQuery(q.Get("limit"), 100, 1, 500)
 	actionFilter := strings.TrimSpace(q.Get("action"))
 	destFilter := strings.TrimSpace(q.Get("destination"))
 	outcomeFilter := strings.TrimSpace(q.Get("outcome"))
 
-	rows, err := s.deps.Store.QueryAudit(r.Context(), 1000)
+	rows, err := s.deps.Store.QueryAudit(r.Context(), 5000)
 	if err != nil {
 		mapDomainError(w, r, err)
 		return
 	}
 
-	items := make([]AuditEntryDTO, 0, len(rows))
+	filtered := make([]AuditEntryDTO, 0, len(rows))
 	for _, row := range rows {
 		if actionFilter != "" && row.Action != actionFilter {
 			continue
@@ -293,7 +292,7 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 		if outcomeFilter != "" && outcome != outcomeFilter && row.Outcome != outcomeFilter {
 			continue
 		}
-		items = append(items, AuditEntryDTO{
+		filtered = append(filtered, AuditEntryDTO{
 			Seq:         row.Seq,
 			Action:      row.Action,
 			Destination: row.Destination,
@@ -302,13 +301,13 @@ func (s *Server) handleListAudit(w http.ResponseWriter, r *http.Request) {
 			Reason:      reason,
 			CreatedAt:   row.At,
 		})
-		if len(items) >= limit {
-			break
-		}
 	}
+	items, nextCursor := paginateSlice(filtered, func(a AuditEntryDTO) string {
+		return strconv.FormatInt(a.Seq, 10)
+	}, r, 50, 100)
 	writeJSON(w, http.StatusOK, PaginatedResponse[AuditEntryDTO]{
 		Items:      items,
-		NextCursor: nil,
+		NextCursor: nextCursor,
 	})
 }
 
@@ -338,9 +337,10 @@ func (s *Server) handleListRunners(w http.ResponseWriter, r *http.Request) {
 			items = append(items, dto)
 		}
 	}
+	page, nextCursor := paginateSlice(items, func(ri RunnerInfoDTO) string { return ri.ID }, r, 50, 100)
 	writeJSON(w, http.StatusOK, PaginatedResponse[RunnerInfoDTO]{
-		Items:      items,
-		NextCursor: nil,
+		Items:      page,
+		NextCursor: nextCursor,
 	})
 }
 
@@ -394,23 +394,12 @@ func (s *Server) handleListEnvironments(w http.ResponseWriter, r *http.Request) 
 	}
 	items := make([]EnvironmentDTO, 0, len(envs))
 	for _, e := range envs {
-		items = append(items, EnvironmentDTO{
-			ID:            e.ID,
-			Runner:        e.Runner,
-			RunnerVersion: e.RunnerVersion,
-			Mode:          e.Mode,
-			AuthMode:      e.AuthMode,
-			Model:         e.Model,
-			Effort:        e.Effort,
-			Tools:         e.Tools,
-			SettingsHash:  e.SettingsHash,
-			AllowListHash: e.AllowListHash,
-			OS:            e.OS,
-		})
+		items = append(items, toEnvironmentDTO(e))
 	}
+	page, nextCursor := paginateSlice(items, func(e EnvironmentDTO) string { return e.ID }, r, 50, 100)
 	writeJSON(w, http.StatusOK, PaginatedResponse[EnvironmentDTO]{
-		Items:      items,
-		NextCursor: nil,
+		Items:      page,
+		NextCursor: nextCursor,
 	})
 }
 

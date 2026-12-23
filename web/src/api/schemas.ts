@@ -209,6 +209,17 @@ export const VersionFileDTOSchema = z
   .strict();
 export type VersionFileDTO = z.infer<typeof VersionFileDTOSchema>;
 
+export const FixSecurityFindingDTOSchema = z
+  .object({
+    severity: z.enum(["high", "medium", "low"]),
+    rule: z.string().min(1),
+    file: z.string().min(1),
+    line: z.number().int().min(0),
+    detail: z.string().min(1),
+  })
+  .strict();
+export type FixSecurityFindingDTO = z.infer<typeof FixSecurityFindingDTOSchema>;
+
 export const VersionDTOSchema = z
   .object({
     id: SHA256HexSchema,
@@ -218,6 +229,7 @@ export const VersionDTOSchema = z
     lineage: z.array(VersionLineageDTOSchema),
     floors: z.array(VersionFloorDTOSchema),
     files: z.array(VersionFileDTOSchema).optional(),
+    securityFindings: z.array(FixSecurityFindingDTOSchema).optional(),
     createdAt: RFC3339TimestampSchema,
   })
   .strict();
@@ -845,16 +857,7 @@ export const TextEditDTOSchema = z
     newText: z.string(),
   })
   .strict();
-
-export const FixSecurityFindingDTOSchema = z
-  .object({
-    severity: z.enum(["high", "medium", "low"]),
-    rule: z.string().min(1),
-    file: z.string().min(1),
-    line: z.number().int().min(0),
-    detail: z.string().min(1),
-  })
-  .strict();
+export type TextEditDTO = z.infer<typeof TextEditDTOSchema>;
 
 export const CandidateFixDTOSchema = z
   .object({
@@ -1299,6 +1302,7 @@ export const CatalogPluginDTOSchema = z
     version: z.string().min(1),
     description: z.string(),
     commitSha: z.string().regex(/^[0-9a-f]{40}$/),
+    localPath: z.string().optional(),
     trustTier: z.enum(["official-signed", "reviewed-local"]),
     extensionPoints: z.array(PluginExtensionPointSchema),
   })
@@ -1330,6 +1334,7 @@ export const WorkshopStepDTOSchema = z
     starterPrompt: z.string(),
     verifiedAnswer: z.string(),
     toolsRequested: z.array(z.string()),
+    hints: z.array(z.string()).optional(),
     status: z.enum(["not_started", "passed", "failed"]),
   })
   .strict();
@@ -1346,28 +1351,732 @@ export const WorkshopDTOSchema = z
   .strict();
 export type WorkshopDTO = z.infer<typeof WorkshopDTOSchema>;
 
+// ============================================================================
+// 11. Full CamelCase Domain DTOs (Wave B1 — 100% Parity with internal/api/dto.go)
+// ============================================================================
+
+export const EnvironmentDTOSchema = z
+  .object({
+    id: SHA256HexSchema,
+    runner: z.string().min(1),
+    runnerVersion: z.string(),
+    mode: z.string().min(1),
+    authMode: z.string().min(1),
+    model: z.string().min(1),
+    effort: z.string(),
+    tools: z.string(),
+    settingsHash: BlobHashOrEmptySchema,
+    allowListHash: BlobHashOrEmptySchema,
+    os: z.string().min(1),
+  })
+  .strict();
+export type EnvironmentDTO = z.infer<typeof EnvironmentDTOSchema>;
+
+export const GuideEntryDTOSchema = z
+  .object({
+    hash: SHA256HexSchema,
+    layer: z.string().min(1),
+    sourceUrl: z.string(),
+    fetchedAt: RFC3339TimestampSchema,
+    quote: z.string(),
+    textBlob: SHA256HexSchema,
+    text: z.string().optional(),
+  })
+  .strict();
+export type GuideEntryDTO = z.infer<typeof GuideEntryDTOSchema>;
+
+export const GuideSetDTOSchema = z
+  .object({
+    id: SHA256HexSchema,
+    targetModel: z.string().min(1),
+    entryHashes: z.array(SHA256HexSchema),
+  })
+  .strict();
+export type GuideSetDTO = z.infer<typeof GuideSetDTOSchema>;
+
+export const GuideComposeResponseDTOSchema = z
+  .object({
+    guideSet: GuideSetDTOSchema,
+    entries: z.array(GuideEntryDTOSchema),
+  })
+  .strict();
+export type GuideComposeResponseDTO = z.infer<typeof GuideComposeResponseDTOSchema>;
+
 export const ReviewFindingDTOSchema = z
   .object({
-    id: ULIDSchema,
-    layer: z.enum(["common", "vendor", "model"]),
-    severity: z.enum(["error", "warning", "info"]),
-    lineRef: z.string(),
+    reviewId: ULIDSchema,
+    seq: z.number().int().min(1),
+    file: z.string().optional(),
+    range: z.string(),
+    severity: z.enum(["error", "warning", "info", "hint"]),
+    entryHash: z.string().min(1),
+    layer: z.string().optional(),
+    sourceUrl: z.string().optional(),
+    quotedSpan: z.string().optional(),
+    uncited: z.boolean(),
+    uncitedReason: z.string().optional(),
     message: z.string(),
-    citation: z.string(),
-    candidateFix: z.string().optional(),
+    fixVersionId: SHA256HexSchema.nullable(),
+    candidateFixes: z.array(CandidateFixDTOSchema).optional(),
+    securityFindings: z.array(FixSecurityFindingDTOSchema).optional(),
   })
   .strict();
 export type ReviewFindingDTO = z.infer<typeof ReviewFindingDTOSchema>;
 
-export const AnalysisClaimDTOSchema = z
+export const ReviewDTOSchema = z
   .object({
     id: ULIDSchema,
-    statement: z.string(),
-    lens: z.string(),
-    model: z.string(),
-    status: z.enum(["hypothesis", "verified", "refuted"]),
-    linkedExperimentId: ULIDSchema.nullable(),
-    suggestedFix: z.string().optional(),
+    projectId: ULIDSchema,
+    versionId: SHA256HexSchema,
+    guideSetId: SHA256HexSchema,
+    model: z.string().min(1),
+    effort: z.string(),
+    lensVersion: z.string(),
+    outputBlob: BlobHashOrEmptySchema,
+    costUsd: z.number().min(0),
+    createdAt: RFC3339TimestampSchema,
+    summary: z.string(),
+    cached: z.boolean(),
+    effectiveClass: DataClassSchema,
+    auditId: z.string().optional(),
+    guideSet: GuideSetDTOSchema.optional(),
+    findings: z.array(ReviewFindingDTOSchema),
+    securityFindings: z.array(FixSecurityFindingDTOSchema),
+    uiCards: z.array(UICardDTOSchema).optional(),
   })
   .strict();
-export type AnalysisClaimDTO = z.infer<typeof AnalysisClaimDTOSchema>;
+export type ReviewDTO = z.infer<typeof ReviewDTOSchema>;
+
+export const LensInputSelectorDTOSchema = z
+  .object({
+    changeUnitKinds: z.array(z.string()).optional(),
+    changeUnitScopes: z.array(z.string()).optional(),
+    includeVerdicts: z.boolean().optional(),
+    includeCleanedTraces: z.boolean().optional(),
+    includeBehaviourEvents: z.boolean().optional(),
+    includeEnvFailures: z.boolean().optional(),
+    runStatuses: z.array(z.string()).optional(),
+    maxRuns: z.number().int().min(0).optional(),
+  })
+  .strict();
+export type LensInputSelectorDTO = z.infer<typeof LensInputSelectorDTOSchema>;
+
+export const LensDefinitionDTOSchema = z
+  .object({
+    name: z.string().min(1),
+    version: z.string().min(1),
+    question: z.string().min(1),
+    focusKinds: z.array(z.string()),
+    inputSelector: LensInputSelectorDTOSchema,
+    outputSchema: z.unknown(),
+  })
+  .strict();
+export type LensDefinitionDTO = z.infer<typeof LensDefinitionDTOSchema>;
+
+export const LensRecordDTOSchema = z
+  .object({
+    name: z.string().min(1),
+    version: z.string().min(1),
+    definitionBlob: SHA256HexSchema,
+  })
+  .strict();
+export type LensRecordDTO = z.infer<typeof LensRecordDTOSchema>;
+
+export const ClaimStatusSchema = z.enum(["hypothesis", "verified", "refuted"]);
+export type ClaimStatus = z.infer<typeof ClaimStatusSchema>;
+
+export const ClaimEventDTOSchema = z
+  .object({
+    id: ULIDSchema,
+    claimId: ULIDSchema,
+    status: ClaimStatusSchema,
+    followupExperimentId: ULIDSchema.nullable(),
+    ruleBlob: BlobHashOrEmptySchema,
+    at: RFC3339TimestampSchema,
+  })
+  .strict();
+export type ClaimEventDTO = z.infer<typeof ClaimEventDTOSchema>;
+
+export const ClaimDTOSchema = z
+  .object({
+    id: ULIDSchema,
+    analysisId: ULIDSchema,
+    experimentId: ULIDSchema,
+    text: z.string().min(1),
+    citedRuns: z.array(ULIDSchema),
+    status: ClaimStatusSchema,
+    followupExperimentId: ULIDSchema.nullable(),
+    effectiveClass: DataClassSchema,
+    lensId: z.string().optional(),
+    model: z.string().optional(),
+    latestEvent: ClaimEventDTOSchema.optional(),
+    events: z.array(ClaimEventDTOSchema),
+    createdAt: RFC3339TimestampSchema,
+  })
+  .strict();
+export type ClaimDTO = z.infer<typeof ClaimDTOSchema>;
+
+export const AnalysisDTOSchema = z
+  .object({
+    id: ULIDSchema,
+    experimentId: ULIDSchema,
+    lensId: z.string().min(1),
+    lensVersion: z.string().min(1),
+    model: z.string().min(1),
+    effort: z.string(),
+    inputsHash: BlobHashOrEmptySchema,
+    outputBlob: BlobHashOrEmptySchema,
+    costUsd: z.number().min(0),
+    createdAt: RFC3339TimestampSchema,
+    summary: z.string(),
+    output: z.unknown(),
+    claims: z.array(ClaimDTOSchema),
+    suggestedEdits: z.array(CandidateFixDTOSchema),
+    securityFindings: z.array(FixSecurityFindingDTOSchema),
+    uiCards: z.array(UICardDTOSchema).optional(),
+    effectiveClass: DataClassSchema,
+    redacted: z.boolean(),
+    auditId: z.string().optional(),
+  })
+  .strict();
+export type AnalysisDTO = z.infer<typeof AnalysisDTOSchema>;
+
+export const RuleEvidenceRecordDTOSchema = z
+  .object({
+    id: ULIDSchema,
+    pluginId: z.string().min(1),
+    pluginVersionRef: z.string().min(1),
+    ruleId: z.string().min(1),
+    experimentId: ULIDSchema,
+    claimId: ULIDSchema.nullable(),
+    supportedArm: z.enum(["A", "B"]),
+    direction: RuleEvidenceDirectionSchema,
+    createdAt: RFC3339TimestampSchema,
+  })
+  .strict();
+export type RuleEvidenceRecordDTO = z.infer<typeof RuleEvidenceRecordDTOSchema>;
+
+export const ExperimentCaseDTOSchema = z
+  .object({
+    experimentId: ULIDSchema,
+    caseId: SHA256HexSchema,
+    isTarget: z.boolean(),
+  })
+  .strict();
+export type ExperimentCaseDTO = z.infer<typeof ExperimentCaseDTOSchema>;
+
+export const ExperimentEventDTOSchema = z
+  .object({
+    id: ULIDSchema,
+    experimentId: ULIDSchema,
+    status: ExperimentStatusSchema,
+    costCap: z.number().min(0).nullable(),
+    reason: z.string(),
+    at: RFC3339TimestampSchema,
+  })
+  .strict();
+export type ExperimentEventDTO = z.infer<typeof ExperimentEventDTOSchema>;
+
+export const RunKindSchema = z.enum(["experiment", "exploratory", "tutorial"]);
+export type RunKind = z.infer<typeof RunKindSchema>;
+
+const RunSummaryBaseShape = {
+  id: ULIDSchema,
+  runKind: RunKindSchema,
+  experimentId: ULIDSchema.nullable(),
+  projectId: ULIDSchema.nullable(),
+  versionId: SHA256HexSchema.nullable(),
+  environmentId: SHA256HexSchema.nullable(),
+  caseId: SHA256HexSchema.nullable(),
+  scenarioId: SHA256HexSchema.nullable(),
+  arm: z.enum(["A", "B"]).nullable(),
+  repeat: z.number().int().min(0),
+  slot: z.number().int().min(0),
+  order: z.number().int().min(0),
+  status: RunStatusSchema,
+  envFailureReason: z.string(),
+  contextCaptureStatus: ContextCaptureStatusSchema,
+  systemPromptHash: BlobHashOrEmptySchema,
+  toolsHash: BlobHashOrEmptySchema,
+  answeredModels: z.array(z.string()),
+  costUsd: z.number().min(0),
+  costSource: z.string(),
+  tokensIn: z.number().int().min(0),
+  tokensOut: z.number().int().min(0),
+  durationMs: z.number().int().min(0),
+  startedAt: RFC3339TimestampSchema,
+};
+
+export const RunSummaryDTOSchema = z.object(RunSummaryBaseShape).strict();
+export type RunSummaryDTO = z.infer<typeof RunSummaryDTOSchema>;
+
+export const ExperimentDetailDTOSchema = z
+  .object({
+    experiment: ExperimentSummaryDTOSchema,
+    effectiveClass: DataClassSchema,
+    envFailures: z.number().int().min(0),
+    cases: z.array(ExperimentCaseDTOSchema),
+    events: z.array(ExperimentEventDTOSchema),
+    runs: z.array(RunSummaryDTOSchema),
+    verdicts: z.array(VerdictDTOSchema),
+    confoundWarnings: z.array(z.string()),
+  })
+  .strict();
+export type ExperimentDetailDTO = z.infer<typeof ExperimentDetailDTOSchema>;
+
+export const GraderResultDTOSchema = z
+  .object({
+    graderId: z.string().min(1),
+    result: z.enum(["pass", "fail", "error"]),
+    reason: z.string(),
+    judgeModel: z.string().optional(),
+    judgeEffort: z.string().optional(),
+  })
+  .strict();
+export type GraderResultDTO = z.infer<typeof GraderResultDTOSchema>;
+
+export const BehaviourEventDTOSchema = z
+  .object({
+    seq: z.number().int().min(0),
+    kind: z.string().min(1),
+    subject: z.string(),
+    detailHash: BlobHashOrEmptySchema,
+    isError: z.boolean(),
+  })
+  .strict();
+export type BehaviourEventDTO = z.infer<typeof BehaviourEventDTOSchema>;
+
+export const RunArtifactDTOSchema = z
+  .object({
+    kind: z.string().min(1),
+    path: z.string(),
+    blob: SHA256HexSchema,
+    sizeBytes: z.number().int().min(0),
+    contentType: z.string(),
+  })
+  .strict();
+export type RunArtifactDTO = z.infer<typeof RunArtifactDTOSchema>;
+
+export const RunDetailDTOSchema = z
+  .object({
+    ...RunSummaryBaseShape,
+    graderResults: z.array(GraderResultDTOSchema),
+    behaviourEvents: z.array(BehaviourEventDTOSchema),
+    artifacts: z.array(RunArtifactDTOSchema),
+  })
+  .strict();
+export type RunDetailDTO = z.infer<typeof RunDetailDTOSchema>;
+
+export const AlignedStepPairDTOSchema = z
+  .object({
+    index: z.number().int().min(0),
+    turnSeq: z.number().int().min(0),
+    armA: TraceStepDTOSchema.nullable().optional(),
+    armB: TraceStepDTOSchema.nullable().optional(),
+    matches: z.boolean(),
+    isDivergence: z.boolean(),
+    reason: z.string().optional(),
+  })
+  .strict();
+export type AlignedStepPairDTO = z.infer<typeof AlignedStepPairDTOSchema>;
+
+export const DivergenceReportDTOSchema = z
+  .object({
+    armARunId: ULIDSchema,
+    armBRunId: ULIDSchema,
+    hasDivergence: z.boolean(),
+    firstDivergenceTurn: z.number().int().min(0),
+    firstDivergenceStep: z.number().int().min(0),
+    armAAction: z.string(),
+    armBAction: z.string(),
+    linkedChangeUnitSeqs: z.array(z.number().int().min(1)),
+    alignedSteps: z.array(AlignedStepPairDTOSchema),
+  })
+  .strict();
+export type DivergenceReportDTO = z.infer<typeof DivergenceReportDTOSchema>;
+
+export const EstimateResultDTOSchema = z
+  .object({
+    totalRuns: z.number().int().min(0),
+    perRunEstimateUsd: z.number().min(0),
+    perPairEstimateUsd: z.number().min(0),
+    totalEstimateUsd: z.number().min(0),
+    estimateSource: z.string(),
+    historicalSampleCount: z.number().int().min(0),
+    environment: EnvironmentDTOSchema,
+    authModeConfound: z.boolean(),
+    authModeConfoundWarning: z.string().optional(),
+    recommendedRepeats: z.number().int().min(1),
+    powerAtRequestedRepeats: z.number().min(0).max(1),
+  })
+  .strict();
+export type EstimateResultDTO = z.infer<typeof EstimateResultDTOSchema>;
+
+export const PlaygroundRunResponseDTOSchema = z
+  .object({
+    ok: z.boolean(),
+    runId: ULIDSchema,
+    runKind: RunKindSchema,
+    status: RunStatusSchema,
+    envFailureReason: z.string(),
+    finalReply: z.string(),
+    costUsd: z.number().min(0),
+    tokensIn: z.number().int().min(0),
+    tokensOut: z.number().int().min(0),
+    durationMs: z.number().int().min(0),
+    contextCaptureStatus: ContextCaptureStatusSchema,
+    steps: z.array(TraceStepDTOSchema),
+  })
+  .strict();
+export type PlaygroundRunResponseDTO = z.infer<typeof PlaygroundRunResponseDTOSchema>;
+
+export const StructuralDiagnosticDTOSchema = z
+  .object({
+    file: z.string(),
+    line: z.number().int().min(0),
+    severity: z.string(),
+    code: z.string(),
+    message: z.string(),
+  })
+  .strict();
+export type StructuralDiagnosticDTO = z.infer<typeof StructuralDiagnosticDTOSchema>;
+
+export const ImportVersionResponseDTOSchema = z
+  .object({
+    version: VersionDTOSchema,
+    diagnostics: z.array(StructuralDiagnosticDTOSchema),
+    excludedPaths: z.array(z.string()),
+  })
+  .strict();
+export type ImportVersionResponseDTO = z.infer<typeof ImportVersionResponseDTOSchema>;
+
+export const PromptChangedResponseDTOSchema = z
+  .object({
+    ok: z.boolean(),
+    projectId: ULIDSchema,
+    file: z.string(),
+    diagnostics: z.array(DiagnosticDTOSchema),
+    uiCards: z.array(UICardDTOSchema),
+  })
+  .strict();
+export type PromptChangedResponseDTO = z.infer<typeof PromptChangedResponseDTOSchema>;
+
+export const ReleaseRecordDTOSchema = z
+  .object({
+    id: ULIDSchema,
+    projectId: ULIDSchema,
+    versionId: SHA256HexSchema,
+    targetFormat: z.string(),
+    repoUrl: z.string(),
+    gitRef: z.string(),
+    commitSha: z.string(),
+    provenanceBlob: BlobHashOrEmptySchema,
+    publishedAt: RFC3339TimestampSchema,
+  })
+  .strict();
+export type ReleaseRecordDTO = z.infer<typeof ReleaseRecordDTOSchema>;
+
+export const DeploymentSmokeTestDTOSchema = z
+  .object({
+    id: ULIDSchema,
+    releaseId: ULIDSchema,
+    clientName: z.string(),
+    clientVersion: z.string(),
+    priorState: z.string(),
+    undoCommand: z.string(),
+    status: z.string(),
+    logBlob: BlobHashOrEmptySchema,
+    testedAt: RFC3339TimestampSchema,
+  })
+  .strict();
+export type DeploymentSmokeTestDTO = z.infer<typeof DeploymentSmokeTestDTOSchema>;
+
+export const LiveClientStatusDTOSchema = z
+  .object({
+    clientName: z.string(),
+    clientVersion: z.string(),
+    targetFormat: z.string(),
+    targetDir: z.string(),
+    installed: z.boolean(),
+    installedName: z.string().optional(),
+    installedVersion: z.string().optional(),
+    installedDigest: z.string().optional(),
+    files: z.array(z.string()),
+    readOnly: z.boolean(),
+  })
+  .strict();
+export type LiveClientStatusDTO = z.infer<typeof LiveClientStatusDTOSchema>;
+
+export const LiveClientPlanDTOSchema = z
+  .object({
+    clientName: z.string().min(1),
+    targetFormat: z.string().min(1),
+    targetDir: z.string().min(1),
+    priorState: z.string(),
+    installCommand: z.string().min(1),
+    undoCommand: z.string().min(1),
+    backupDir: z.string().optional(),
+  })
+  .strict();
+export type LiveClientPlanDTO = z.infer<typeof LiveClientPlanDTOSchema>;
+
+export const PackageReportDTOSchema = z
+  .object({
+    versionId: SHA256HexSchema,
+    targetFormat: z.string(),
+    skillName: z.string(),
+    semVer: z.string(),
+    outDir: z.string(),
+    isRemotePath: z.boolean(),
+    remoteReason: z.string(),
+    effectiveClass: DataClassSchema,
+    redacted: z.boolean(),
+    auditId: z.string(),
+    packageDigest: z.string(),
+    files: z.array(
+      z
+        .object({
+          path: z.string(),
+          mode: z.string(),
+          sha256: z.string(),
+          size: z.number().int().min(0),
+        })
+        .strict(),
+    ),
+    validation: z
+      .object({
+        valid: z.boolean(),
+        targetFormat: z.string(),
+        validator: z.string(),
+        usedCli: z.boolean(),
+        issues: z
+          .array(
+            z
+              .object({
+                code: z.string(),
+                path: z.string().optional(),
+                severity: z.string(),
+                message: z.string(),
+              })
+              .strict(),
+          )
+          .nullable(),
+      })
+      .strict(),
+  })
+  .strict();
+export type PackageReportDTO = z.infer<typeof PackageReportDTOSchema>;
+
+export const TutorialProgressDTOSchema = z
+  .object({
+    id: ULIDSchema,
+    workshopId: z.string(),
+    stepId: z.string(),
+    versionId: z.string(),
+    runId: z.string(),
+    status: z.string(),
+    recordedAt: RFC3339TimestampSchema,
+  })
+  .strict();
+export type TutorialProgressDTO = z.infer<typeof TutorialProgressDTOSchema>;
+
+export const CaseCheckResultDTOSchema = z
+  .object({
+    caseId: z.string(),
+    runId: z.string(),
+    runKind: z.string(),
+    status: z.string(),
+    passed: z.boolean(),
+    finalReply: z.string(),
+    graderResults: z.array(GraderResultDTOSchema),
+    costUsd: z.number().min(0),
+    feedback: z.array(z.string()),
+  })
+  .strict();
+export type CaseCheckResultDTO = z.infer<typeof CaseCheckResultDTOSchema>;
+
+export const StepCheckResultDTOSchema = z
+  .object({
+    workshopId: z.string(),
+    stepId: z.string(),
+    versionId: z.string(),
+    status: z.string(),
+    passed: z.boolean(),
+    progress: TutorialProgressDTOSchema,
+    diagnostics: z.array(StructuralDiagnosticDTOSchema),
+    caseResults: z.array(CaseCheckResultDTOSchema),
+    feedback: z.array(z.string()),
+    totalCostUsd: z.number().min(0),
+    answerDiff: z.unknown().optional(),
+  })
+  .strict();
+export type StepCheckResultDTO = z.infer<typeof StepCheckResultDTOSchema>;
+
+export const BackupManifestDTOSchema = z
+  .object({
+    version: z.number().int().min(1),
+    createdAt: RFC3339TimestampSchema,
+    incremental: z.boolean(),
+    tableCounts: z.record(z.number().int().min(0)),
+    blobHashes: z.array(SHA256HexSchema),
+    includedBlobHashes: z.array(SHA256HexSchema),
+    skippedBlobHashes: z.array(SHA256HexSchema),
+    maxDataClass: DataClassSchema,
+  })
+  .strict();
+export type BackupManifestDTO = z.infer<typeof BackupManifestDTOSchema>;
+
+export const BackupSummaryDTOSchema = z
+  .object({
+    backupId: ULIDSchema,
+    archivePath: z.string().optional(),
+    archiveSha256: SHA256HexSchema,
+    archiveSizeBytes: z.number().int().min(0),
+    manifest: BackupManifestDTOSchema,
+    manifestHash: SHA256HexSchema,
+    destKind: z.string().min(1),
+    isRemote: z.boolean(),
+    remoteReason: z.string(),
+    createdNewIdentity: z.boolean(),
+    createdNewKey: z.boolean(),
+    recipientPublicKey: z.string(),
+    storageRemoteRef: z.string().optional(),
+    driveFileId: z.string().optional(),
+    auditId: z.string().optional(),
+    verified: z.boolean(),
+  })
+  .strict();
+export type BackupSummaryDTO = z.infer<typeof BackupSummaryDTOSchema>;
+
+export const BackupRunResponseDTOSchema = z
+  .object({
+    ok: z.boolean(),
+    jobId: ULIDSchema,
+    summary: BackupSummaryDTOSchema,
+    recoveryCodeOnce: z.string().optional(),
+  })
+  .strict();
+export type BackupRunResponseDTO = z.infer<typeof BackupRunResponseDTOSchema>;
+
+export const BackupConfigDTOSchema = z
+  .object({
+    targetPath: z.string(),
+    useDrive: z.boolean(),
+    driveFolderId: z.string().optional(),
+    intervalMinutes: z.number().int().min(0),
+    remoteActive: z.boolean(),
+  })
+  .strict();
+export type BackupConfigDTO = z.infer<typeof BackupConfigDTOSchema>;
+
+export const VerifyReportDTOSchema = z
+  .object({
+    verified: z.boolean(),
+    archivePath: z.string(),
+    manifest: BackupManifestDTOSchema,
+    manifestHash: SHA256HexSchema,
+    tableCounts: z.record(z.number().int().min(0)),
+    blobsVerified: z.number().int().min(0),
+    baseBlobsVerified: z.number().int().min(0),
+    skippedBlobsUnchecked: z.number().int().min(0),
+    totalBytesRead: z.number().int().min(0),
+    integrityCheckOk: z.boolean(),
+  })
+  .strict();
+export type VerifyReportDTO = z.infer<typeof VerifyReportDTOSchema>;
+
+export const RestoreResultDTOSchema = z
+  .object({
+    restored: z.boolean(),
+    targetDataDir: z.string(),
+    dbPath: z.string(),
+    blobsDir: z.string(),
+    archivePath: z.string(),
+    manifest: BackupManifestDTOSchema,
+    manifestHash: SHA256HexSchema,
+    tableCounts: z.record(z.number().int().min(0)),
+    blobsRestored: z.number().int().min(0),
+    baseBlobsCopied: z.number().int().min(0),
+    totalBytesRead: z.number().int().min(0),
+    integrityCheckOk: z.boolean(),
+  })
+  .strict();
+export type RestoreResultDTO = z.infer<typeof RestoreResultDTOSchema>;
+
+export const SyncConfigDTOSchema = z
+  .object({
+    s3Endpoint: z.string(),
+    s3Bucket: z.string(),
+    s3Region: z.string().optional(),
+  })
+  .strict();
+export type SyncConfigDTO = z.infer<typeof SyncConfigDTOSchema>;
+
+export const SyncReportDTOSchema = z
+  .object({
+    rlsVerified: z.boolean(),
+    tablesChecked: z.number().int().min(0),
+    rowsPushed: z.number().int().min(0),
+    blobsPushed: z.number().int().min(0),
+    redactedRowsPushed: z.number().int().min(0),
+    redactedBlobsPushed: z.number().int().min(0),
+    rowsPulled: z.number().int().min(0),
+    blobsPulled: z.number().int().min(0),
+    skippedLocalOnly: z.number().int().min(0),
+    skippedRedactedPull: z.number().int().min(0),
+    pushedByTable: z.record(z.number().int().min(0)),
+    pulledByTable: z.record(z.number().int().min(0)),
+  })
+  .strict();
+export type SyncReportDTO = z.infer<typeof SyncReportDTOSchema>;
+
+// ============================================================================
+// 12. Composite Golden Fixture Schemas (api/schema/fixtures/*.json)
+// ============================================================================
+
+export const ProjectsVersionsFixtureSchema = z
+  .object({
+    projects: makePaginatedSchema(ProjectDTOSchema),
+    versions: makePaginatedSchema(VersionDTOSchema),
+    versionDetail: VersionDTOSchema,
+    cases: makePaginatedSchema(CaseDTOSchema),
+    scenarios: makePaginatedSchema(ScenarioDTOSchema),
+    experiments: makePaginatedSchema(ExperimentSummaryDTOSchema),
+    experimentDetail: ExperimentDetailDTOSchema,
+    runDetail: RunDetailDTOSchema,
+    historySearch: makePaginatedSchema(HistorySearchItemDTOSchema),
+  })
+  .strict();
+export type ProjectsVersionsFixture = z.infer<typeof ProjectsVersionsFixtureSchema>;
+
+export const ReviewAndClaimsFixtureSchema = z
+  .object({
+    guides: makePaginatedSchema(GuideEntryDTOSchema),
+    guideSet: GuideSetDTOSchema,
+    review: ReviewDTOSchema,
+    claims: makePaginatedSchema(ClaimDTOSchema),
+    claimEvent: ClaimEventDTOSchema,
+    analysis: AnalysisDTOSchema,
+  })
+  .strict();
+export type ReviewAndClaimsFixture = z.infer<typeof ReviewAndClaimsFixtureSchema>;
+
+export const SystemAndPluginsFixtureSchema = z
+  .object({
+    wsTicket: WSTicketResponseSchema,
+    runners: makePaginatedSchema(RunnerInfoDTOSchema),
+    secretsStatus: SecretsStatusResponseSchema,
+    audit: makePaginatedSchema(AuditEntryDTOSchema),
+    environments: makePaginatedSchema(EnvironmentDTOSchema),
+    installedPlugins: makePaginatedSchema(InstalledPluginDTOSchema),
+    catalogPlugins: makePaginatedSchema(CatalogPluginDTOSchema),
+    releases: makePaginatedSchema(ReleaseDTOSchema),
+    workshops: makePaginatedSchema(WorkshopDTOSchema),
+    liveClientPlan: LiveClientPlanDTOSchema,
+    backupRun: BackupRunResponseDTOSchema,
+  })
+  .strict();
+export type SystemAndPluginsFixture = z.infer<typeof SystemAndPluginsFixtureSchema>;
+
+export const WSClientMessagesFixtureSchema = z.array(WSClientMessageSchema);
+export type WSClientMessagesFixture = z.infer<typeof WSClientMessagesFixtureSchema>;

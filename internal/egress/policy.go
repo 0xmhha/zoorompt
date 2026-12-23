@@ -233,9 +233,9 @@ func Evaluate(req Request) EvalResult {
 		}
 		// Row 13: RLS disabled on >= 1 table -> DENY all classes.
 		if !req.CloudRLSAllEnabled {
-			return EvalResult{Row: 13, Decision: DecisionDeny, Code: CodeEgressDenied, Rule: "02-design.md#15", Reason: "cloud sync denied: RLS not enabled on all 38 synced tables"}
+			return EvalResult{Row: 13, Decision: DecisionDeny, Code: CodeEgressDenied, Rule: "02-design.md#15", Reason: "cloud sync denied: RLS not enabled on all 39 synced tables"}
 		}
-		// Row 12: RLS active on all 38 tables -> shareable: ALLOW, redacted: REDACT_OR_FAIL_CLOSED, local-only: DENY.
+		// Row 12: RLS active on all 39 tables -> shareable: ALLOW, redacted: REDACT_OR_FAIL_CLOSED, local-only: DENY.
 		switch req.DataClass {
 		case store.ClassShareable:
 			return EvalResult{Row: 12, Decision: DecisionAllow, Code: CodeOK, Rule: "D-07,D-10c,D-12", Reason: "cloud sync allowed for shareable"}
@@ -393,11 +393,15 @@ type Redactor interface {
 }
 
 // Gate enforces Evaluate(), fail-closed D-12 redaction, INF-15 secret scanning,
-// D-10d loopback HTTP isolation, and mandatory audit logging on every call.
+// D-10d loopback HTTP isolation, mandatory audit logging, and optional security alert hooks on every call.
 type Gate struct {
 	Audit          AuditRecorder
 	Redactor       Redactor
 	LoopbackClient *http.Client
+	// AlertSink is an optional callback (e.g. WebSocket security.alert publisher per 05-api-contract.md §5)
+	// invoked whenever an outbound request is denied, blocked by INF-15 secret scan, fails closed on
+	// D-12 redaction, or violates D-10d loopback isolation. Messages NEVER include raw secret bytes (N-08).
+	AlertSink func(code, message string, auditSeq int64)
 }
 
 // NewGate constructs an egress Gate wired to an AuditRecorder, optional Redactor, and loopback client.
@@ -409,16 +413,18 @@ func NewGate(audit AuditRecorder, redactor Redactor, resolver LoopbackResolver) 
 	}
 }
 
-// PreparedTransfer holds the approved (and possibly redacted) bytes plus the recorded audit entry ID.
+// PreparedTransfer holds the approved (and possibly redacted) bytes plus the recorded audit entry metadata.
 type PreparedTransfer struct {
 	Eval     EvalResult
 	Payload  []byte
 	Redacted bool
 	AuditID  string
+	AuditSeq int64
 }
 
 // Prepare evaluates policy, enforces consent, runs fail-closed redaction when required (D-12),
 // scans outbound plaintext for live secrets (INF-15), and ALWAYS appends a machine-local audit row (N-01).
+// Any denial invokes AlertSink (when non-nil) without ever leaking secret content.
 func (g *Gate) Prepare(ctx context.Context, req Request, payload []byte) (PreparedTransfer, error) {
 	ev := Evaluate(req)
 	out := payload
@@ -426,27 +432,31 @@ func (g *Gate) Prepare(ctx context.Context, req Request, payload []byte) (Prepar
 
 	switch ev.Decision {
 	case DecisionDeny:
-		auditID := g.recordAudit(ctx, req, "deny:"+ev.Code)
+		auditID, auditSeq := g.recordAudit(ctx, req, "deny:"+ev.Code)
+		g.emitAlert(ev.Code, fmt.Sprintf("egress denied (%s): %s", ev.Code, ev.Reason), auditSeq)
 		if ev.Code == CodeShareableOnlyRequired {
-			return PreparedTransfer{Eval: ev, AuditID: auditID}, fmt.Errorf("%w: %s", ErrShareableOnlyRequired, ev.Reason)
+			return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w: %s", ErrShareableOnlyRequired, ev.Reason)
 		}
-		return PreparedTransfer{Eval: ev, AuditID: auditID}, fmt.Errorf("%w (%s): %s", ErrEgressDenied, ev.Code, ev.Reason)
+		return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w (%s): %s", ErrEgressDenied, ev.Code, ev.Reason)
 
 	case DecisionAllowConsent:
 		if !req.AuthorConfirmedConsent {
-			auditID := g.recordAudit(ctx, req, "deny:"+CodeConsentRequired)
-			return PreparedTransfer{Eval: ev, AuditID: auditID}, fmt.Errorf("%w: %s", ErrConsentRequired, ev.Reason)
+			auditID, auditSeq := g.recordAudit(ctx, req, "deny:"+CodeConsentRequired)
+			g.emitAlert(CodeConsentRequired, fmt.Sprintf("explicit author confirmation required (%s): %s", CodeConsentRequired, ev.Reason), auditSeq)
+			return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w: %s", ErrConsentRequired, ev.Reason)
 		}
 
 	case DecisionRedactOrFailClosed:
 		if g.Redactor == nil {
-			auditID := g.recordAudit(ctx, req, "deny:"+CodeRedactionFailed+":no_redactor")
-			return PreparedTransfer{Eval: ev, AuditID: auditID}, fmt.Errorf("%w: no local redactor plugin configured", ErrRedactionFailed)
+			auditID, auditSeq := g.recordAudit(ctx, req, "deny:"+CodeRedactionFailed+":no_redactor")
+			g.emitAlert(CodeRedactionFailed, "redaction failed (fail-closed, D-12): no local redactor plugin configured", auditSeq)
+			return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w: no local redactor plugin configured", ErrRedactionFailed)
 		}
 		redactedBytes, err := g.Redactor.Redact(ctx, req.ContentType, payload)
 		if err != nil {
-			auditID := g.recordAudit(ctx, req, "deny:"+CodeRedactionFailed)
-			return PreparedTransfer{Eval: ev, AuditID: auditID}, fmt.Errorf("%w: %v", ErrRedactionFailed, err)
+			auditID, auditSeq := g.recordAudit(ctx, req, "deny:"+CodeRedactionFailed)
+			g.emitAlert(CodeRedactionFailed, "redaction failed (fail-closed, D-12): local redactor rejected payload", auditSeq)
+			return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w: %v", ErrRedactionFailed, err)
 		}
 		out = redactedBytes
 		redacted = true
@@ -455,16 +465,18 @@ func (g *Gate) Prepare(ctx context.Context, req Request, payload []byte) (Prepar
 		// Permitted; proceed to INF-15 secret scan.
 
 	default:
-		auditID := g.recordAudit(ctx, req, "deny:unknown_decision")
-		return PreparedTransfer{Eval: ev, AuditID: auditID}, fmt.Errorf("%w: unexpected decision %q", ErrEgressDenied, ev.Decision)
+		auditID, auditSeq := g.recordAudit(ctx, req, "deny:unknown_decision")
+		g.emitAlert(CodeEgressDenied, fmt.Sprintf("egress denied: unexpected decision %q", ev.Decision), auditSeq)
+		return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w: unexpected decision %q", ErrEgressDenied, ev.Decision)
 	}
 
 	// INF-15: deterministic pre-flight scan for live credential patterns on non-encrypted payloads.
 	if !req.IsEncryptedArchive && !req.SkipSecretScan && len(out) > 0 {
 		if findings := ScanSecrets(out); len(findings) > 0 {
 			ruleIDs := uniqueRuleIDs(findings)
-			auditID := g.recordAudit(ctx, req, "deny:"+CodeSecretDetected+":"+strings.Join(ruleIDs, ","))
-			return PreparedTransfer{Eval: ev, AuditID: auditID}, fmt.Errorf("%w: matched rules [%s]", ErrSecretDetected, strings.Join(ruleIDs, ", "))
+			auditID, auditSeq := g.recordAudit(ctx, req, "deny:"+CodeSecretDetected+":"+strings.Join(ruleIDs, ","))
+			g.emitAlert(CodeSecretDetected, fmt.Sprintf("potential live secret detected in outbound payload (INF-15): matched rules [%s]", strings.Join(ruleIDs, ", ")), auditSeq)
+			return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w: matched rules [%s]", ErrSecretDetected, strings.Join(ruleIDs, ", "))
 		}
 	}
 
@@ -474,17 +486,19 @@ func (g *Gate) Prepare(ctx context.Context, req Request, payload []byte) (Prepar
 	} else if ev.Decision == DecisionAllowConsent {
 		outcome = "allow_consent"
 	}
-	auditID := g.recordAudit(ctx, req, outcome+":"+ev.Rule)
+	auditID, auditSeq := g.recordAudit(ctx, req, outcome+":"+ev.Rule)
 	return PreparedTransfer{
 		Eval:     ev,
 		Payload:  out,
 		Redacted: redacted,
 		AuditID:  auditID,
+		AuditSeq: auditSeq,
 	}, nil
 }
 
 // DoLoopbackHTTP executes a loopback-only HTTP request (D-10d, RT-10) after egress policy checks.
-// Any non-loopback IP resolution or 3xx redirect is rejected and logged in the audit trail as Row 11.
+// Any non-loopback IP resolution or 3xx redirect is rejected, logged in the audit trail as Row 11,
+// and reported to AlertSink when configured.
 func (g *Gate) DoLoopbackHTTP(ctx context.Context, req Request, httpReq *http.Request) (*http.Response, error) {
 	req.DestKind = DestLoopbackModel
 	if httpReq == nil || httpReq.URL == nil {
@@ -510,17 +524,29 @@ func (g *Gate) DoLoopbackHTTP(ctx context.Context, req Request, httpReq *http.Re
 	resp, err := client.Do(httpReq.WithContext(ctx))
 	if err != nil {
 		if errors.Is(err, ErrNonLoopbackAddress) || errors.Is(err, ErrRedirectRefused) {
-			g.recordAudit(ctx, req, "deny:"+CodeLoopbackBypassDenied)
+			_, auditSeq := g.recordAudit(ctx, req, "deny:"+CodeLoopbackBypassDenied)
+			msg := "loopback request resolved to non-loopback address (D-10d)"
+			if errors.Is(err, ErrRedirectRefused) {
+				msg = "HTTP redirect refused on loopback client (D-10d)"
+			}
+			g.emitAlert(CodeLoopbackBypassDenied, msg, auditSeq)
 		}
 		return nil, err
 	}
-	g.recordAudit(ctx, req, "allow:"+ev.Rule)
+	_, _ = g.recordAudit(ctx, req, "allow:"+ev.Rule)
 	return resp, nil
 }
 
-func (g *Gate) recordAudit(ctx context.Context, req Request, outcome string) string {
+func (g *Gate) emitAlert(code, message string, auditSeq int64) {
+	if g.AlertSink == nil {
+		return
+	}
+	g.AlertSink(code, message, auditSeq)
+}
+
+func (g *Gate) recordAudit(ctx context.Context, req Request, outcome string) (string, int64) {
 	if g.Audit == nil {
-		return ""
+		return "", 0
 	}
 	actor := req.Actor
 	if actor == "" {
@@ -539,9 +565,9 @@ func (g *Gate) recordAudit(ctx context.Context, req Request, outcome string) str
 		Outcome:     outcome,
 	})
 	if err != nil {
-		return ""
+		return "", 0
 	}
-	return entry.ID
+	return entry.ID, entry.Seq
 }
 
 func uniqueRuleIDs(findings []SecretFinding) []string {

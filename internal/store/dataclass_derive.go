@@ -334,11 +334,11 @@ func (s *Store) EffectiveRuleEvidenceClass(ctx context.Context, evidenceID strin
 
 // ReleaseCitations enumerates every object cited by a release's provenance or a tutorial step export (D-10f, F-43, F-46).
 type ReleaseCitations struct {
-	ExperimentIDs []string
-	ClaimIDs      []string
-	CaseIDs       []string
-	ScenarioIDs   []string
-	RunIDs        []string
+	ExperimentIDs []string `json:"experimentIds,omitempty"`
+	ClaimIDs      []string `json:"claimIds,omitempty"`
+	CaseIDs       []string `json:"caseIds,omitempty"`
+	ScenarioIDs   []string `json:"scenarioIds,omitempty"`
+	RunIDs        []string `json:"runIds,omitempty"`
 }
 
 // EffectiveReleaseClass computes max(project.data_class, EffectiveVersionClass(versionID),
