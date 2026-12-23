@@ -9,12 +9,16 @@ on:
 permissions:
   contents: read
 
+env:
+  # Repository uses Git SHA-256 object format (64-hex commit IDs).
+  GIT_DEFAULT_HASH: sha256
+
 jobs:
   go-macos:
     name: Pure-Go macOS Build, Vet & Race Tests (N-06)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: actions/setup-go@v5
         with:
@@ -58,7 +62,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Apply Postgres migrations and verify 40 tables, 39 RLS tables, and 40 append-only triggers
         env:
@@ -101,7 +105,7 @@ jobs:
     name: Web UI Typecheck, Zod Contract Tests & Embed Parity (D-11)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - uses: actions/setup-node@v4
         with:
