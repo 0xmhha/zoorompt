@@ -1257,6 +1257,13 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"Antigrav
 			t.Errorf("expected Antigravity multi-turn flag %q in %q", flag, mtArgs)
 		}
 	}
+	agyStdin := string(buildAntigravityStreamJSONInput(agyMTPrep.Spec.ScenarioTurns))
+	if !strings.Contains(agyStdin, `"event":"user"`) || !strings.Contains(agyStdin, `"content":"Turn 1"`) || !strings.Contains(agyStdin, `"content":"Turn 2"`) {
+		t.Fatalf("expected agy 1.6.3 event:user stream-json stdin, got:\n%s", agyStdin)
+	}
+	if strings.Contains(agyStdin, `"type":"user"`) {
+		t.Fatalf("agy stream-json input must use event:user (not Claude type:user):\n%s", agyStdin)
+	}
 	if _, leaked := agyRes.WrittenFiles["private/secret.txt"]; leaked {
 		t.Fatalf("F-10 violation: Antigravity leaked private/secret.txt")
 	}

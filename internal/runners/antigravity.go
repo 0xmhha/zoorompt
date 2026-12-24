@@ -309,7 +309,7 @@ func (r *AntigravityRunner) Run(ctx context.Context, p Prepared, sink EventSink)
 
 	var stdinBytes []byte
 	if isMultiTurnScenario(p.Spec) {
-		stdinBytes = buildClaudeStreamJSONInput(p.Spec.ScenarioTurns)
+		stdinBytes = buildAntigravityStreamJSONInput(p.Spec.ScenarioTurns)
 	}
 
 	start := time.Now()
@@ -829,4 +829,26 @@ func wrapAntigravitySkillDir(srcDir, pluginDest, fallbackName string) ([]string,
 		}
 	}
 	return excluded, nil
+}
+
+// buildAntigravityStreamJSONInput formats multi-turn stdin frames using Antigravity CLI 1.6.3's
+// native `--input-format stream-json` NDJSON envelope:
+// {"event":"user","message":{"role":"user","content":"..."}}
+// (Claude Code uses {"type":"user",...}, which agy rejects with
+// `stream input message is missing the "event" field`).
+func buildAntigravityStreamJSONInput(turns []ScenarioTurn) []byte {
+	var buf bytes.Buffer
+	for _, t := range turns {
+		frame := map[string]any{
+			"event": "user",
+			"message": map[string]any{
+				"role":    "user",
+				"content": t.UserMessage,
+			},
+		}
+		b, _ := json.Marshal(frame)
+		buf.Write(b)
+		buf.WriteByte('\n')
+	}
+	return buf.Bytes()
 }
