@@ -856,3 +856,130 @@ func TestAppendOnlyZeroSQLUpdates(t *testing.T) {
 	// Ensure errors.Is sanity unused import check isn't needed.
 	_ = errors.New
 }
+
+// TestBearerOnlyBootstrapCodeMinting verifies POST /api/auth/bootstrap-code strictly requires
+// local Authorization: Bearer (from 0600 session.json) and rejects unauthenticated & cookie callers (D-18, RT-01).
+func TestBearerOnlyBootstrapCodeMinting(t *testing.T) {
+	dataDir := t.TempDir()
+	st, err := store.Open(dataDir)
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	defer st.Close()
+
+	sec := secrets.NewStore(secrets.NewMemoryKeychain(), "")
+	gate := egress.NewGate(st, nil, nil)
+	srv, err := NewServer(Dependencies{
+		Store:   st,
+		Gate:    gate,
+		Secrets: sec,
+		DataDir: dataDir,
+		CodeTTL: 30 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	ctx := context.Background()
+	addr, bootstrapURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() {
+		_ = srv.Close(context.Background())
+	}()
+	baseURL := "http://" + addr
+	code := extractBootstrapCode(t, bootstrapURL)
+
+	// 1. Unauthenticated caller -> 401 AUTH_REQUIRED.
+	reqUnauth, _ := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/auth/bootstrap-code", http.NoBody)
+	reqUnauth.Header.Set("Sec-Fetch-Site", "same-origin")
+	respUnauth, err := http.DefaultClient.Do(reqUnauth)
+	if err != nil {
+		t.Fatalf("unauth mint request: %v", err)
+	}
+	_ = respUnauth.Body.Close()
+	if respUnauth.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth mint status = %d, want 401", respUnauth.StatusCode)
+	}
+
+	// 2. Exchange initial code for HttpOnly cookie, then attempt to mint with cookie -> 403 FORBIDDEN.
+	exBody := strings.NewReader(`{"code":"` + code + `"}`)
+	reqEx, _ := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/auth/exchange", exBody)
+	reqEx.Header.Set("Content-Type", "application/json")
+	reqEx.Header.Set("Origin", baseURL)
+	reqEx.Header.Set("Sec-Fetch-Site", "same-origin")
+	respEx, err := http.DefaultClient.Do(reqEx)
+	if err != nil {
+		t.Fatalf("exchange initial code: %v", err)
+	}
+	cookies := respEx.Cookies()
+	_ = respEx.Body.Close()
+	if respEx.StatusCode != http.StatusOK || len(cookies) == 0 {
+		t.Fatalf("expected 200 + session cookie on exchange, got %d cookies=%d", respEx.StatusCode, len(cookies))
+	}
+
+	reqCookie, _ := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/auth/bootstrap-code", http.NoBody)
+	reqCookie.Header.Set("Origin", baseURL)
+	reqCookie.Header.Set("Sec-Fetch-Site", "same-origin")
+	for _, c := range cookies {
+		reqCookie.AddCookie(c)
+	}
+	respCookie, err := http.DefaultClient.Do(reqCookie)
+	if err != nil {
+		t.Fatalf("cookie mint request: %v", err)
+	}
+	_ = respCookie.Body.Close()
+	if respCookie.StatusCode != http.StatusForbidden {
+		t.Fatalf("cookie mint status = %d, want 403 (only local Bearer may mint codes)", respCookie.StatusCode)
+	}
+
+	// 3. Valid Bearer token from 0600 session.json -> 200 + fresh single-use code that exchanges cleanly.
+	reqBearer, _ := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/auth/bootstrap-code", http.NoBody)
+	reqBearer.Header.Set("Authorization", "Bearer "+srv.SessionToken())
+	respBearer, err := http.DefaultClient.Do(reqBearer)
+	if err != nil {
+		t.Fatalf("bearer mint request: %v", err)
+	}
+	defer respBearer.Body.Close()
+	if respBearer.StatusCode != http.StatusOK {
+		t.Fatalf("bearer mint status = %d, want 200", respBearer.StatusCode)
+	}
+	var minted struct {
+		BootstrapURL     string `json:"bootstrapUrl"`
+		Code             string `json:"code"`
+		ExpiresInSeconds int    `json:"expiresInSeconds"`
+	}
+	if err := json.NewDecoder(respBearer.Body).Decode(&minted); err != nil {
+		t.Fatalf("decode minted code: %v", err)
+	}
+	if !strings.HasPrefix(minted.BootstrapURL, baseURL+"/#code=") || len(minted.Code) < 32 || minted.ExpiresInSeconds <= 0 {
+		t.Fatalf("unexpected minted payload: %+v", minted)
+	}
+
+	// Freshly minted code exchanges once and fails on replay.
+	reqEx2, _ := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/auth/exchange", strings.NewReader(`{"code":"`+minted.Code+`"}`))
+	reqEx2.Header.Set("Content-Type", "application/json")
+	reqEx2.Header.Set("Origin", baseURL)
+	reqEx2.Header.Set("Sec-Fetch-Site", "same-origin")
+	respEx2, err := http.DefaultClient.Do(reqEx2)
+	if err != nil {
+		t.Fatalf("exchange minted code: %v", err)
+	}
+	_ = respEx2.Body.Close()
+	if respEx2.StatusCode != http.StatusOK {
+		t.Fatalf("minted code exchange status = %d, want 200", respEx2.StatusCode)
+	}
+
+	reqReplay, _ := http.NewRequestWithContext(ctx, http.MethodPost, baseURL+"/api/auth/exchange", strings.NewReader(`{"code":"`+minted.Code+`"}`))
+	reqReplay.Header.Set("Content-Type", "application/json")
+	reqReplay.Header.Set("Origin", baseURL)
+	reqReplay.Header.Set("Sec-Fetch-Site", "same-origin")
+	respReplay, err := http.DefaultClient.Do(reqReplay)
+	if err != nil {
+		t.Fatalf("replay minted code: %v", err)
+	}
+	_ = respReplay.Body.Close()
+	if respReplay.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("replayed minted code status = %d, want 401", respReplay.StatusCode)
+	}
+}

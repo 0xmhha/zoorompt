@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/0xmhha/zoorompt/internal/api"
 	"github.com/0xmhha/zoorompt/internal/diff"
 	"github.com/0xmhha/zoorompt/internal/egress"
 	"github.com/0xmhha/zoorompt/internal/osx"
@@ -69,6 +71,8 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case "serve":
 		return runServe(args[1:], stdout, stderr)
+	case "open":
+		return runOpen(args[1:], stdout, stderr)
 	case "import":
 		return runImport(args[1:], stdout, stderr)
 	case "case":
@@ -113,8 +117,10 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "zoorompt — local-first prompt engineering debugger & workbench")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  zoorompt serve [--data-dir PATH] [--concurrency N] [--no-browser] [--offline] [--catalog PATH]")
+	fmt.Fprintln(w, "  zoorompt serve [--data-dir PATH] [--concurrency N] [--browser APP] [--no-browser] [--offline] [--catalog PATH]")
 	fmt.Fprintln(w, "                                                                     Launch 127.0.0.1 API + embedded Web UI")
+	fmt.Fprintln(w, "  zoorompt open [--data-dir PATH] [--browser APP] [--no-browser] [--json]")
+	fmt.Fprintln(w, "                                                                     Open/print fresh single-use #code URL for running serve")
 	fmt.Fprintln(w, "  zoorompt import --project NAME --path PATH [--class CLASS]         Import prompt/skill version (F-01, F-37)")
 	fmt.Fprintln(w, "  zoorompt case create --project ID --name NAME (--message TEXT | --eval-dir PATH)")
 	fmt.Fprintln(w, "                                                                     Create test case or import eval suite (F-04)")
@@ -144,6 +150,7 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 	defaultDir, _ := osx.DefaultDataDir()
 	dataDir := fs.String("data-dir", defaultDir, "Path to zoorompt data directory")
 	concurrency := fs.Int("concurrency", 2, "Maximum concurrent isolated execution slots")
+	browserApp := fs.String("browser", "", "Optional macOS browser app name for auto-open (e.g. 'Google Chrome')")
 	noBrowser := fs.Bool("no-browser", false, "Do not automatically open the system browser")
 	offlineMode := fs.Bool("offline", false, "Start in offline mode (INF-14)")
 	catalogPath := fs.String("catalog", "", "Optional path to commit-pinned plugin catalog JSON (F-41)")
@@ -178,19 +185,137 @@ func runServe(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "zoorompt %s listening on http://%s\n", Version, addr)
+	fmt.Fprintf(stdout, "zoorompt %s listening on %s\n", Version, addr)
 	fmt.Fprintf(stdout, "Bootstrap URL (single-use, 30s TTL): %s\n", bootstrapURL)
+	if !*noBrowser {
+		fmt.Fprintln(stdout, "Tip: Auto-opening browser consumes the first #code (D-18). To open in ANOTHER browser, press Enter here to print a fresh copyable URL (or run 'zoorompt open --no-browser' / 'zoorompt open --browser \"Google Chrome\"').")
+	} else {
+		fmt.Fprintln(stdout, "Tip: Paste the Bootstrap URL above into any browser within 30s (D-18). Press Enter here anytime for a fresh copyable URL, or run 'zoorompt open'.")
+	}
 	if len(rt.Cleaned) > 0 {
 		fmt.Fprintf(stdout, "Cleaned %d orphaned run slot(s) unread (INF-04).\n", len(rt.Cleaned))
 	}
-	if !*noBrowser && runtime.GOOS == "darwin" {
-		if openBin, err := exec.LookPath("open"); err == nil {
-			_ = exec.Command(openBin, bootstrapURL).Start()
-		}
+	launchBrowserURL(bootstrapURL, *browserApp, *noBrowser)
+
+	// When attached to an interactive terminal, pressing Enter mints a fresh single-use 30s bootstrap URL
+	// WITHOUT auto-opening the default browser so the user can copy/paste it into any browser (D-18).
+	// Typing 'o' + Enter opens the freshly minted URL in the configured browser.
+	if isInteractiveTTY(os.Stdin) {
+		go func() {
+			scanner := bufio.NewScanner(os.Stdin)
+			for scanner.Scan() {
+				if ctx.Err() != nil {
+					return
+				}
+				line := strings.ToLower(strings.TrimSpace(scanner.Text()))
+				freshCode := rt.Server.NewBootstrapCode()
+				freshURL := fmt.Sprintf("http://%s/#code=%s", addr, freshCode)
+				if line == "o" || line == "open" {
+					fmt.Fprintf(stdout, "Fresh Bootstrap URL (single-use, 30s TTL, opening browser): %s\n", freshURL)
+					launchBrowserURL(freshURL, *browserApp, false)
+				} else {
+					fmt.Fprintf(stdout, "Fresh Bootstrap URL (single-use, 30s TTL, paste into any browser): %s\n", freshURL)
+				}
+			}
+		}()
 	}
 
 	<-ctx.Done()
 	fmt.Fprintln(stdout, "\nShutting down zoorompt cleanly...")
+	return 0
+}
+
+func launchBrowserURL(targetURL, browserApp string, noBrowser bool) {
+	if noBrowser || runtime.GOOS != "darwin" {
+		return
+	}
+	openBin, err := exec.LookPath("open")
+	if err != nil {
+		return
+	}
+	if app := strings.TrimSpace(browserApp); app != "" {
+		_ = exec.Command(openBin, "-a", app, targetURL).Start()
+		return
+	}
+	_ = exec.Command(openBin, targetURL).Start()
+}
+
+func isInteractiveTTY(f *os.File) bool {
+	if f == nil {
+		return false
+	}
+	info, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return (info.Mode() & os.ModeCharDevice) != 0
+}
+
+func runOpen(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("open", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	defaultDir, _ := osx.DefaultDataDir()
+	dataDir := fs.String("data-dir", defaultDir, "Path to zoorompt data directory")
+	browserApp := fs.String("browser", "", "Optional macOS browser app name (e.g. 'Google Chrome', 'Safari', 'Arc')")
+	noBrowser := fs.Bool("no-browser", false, "Print fresh Bootstrap URL without opening browser")
+	asJSON := fs.Bool("json", false, "Emit JSON output")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	sessPath := filepath.Join(*dataDir, "session.json")
+	raw, err := os.ReadFile(sessPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "zoorompt open: no active local session found at %s (is 'zoorompt serve' running?): %v\n", sessPath, err)
+		return 1
+	}
+	var sf api.SessionFile
+	if err := json.Unmarshal(raw, &sf); err != nil || sf.Port <= 0 || strings.TrimSpace(sf.Token) == "" {
+		fmt.Fprintf(stderr, "zoorompt open: invalid session file at %s\n", sessPath)
+		return 1
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	client := egress.NewLoopbackHTTPClient(5*time.Second, nil)
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/api/auth/bootstrap-code", sf.Port)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, http.NoBody)
+	if err != nil {
+		fmt.Fprintf(stderr, "zoorompt open: build request: %v\n", err)
+		return 1
+	}
+	req.Header.Set("Authorization", "Bearer "+sf.Token)
+	resp, err := client.Do(req)
+	if err != nil {
+		fmt.Fprintf(stderr, "zoorompt open: failed to reach running server at 127.0.0.1:%d (is 'zoorompt serve' still running?): %v\n", sf.Port, err)
+		return 1
+	}
+	defer resp.Body.Close()
+
+	bodyBytes, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintf(stderr, "zoorompt open: server returned HTTP %d: %s\n", resp.StatusCode, strings.TrimSpace(string(bodyBytes)))
+		return 1
+	}
+
+	var minted struct {
+		BootstrapURL     string `json:"bootstrapUrl"`
+		Code             string `json:"code"`
+		ExpiresInSeconds int    `json:"expiresInSeconds"`
+	}
+	if err := json.Unmarshal(bodyBytes, &minted); err != nil || minted.BootstrapURL == "" {
+		fmt.Fprintf(stderr, "zoorompt open: invalid response from server\n")
+		return 1
+	}
+
+	if *asJSON {
+		writeJSONOut(stdout, minted)
+	} else {
+		fmt.Fprintf(stdout, "Bootstrap URL (single-use, %ds TTL): %s\n", minted.ExpiresInSeconds, minted.BootstrapURL)
+	}
+
+	launchBrowserURL(minted.BootstrapURL, *browserApp, *noBrowser)
 	return 0
 }
 

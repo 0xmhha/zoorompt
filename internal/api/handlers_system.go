@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"runtime"
 	"strconv"
@@ -260,6 +261,26 @@ func (s *Server) handleWSTicket(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, WSTicketResponse{
 		WSTicket:          ticket,
 		WSTicketExpiresAt: expiresAt.UTC().Format(time.RFC3339),
+	})
+}
+
+// POST /api/auth/bootstrap-code (D-18: strictly Authorization: Bearer from 0600 session.json ONLY)
+// Allows `zoorompt open` or an Electron host reading 0600 session.json to mint a fresh single-use 30s
+// browser bootstrap URL without restarting `zoorompt serve`. Browser cookies are explicitly rejected.
+func (s *Server) handleMintBootstrapCode(w http.ResponseWriter, r *http.Request) {
+	if authKindFromContext(r.Context()) != authBearer {
+		writeError(w, r, http.StatusForbidden, CodeForbiddenFetchSite, "minting bootstrap codes requires local Bearer token from 0600 session.json", nil)
+		return
+	}
+	code := s.NewBootstrapCode()
+	ttlSec := int(s.codeTTL.Seconds())
+	if ttlSec <= 0 {
+		ttlSec = 30
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"bootstrapUrl":     fmt.Sprintf("http://127.0.0.1:%d/#code=%s", s.Port(), code),
+		"code":             code,
+		"expiresInSeconds": ttlSec,
 	})
 }
 

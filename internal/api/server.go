@@ -634,6 +634,7 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/health", s.handleHealth)
 	mux.HandleFunc("POST /api/auth/exchange", s.handleAuthExchange)
 	mux.HandleFunc("POST /api/auth/ws-ticket", s.handleWSTicket)
+	mux.HandleFunc("POST /api/auth/bootstrap-code", s.handleMintBootstrapCode)
 	mux.HandleFunc("GET /api/audit", s.handleListAudit)
 	mux.HandleFunc("GET /api/runners", s.handleListRunners)
 	mux.HandleFunc("GET /api/environments", s.handleListEnvironments)

@@ -37,3 +37,32 @@ export function extractAndStripAuthCode(
 
   return null;
 }
+
+/**
+ * Extracts a single-use bootstrap code from user input that may be either:
+ * - a full Bootstrap URL (`http://127.0.0.1:54321/#code=<hex>`)
+ * - a hash fragment (`#code=<hex>` or `code=<hex>`)
+ * - the raw hex bootstrap code (`<hex>`)
+ */
+export function parseBootstrapCodeInput(rawInput: string): string | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const hashIdx = trimmed.indexOf("#");
+  if (hashIdx >= 0) {
+    const fragment = trimmed.slice(hashIdx + 1);
+    const params = new URLSearchParams(fragment);
+    const code = params.get("code")?.trim() ?? "";
+    return code.length > 0 ? code : null;
+  }
+  if (trimmed.toLowerCase().startsWith("code=")) {
+    const params = new URLSearchParams(trimmed);
+    const code = params.get("code")?.trim() ?? "";
+    return code.length > 0 ? code : null;
+  }
+  if (/^[0-9a-fA-F]{16,}$/.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
