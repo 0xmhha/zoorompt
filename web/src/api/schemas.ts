@@ -1278,6 +1278,38 @@ export const HistorySearchItemDTOSchema = z
   .strict();
 export type HistorySearchItemDTO = z.infer<typeof HistorySearchItemDTOSchema>;
 
+export const PluginQuickActionDTOSchema = z
+  .object({
+    id: z.string().min(1),
+    label: z.string().min(1),
+    description: z.string(),
+    method: z.string().min(1),
+    inputMode: z.enum([
+      "active_files",
+      "active_file_text",
+      "text_input",
+      "active_experiment",
+      "none",
+    ]),
+    primary: z.boolean(),
+  })
+  .strict();
+export type PluginQuickActionDTO = z.infer<typeof PluginQuickActionDTOSchema>;
+
+export const PluginUIContributionDTOSchema = z
+  .object({
+    sidebarIcon: z.string().min(1),
+    sidebarLabel: z.string().min(1),
+    category: z.string().min(1),
+    summary: z.string(),
+    whereUsed: z.array(z.string()),
+    quickActions: z.array(PluginQuickActionDTOSchema),
+  })
+  .strict();
+export type PluginUIContributionDTO = z.infer<
+  typeof PluginUIContributionDTOSchema
+>;
+
 export const InstalledPluginDTOSchema = z
   .object({
     installId: ULIDSchema,
@@ -1291,6 +1323,7 @@ export const InstalledPluginDTOSchema = z
     extensionPoints: z.array(PluginExtensionPointSchema),
     permissions: PluginPermissionsDTOSchema,
     rules: z.array(PluginRuleManifestDTOSchema).optional(),
+    ui: PluginUIContributionDTOSchema.optional(),
   })
   .strict();
 export type InstalledPluginDTO = z.infer<typeof InstalledPluginDTOSchema>;
@@ -1305,6 +1338,7 @@ export const CatalogPluginDTOSchema = z
     localPath: z.string().optional(),
     trustTier: z.enum(["official-signed", "reviewed-local"]),
     extensionPoints: z.array(PluginExtensionPointSchema),
+    ui: PluginUIContributionDTOSchema.optional(),
   })
   .strict();
 export type CatalogPluginDTO = z.infer<typeof CatalogPluginDTOSchema>;
@@ -1342,7 +1376,7 @@ export type WorkshopStepDTO = z.infer<typeof WorkshopStepDTOSchema>;
 
 export const WorkshopDTOSchema = z
   .object({
-    workshopId: ULIDSchema,
+    workshopId: z.string().min(1),
     name: z.string().min(1),
     commitSha: z.string(),
     layerTags: z.array(z.enum(["common", "vendor", "model"])),
@@ -1870,7 +1904,7 @@ export type PackageReportDTO = z.infer<typeof PackageReportDTOSchema>;
 export const TutorialProgressDTOSchema = z
   .object({
     id: ULIDSchema,
-    workshopId: z.string(),
+    workshopId: z.string().min(1),
     stepId: z.string(),
     versionId: z.string(),
     runId: z.string(),
@@ -2076,6 +2110,179 @@ export const SystemAndPluginsFixtureSchema = z
     backupRun: BackupRunResponseDTOSchema,
   })
   .strict();
+
+// ============================================================================
+// 13. Workbench Extensions: AI Agent Connection Center, Optimize, Quick A/B, Playbook
+// ============================================================================
+
+export const RecommendedModelDTOSchema = z
+  .object({
+    id: z.string().min(1),
+    label: z.string().min(1),
+    tier: z.string(),
+    recommended: z.boolean(),
+  })
+  .strict();
+export type RecommendedModelDTO = z.infer<typeof RecommendedModelDTOSchema>;
+
+export const RunnerDetailDTOSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    priority: z.number().int(),
+    available: z.boolean(),
+    version: z.string(),
+    resolvedPath: z.string(),
+    authReady: z.boolean(),
+    authHint: z.string(),
+    authModes: z.array(z.string()),
+    defaultModel: z.string(),
+    recommendedModels: z.array(RecommendedModelDTOSchema),
+    supportsHarness: z.boolean(),
+    supportsControlled: z.boolean(),
+    loopbackOnly: z.boolean(),
+    customBinaryPath: z.string(),
+    description: z.string(),
+  })
+  .strict();
+export type RunnerDetailDTO = z.infer<typeof RunnerDetailDTOSchema>;
+
+export const RunnerDetailsListResponseSchema = z
+  .object({
+    items: z.array(RunnerDetailDTOSchema),
+  })
+  .strict();
+export type RunnerDetailsListResponse = z.infer<
+  typeof RunnerDetailsListResponseSchema
+>;
+
+export const RunnerConfigDTOSchema = z
+  .object({
+    defaultRunner: z.string(),
+    defaultModel: z.string(),
+    defaultEffort: z.string(),
+    binaryOverrides: z.record(z.string()),
+  })
+  .strict();
+export type RunnerConfigDTO = z.infer<typeof RunnerConfigDTOSchema>;
+
+export const RunnerTestResultDTOSchema = z
+  .object({
+    ok: z.boolean(),
+    runner: z.string(),
+    model: z.string(),
+    answeredModel: z.string(),
+    version: z.string(),
+    latencyMs: z.number(),
+    replyPreview: z.string(),
+    error: z.string().optional(),
+    remediation: z.string().optional(),
+  })
+  .strict();
+export type RunnerTestResultDTO = z.infer<typeof RunnerTestResultDTOSchema>;
+
+export const OptimizeVersionResponseDTOSchema = z
+  .object({
+    summary: z.string(),
+    rationale: z.string(),
+    targetFile: z.string(),
+    originalContent: z.string(),
+    proposedContent: z.string(),
+    expectedImprovements: z.array(z.string()),
+    evidenceUsed: z.array(z.string()),
+    diffLines: z.array(DiffLineDTOSchema),
+    securityFindings: z.array(FixSecurityFindingDTOSchema),
+    runner: z.string(),
+    model: z.string(),
+    latencyMs: z.number(),
+  })
+  .strict();
+export type OptimizeVersionResponseDTO = z.infer<
+  typeof OptimizeVersionResponseDTOSchema
+>;
+
+export const QuickCompareResponseDTOSchema = z
+  .object({
+    caseId: z.string().min(1),
+    experimentId: ULIDSchema,
+    status: z.string(),
+    repeats: z.number().int(),
+    runner: z.string(),
+    model: z.string(),
+  })
+  .strict();
+export type QuickCompareResponseDTO = z.infer<
+  typeof QuickCompareResponseDTOSchema
+>;
+
+export const PlaybookNoteCategorySchema = z.enum([
+  "insight",
+  "pitfall",
+  "rule",
+  "todo",
+]);
+export type PlaybookNoteCategory = z.infer<typeof PlaybookNoteCategorySchema>;
+
+export const PlaybookNoteDTOSchema = z
+  .object({
+    id: ULIDSchema,
+    projectId: ULIDSchema,
+    versionId: z.string().optional(),
+    experimentId: z.string().optional(),
+    runId: z.string().optional(),
+    category: PlaybookNoteCategorySchema,
+    title: z.string().min(1),
+    body: z.string().min(1),
+    tags: z.array(z.string()),
+    createdAt: RFC3339TimestampSchema,
+  })
+  .strict();
+export type PlaybookNoteDTO = z.infer<typeof PlaybookNoteDTOSchema>;
+
+export const PlaybookVersionSummaryDTOSchema = z
+  .object({
+    id: SHA256HexSchema,
+    label: z.string(),
+    parentVersionId: SHA256HexSchema.nullable(),
+    originKind: z.string(),
+    createdAt: RFC3339TimestampSchema,
+  })
+  .strict();
+export type PlaybookVersionSummaryDTO = z.infer<
+  typeof PlaybookVersionSummaryDTOSchema
+>;
+
+export const PlaybookExperimentSummaryDTOSchema = z
+  .object({
+    id: ULIDSchema,
+    name: z.string(),
+    status: z.string(),
+    aVersionId: SHA256HexSchema,
+    bVersionId: SHA256HexSchema,
+    runner: z.string(),
+    model: z.string(),
+    armAPassRate: z.number(),
+    armBPassRate: z.number(),
+    armARuns: z.number().int(),
+    armBRuns: z.number().int(),
+    createdAt: RFC3339TimestampSchema,
+  })
+  .strict();
+export type PlaybookExperimentSummaryDTO = z.infer<
+  typeof PlaybookExperimentSummaryDTOSchema
+>;
+
+export const ProjectPlaybookDTOSchema = z
+  .object({
+    projectId: ULIDSchema,
+    notes: z.array(PlaybookNoteDTOSchema),
+    claims: z.array(ClaimDTOSchema),
+    guides: z.array(GuideEntryDTOSchema),
+    versions: z.array(PlaybookVersionSummaryDTOSchema),
+    experiments: z.array(PlaybookExperimentSummaryDTOSchema),
+  })
+  .strict();
+export type ProjectPlaybookDTO = z.infer<typeof ProjectPlaybookDTOSchema>;
 export type SystemAndPluginsFixture = z.infer<typeof SystemAndPluginsFixtureSchema>;
 
 export const WSClientMessagesFixtureSchema = z.array(WSClientMessageSchema);

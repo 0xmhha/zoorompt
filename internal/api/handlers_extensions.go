@@ -632,6 +632,7 @@ func (s *Server) pluginWithStateToDTO(pws store.PluginWithState) InstalledPlugin
 		}
 	}
 
+	uiMeta := plugins.DeriveUIContribution(pws.Install.PluginID, name, manifest.ExtensionPoints)
 	return InstalledPluginDTO{
 		InstallID:       pws.Install.InstallID,
 		PluginID:        pws.Install.PluginID,
@@ -644,6 +645,7 @@ func (s *Server) pluginWithStateToDTO(pws store.PluginWithState) InstalledPlugin
 		ExtensionPoints: manifest.ExtensionPoints,
 		Permissions:     toPluginPermissionsDTO(granted),
 		Rules:           rules,
+		UI:              &uiMeta,
 	}
 }
 
@@ -888,6 +890,7 @@ func (s *Server) handleListPluginCatalog(w http.ResponseWriter, r *http.Request)
 			if ext == nil {
 				ext = []string{}
 			}
+			uiMeta := plugins.DeriveUIContribution(e.ID, e.Name, ext)
 			items = append(items, CatalogPluginDTO{
 				ID:              e.ID,
 				Name:            e.Name,
@@ -897,6 +900,7 @@ func (s *Server) handleListPluginCatalog(w http.ResponseWriter, r *http.Request)
 				LocalPath:       e.LocalPath,
 				TrustTier:       tier,
 				ExtensionPoints: ext,
+				UI:              &uiMeta,
 			})
 		}
 	}
@@ -1536,11 +1540,20 @@ func (s *Server) handleCheckTutorialStep(w http.ResponseWriter, r *http.Request)
 	envSpec := engine.EnvironmentSpec{}
 	if req.Environment != nil {
 		envSpec = *req.Environment
+		if envSpec.Runner == "" {
+			envSpec.Runner = runners.RunnerClaudeCode
+		}
+		if envSpec.Mode == "" {
+			envSpec.Mode = defaultModeForRunner(envSpec.Runner)
+		}
+		if envSpec.AuthMode == "" {
+			envSpec.AuthMode = defaultAuthModeForRunner(envSpec.Runner, envSpec.Mode)
+		}
 	} else {
 		envSpec = engine.EnvironmentSpec{
 			Runner:   runners.RunnerClaudeCode,
 			Mode:     runners.ModeHarness,
-			AuthMode: runners.AuthModeAPIKey,
+			AuthMode: defaultAuthModeForRunner(runners.RunnerClaudeCode, runners.ModeHarness),
 			Model:    "claude-sonnet-4-6",
 		}
 	}

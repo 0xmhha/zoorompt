@@ -17,6 +17,8 @@ import type {
   SyncedDiffBundleDTO,
   TraceStepDTO,
 } from "../api/schemas";
+import { HelpTip } from "../components/HelpTip";
+import { IconPlaybook, IconSparkles } from "../components/Icons";
 import { SandboxedArtifactFrame } from "../components/SandboxedArtifactFrame";
 import { getCodeMirrorCSPExtensions } from "../utils/cspNonce";
 
@@ -47,6 +49,13 @@ export interface SyncedDiffTimelineViewProps {
   onOpenBlindVote: () => void;
   onExportExperiment: (format: "csv" | "json" | "html") => Promise<void>;
   onRetry?: () => void;
+  onQuickOptimizeFromExperiment?: (experimentId: string) => void;
+  onSaveFindingToPlaybook?: (
+    title: string,
+    body: string,
+    experimentId?: string,
+  ) => void;
+  onOpenPlaygroundCompare?: () => void;
 }
 
 function detentGlyph(kind: ChangeUnitDTO["kind"]): string {
@@ -115,6 +124,9 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
   onOpenBlindVote,
   onExportExperiment,
   onRetry,
+  onQuickOptimizeFromExperiment,
+  onSaveFindingToPlaybook,
+  onOpenPlaygroundCompare,
 }) => {
   const [noiseFilter, setNoiseFilter] = useState<DiffNoiseFilter>("substantive");
   const [selectedDiffFile, setSelectedDiffFile] = useState<string>("");
@@ -122,6 +134,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
     "timeline" | "verdicts" | "runs" | "output" | "context"
   >("timeline");
   const [exportBusy, setExportBusy] = useState<string | null>(null);
+  const [playbookSavedFlash, setPlaybookSavedFlash] = useState(false);
   const mergeContainerRef = useRef<HTMLDivElement | null>(null);
   const mergeViewRef = useRef<MergeView | null>(null);
 
@@ -171,7 +184,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
       mv.destroy();
       mergeViewRef.current = null;
     };
-  }, [aContent, bContent, primaryFileDiff?.path]);
+  }, [aContent, bContent, primaryFileDiff?.path, Boolean(bundle), loading]);
 
   const visibleUnits = useMemo(
     () => filterChangeUnits(bundle?.changeUnits ?? [], noiseFilter),
@@ -223,6 +236,64 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
     }
   };
 
+  const handleSaveFinding = () => {
+    if (!activeExperimentId) return;
+    const expName =
+      experimentDetail?.experiment.name ??
+      `실험 ${activeExperimentId.slice(0, 8)}`;
+    const topV = verdicts[0];
+    const title = topV
+      ? `[${expName}] ${topV.result} (A:${topV.kA}/${topV.nA} vs B:${topV.kB}/${topV.nB})`
+      : `[${expName}] 프롬프트 비교 발견 사항`;
+
+    const lines: string[] = [];
+    if (bundle) {
+      lines.push(
+        `비교 버전: Arm A (${bundle.aVersionId.slice(0, 8)}) ↔ Arm B (${bundle.bVersionId.slice(0, 8)})`,
+      );
+      lines.push(
+        `주요 변경 단위(Substantive Change Units): ${
+          filterChangeUnits(bundle.changeUnits, "substantive").length
+        }개 / 전체 ${bundle.changeUnits.length}개`,
+      );
+    }
+    if (topV) {
+      lines.push(
+        `판정(9-4 Verdict): ${topV.result} · Fisher p=${topV.fisherP.toFixed(4)} · 채택 가능=${
+          topV.adoptionAllowed ? "허용(allowed)" : "보류(hold)"
+        }`,
+      );
+    }
+    if (firstDivergenceStep > 0) {
+      lines.push(`최초 행동 분기점(First Divergence): Step #${firstDivergenceStep}`);
+    }
+    if (selectedChangeUnitSeq !== null && bundle) {
+      const unit = bundle.changeUnits.find(
+        (u) => u.seq === selectedChangeUnitSeq,
+      );
+      if (unit) {
+        lines.push(
+          `선택된 Change Unit #${unit.seq} (${unit.kind}/${unit.scope}): ${
+            unit.bText ?? unit.aText ?? unit.file
+          }`,
+        );
+      }
+    }
+    if (selectedStep) {
+      lines.push(
+        `선택된 타임라인 스텝 #${selectedStep.stepSeq} (T${selectedStep.turnSeq} · ${selectedStep.title}): ${selectedStep.summary}`,
+      );
+    }
+
+    onSaveFindingToPlaybook?.(
+      title,
+      lines.join("\n") || "Synced Diff & Decision Timeline 분석 메모",
+      activeExperimentId,
+    );
+    setPlaybookSavedFlash(true);
+    window.setTimeout(() => setPlaybookSavedFlash(false), 2200);
+  };
+
   if (loading) {
     return (
       <div className="main-stage" data-testid="synced-diff-loading">
@@ -256,15 +327,67 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
   if (!bundle) {
     return (
       <div className="main-stage" data-testid="synced-diff-empty">
-        <div className="stage-scroll">
+        <div className="stage-scroll stack-md">
           <div className="empty-state-box">
-            <h2 className="type-heading">Synced Diff &amp; Decision Timeline</h2>
+            <div className="row-inline">
+              <h2 className="type-heading">
+                Synced v1 ↔ v2 Diff &amp; Decision Timeline
+              </h2>
+              <HelpTip
+                align="left"
+                title="Synced Diff & Decision Timeline이란?"
+                body="두 프롬프트 버전(v1 vs v2)의 문장 단위 수정(Change Units)과 실제 에이전트 실행 궤적(Arm A vs Arm B)을 한 화면에서 연결해 왜 성능이 달라졌는지 디버깅하는 공간입니다."
+                impact="버전이 2개 이상이거나 A/B 비교 실험을 실행하면 즉시 활성화됩니다."
+              />
+            </div>
+
             <p className="prose">
-              Create at least two immutable prompt versions (or select two versions
-              in the Explorer) to view a synchronized CodeMirror 6 MergeView diff,
-              3-pass EN/KR Change-Unit Spine, and dual-lane Arm A vs Arm B visual
-              decision timeline.
+              아직 비교할 두 프롬프트 버전이나 실행된 A/B 실험이 없습니다. 에디터에서
+              새 버전을 저장한 뒤 <strong>Playground 빠른 비교</strong>를 실행하면
+              아래 3가지 디버깅 도구가 자동으로 연결됩니다.
             </p>
+
+            <div className="glossary-grid">
+              <div className="glossary-card">
+                <strong className="type-heading">
+                  1. Change-Unit Spine (문장·구조 Diff)
+                </strong>
+                <p className="type-micro secondary">
+                  단순 줄바꿈 노이즈를 걸러내고 실제로 의미를 바꾼 한/영 문장·블록 수정만
+                  추출하여 CodeMirror MergeView와 동기화합니다.
+                </p>
+              </div>
+              <div className="glossary-card">
+                <strong className="type-heading">
+                  2. Dual-Lane Decision Timeline
+                </strong>
+                <p className="type-micro secondary">
+                  Arm A와 Arm B가 몇 번째 턴·어떤 도구 호출에서 처음 다른 선택(First
+                  Divergence)을 했는지 나란히 추적합니다.
+                </p>
+              </div>
+              <div className="glossary-card">
+                <strong className="type-heading">
+                  3. 9-4 Verdict &amp; Blind Vote
+                </strong>
+                <p className="type-micro secondary">
+                  Fisher 정확 검정 유의확률(p-value)과 라벨을 숨긴 블라인드 쌍대 투표로
+                  우연이 아닌 진짜 개선을 판정합니다.
+                </p>
+              </div>
+            </div>
+
+            <div className="row-inline">
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => onOpenPlaygroundCompare?.()}
+                data-testid="empty-open-playground-compare"
+              >
+                <IconSparkles size={14} />
+                <span>Playground에서 v1 vs v2 빠르게 비교하기</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -275,12 +398,18 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
 
   return (
     <div className="main-stage" data-testid="synced-diff-timeline-view">
-      {/* Header with Verdict Rollup, Real Server Export & Blind Vote */}
+      {/* Header with Verdict Rollup, AI Optimize, Playbook Capture, Real Server Export & Blind Vote */}
       <div className="stage-header">
         <div className="stage-header-group">
           <h2 className="type-heading">
             Synced v1 ↔ v2 Diff &amp; Decision Timeline
           </h2>
+          <HelpTip
+            align="left"
+            title="Synced Diff & Change Units (구조화 변경 단위)"
+            body="3-pass 한/영 분석기로 프롬프트 수정을 단어·문장·구조 단위의 Change Unit으로 분해하고 좌측 코드 비교 뷰 및 하단 실행 타임라인과 동기화합니다."
+            impact="Substantive 필터를 선택하면 서식 노이즈를 숨기고 모델 행동을 실제로 바꾼 핵심 문장 수정만 추적할 수 있습니다."
+          />
           {topVerdict && (
             <span className="row-inline mono type-micro">
               <span
@@ -293,6 +422,12 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
                 A:{topVerdict.kA}/{topVerdict.nA} vs B:{topVerdict.kB}/
                 {topVerdict.nB} · p={topVerdict.fisherP.toFixed(3)}
               </span>
+              <HelpTip
+                align="left"
+                title="9-4 / Fisher Verdict (통계적 승자 판정)"
+                body="다회차 반복 통과율(kA/nA vs kB/nB)과 Fisher 정확 검정 유의확률(p-value)로 우연한 노이즈와 재현 가능한 성능 향상을 구분합니다."
+                impact="환경 장애(env_failed)는 프롬프트 실패율에서 분리되며, 근거가 부족하면 Hold 또는 Tie, unstable로 성급한 채택을 방지합니다."
+              />
             </span>
           )}
           {envFailuresTotal > 0 && (
@@ -306,6 +441,46 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
         </div>
 
         <div className="stage-header-group">
+          {activeExperimentId ? (
+            <>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={() =>
+                  onQuickOptimizeFromExperiment?.(activeExperimentId)
+                }
+                data-testid="timeline-quick-optimize-btn"
+              >
+                <IconSparkles size={13} />
+                <span>이 실험 결과로 AI 최적화</span>
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={handleSaveFinding}
+                data-testid="timeline-save-playbook-btn"
+              >
+                <IconPlaybook size={13} />
+                <span>
+                  {playbookSavedFlash
+                    ? "플레이북에 기록됨 ✓"
+                    : "발견 사항 플레이북에 기록"}
+                </span>
+              </button>
+            </>
+          ) : (
+            onOpenPlaygroundCompare && (
+              <button
+                type="button"
+                className="btn btn-sm"
+                onClick={onOpenPlaygroundCompare}
+              >
+                <IconSparkles size={13} />
+                <span>Playground에서 v1 vs v2 빠르게 비교하기</span>
+              </button>
+            )
+          )}
+
           <button
             type="button"
             className="btn btn-sm"
@@ -347,6 +522,12 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
           >
             <span>Blind Vote (F-13)</span>
           </button>
+          <HelpTip
+            align="right"
+            title="Blind Pairwise Vote (블라인드 쌍대 투표)"
+            body="서버가 Arm A/B와 버전 이름을 완전히 숨기고 좌·우 무작위 순서로 결과물만 보여 주어 확증 편향 없이 품질을 평가합니다."
+            impact="정규식 채점기만으로 측정하기 어려운 문체·설득력·완결성 차이를 사람이 공정하게 판정할 수 있습니다."
+          />
         </div>
       </div>
 
@@ -420,7 +601,15 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
 
           <aside className="spine-rail" aria-label="Change unit spine">
             <div className="explorer-section-head">
-              <span>Change-Unit Spine</span>
+              <span className="row-inline">
+                <span>Change-Unit Spine</span>
+                <HelpTip
+                  align="right"
+                  title="Synced Diff & Change Units"
+                  body="각 항목을 클릭하면 해당 변경이 포함된 파일과 위치가 선택되며 하단 타임라인의 분기 스텝과 인과관계를 대조할 수 있습니다."
+                  impact="+ 추가, - 삭제, ~ 수정, ⇅ 순서 변경, · 서식 변경으로 구분됩니다."
+                />
+              </span>
               <span className="mono">{visibleUnits.length}</span>
             </div>
             {visibleUnits.length === 0 ? (
@@ -509,10 +698,18 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
         {bottomTab === "timeline" && (
           <section className="timeline-canvas stack-md">
             <div className="row-between">
-              <div>
-                <h3 className="type-heading">
-                  Dual-Lane Arm A vs Arm B Decision Timeline
-                </h3>
+              <div className="stack-sm">
+                <div className="row-inline">
+                  <h3 className="type-heading">
+                    Dual-Lane Arm A vs Arm B Decision Timeline
+                  </h3>
+                  <HelpTip
+                    align="left"
+                    title="Dual-Lane Decision Timeline & Divergence"
+                    body="Arm A(기존 버전)와 Arm B(수정 버전)의 실행 스텝을 턴 단위로 정렬해 두 에이전트의 선택이 처음 달라진 지점(Diverged)을 강조 표시합니다."
+                    impact="스텝 셀을 클릭하면 우측 인스펙터에서 해당 스텝의 상세 컨텍스트와 입출력 로그를 바로 확인할 수 있습니다."
+                  />
+                </div>
                 <p className="prose">
                   Aligned trace steps from{" "}
                   <span className="mono">/api/runs/&#123;id&#125;/divergence</span>{" "}
@@ -657,10 +854,25 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
                 })}
               </div>
             ) : (
-              <p className="prose muted">
-                No trace steps recorded for this comparison yet. Run an experiment
-                or select a completed run in the Runs tab.
-              </p>
+              <div className="empty-state-box">
+                <p className="prose">
+                  이 두 버전에 대해 아직 기록된 A/B 실행 궤적이 없습니다. Playground에서
+                  빠른 v1 vs v2 비교 실험을 실행하면 턴별 행동 분기점(Divergence)과
+                  통계 판정이 여기에 표시됩니다.
+                </p>
+                {onOpenPlaygroundCompare && (
+                  <div className="row-inline">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-primary"
+                      onClick={onOpenPlaygroundCompare}
+                    >
+                      <IconSparkles size={13} />
+                      <span>Playground에서 v1 vs v2 빠르게 비교하기</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             )}
           </section>
         )}
@@ -669,9 +881,17 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
         {bottomTab === "verdicts" && (
           <section className="timeline-canvas stack-md">
             <div className="row-between">
-              <h3 className="type-heading">
-                Case × Grader Verdict Matrix (9-4 &amp; Fisher Exact)
-              </h3>
+              <div className="row-inline">
+                <h3 className="type-heading">
+                  Case × Grader Verdict Matrix (9-4 &amp; Fisher Exact)
+                </h3>
+                <HelpTip
+                  align="left"
+                  title="9-4 / Fisher Verdict 판정표 읽는 법"
+                  body="각 테스트 케이스와 채점기(Grader) 조합별로 Arm A와 Arm B의 통과 횟수(k/N) 및 양측 Fisher 정확 검정 p-value를 계산합니다."
+                  impact="Adoption 컬럼이 allowed인 경우에만 새 버전이 기존 버전 대비 통계적으로 일관된 우위를 확보했음을 의미합니다."
+                />
+              </div>
               <span className="mono type-micro muted">
                 env_failures total: {envFailuresTotal}
               </span>

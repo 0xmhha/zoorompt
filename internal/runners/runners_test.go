@@ -1257,6 +1257,13 @@ printf '{"type":"result","subtype":"success","is_error":false,"result":"Antigrav
 			t.Errorf("expected Antigravity multi-turn flag %q in %q", flag, mtArgs)
 		}
 	}
+	agyStdin := string(buildAntigravityStreamJSONInput(agyMTPrep.Spec.ScenarioTurns))
+	if !strings.Contains(agyStdin, `"event":"user"`) || !strings.Contains(agyStdin, `"content":"Turn 1"`) || !strings.Contains(agyStdin, `"content":"Turn 2"`) {
+		t.Fatalf("expected agy 1.6.3 event:user stream-json stdin, got:\n%s", agyStdin)
+	}
+	if strings.Contains(agyStdin, `"type":"user"`) {
+		t.Fatalf("agy stream-json input must use event:user (not Claude type:user):\n%s", agyStdin)
+	}
 	if _, leaked := agyRes.WrittenFiles["private/secret.txt"]; leaked {
 		t.Fatalf("F-10 violation: Antigravity leaked private/secret.txt")
 	}
@@ -1507,9 +1514,9 @@ func TestClaudeCodePermissionPromptsAPIKeyHelperAndSpikeABaseline(t *testing.T) 
 	ctx := context.Background()
 	st, gate, sec, _ := newTestDeps(t)
 
-	// Verify DefaultClaudeBuiltinBaseline returns fresh copies of the 18 skills & 7 cc-plugin-* entries.
+	// Verify DefaultClaudeBuiltinBaseline returns fresh copies of the 28 skills & 14 cc-plugin-* entries (Claude Code 2.1.357).
 	base1 := DefaultClaudeBuiltinBaseline()
-	if base1.CLIVersion != "2.1.354" || len(base1.Skills) != 18 || len(base1.Plugins) != 7 {
+	if base1.CLIVersion != "2.1.357" || len(base1.Skills) != 28 || len(base1.Plugins) != 14 {
 		t.Fatalf("unexpected DefaultClaudeBuiltinBaseline: version=%q skills=%d plugins=%d", base1.CLIVersion, len(base1.Skills), len(base1.Plugins))
 	}
 	base1.Skills[0] = "MUTATED"
@@ -1884,4 +1891,658 @@ func TestOllamaListLocalModels(t *testing.T) {
 			t.Fatalf("live ListLocalModels = %v, want %v", liveModels, wantLive)
 		}
 	})
+}
+
+func TestResolveBinaryPathAndSafeDefaultPATH(t *testing.T) {
+	tmp := t.TempDir()
+	fakeHome := filepath.Join(tmp, "home")
+	localBin := filepath.Join(fakeHome, ".local", "bin")
+	shimDir := filepath.Join(tmp, "cmux-cli-shims")
+	cmuxAppDir := filepath.Join(tmp, "cmux.app", "Contents", "Resources", "bin")
+	for _, d := range []string{localBin, shimDir, cmuxAppDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+
+	shimAgy := writeExecutableScript(t, shimDir, "agy", "#!/bin/sh\necho shim\n")
+	_ = writeExecutableScript(t, cmuxAppDir, "agy", "#!/bin/sh\necho cmux\n")
+	realAgy := writeExecutableScript(t, localBin, "agy", "#!/bin/sh\necho 1.6.3\n")
+	realClaude := writeExecutableScript(t, localBin, "claude", "#!/bin/sh\necho 2.1.357\n")
+
+	t.Setenv("HOME", fakeHome)
+	t.Setenv("PATH", cmuxAppDir+string(os.PathListSeparator)+shimDir+string(os.PathListSeparator)+"/usr/bin:/bin")
+
+	// 1. Prefers real ~/.local/bin/agy over cmux.app & cmux-cli-shims ahead on PATH.
+	if got := ResolveBinaryPath("agy", ""); got != realAgy {
+		t.Fatalf("ResolveBinaryPath(agy) = %q, want real %q (not shim %q)", got, realAgy, shimAgy)
+	}
+	// 2. Finds ~/.local/bin/claude even when ~/.local/bin is absent from PATH.
+	if got := ResolveBinaryPath("claude", ""); got != realClaude {
+		t.Fatalf("ResolveBinaryPath(claude) = %q, want %q", got, realClaude)
+	}
+	// 3. Explicit path override is honored verbatim even if nonexistent.
+	if got := ResolveBinaryPath("claude", "/custom/explicit/claude"); got != "/custom/explicit/claude" {
+		t.Fatalf("ResolveBinaryPath(explicit override) = %q", got)
+	}
+	// 4. Falls back to shim if ONLY a shim exists.
+	shimOnly := writeExecutableScript(t, shimDir, "shimonlytool", "#!/bin/sh\necho ok\n")
+	if got := ResolveBinaryPath("shimonlytool", ""); got != shimOnly {
+		t.Fatalf("ResolveBinaryPath(shimonlytool) = %q, want %q", got, shimOnly)
+	}
+	// 5. safeDefaultPATH appends $HOME/.local/bin, /opt/homebrew/bin, /usr/local/bin when absent.
+	p := safeDefaultPATH()
+	for _, want := range []string{localBin, "/opt/homebrew/bin", "/usr/local/bin"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("safeDefaultPATH missing %q: %s", want, p)
+		}
+	}
+}
+
+func TestVerifyAnsweredModelsAliasFamilies(t *testing.T) {
+	cases := []struct {
+		name     string
+		req      string
+		answered []string
+		mismatch bool
+	}{
+		{"exact_match", "claude-sonnet-4-6", []string{"claude-sonnet-4-6"}, false},
+		{"sonnet_alias_5_6", "sonnet", []string{"claude-sonnet-5-6"}, false},
+		{"opus_alias_5_0", "opus", []string{"claude-opus-5-0"}, false},
+		{"haiku_alias_4_5", "haiku", []string{"claude-haiku-4-5"}, false},
+		{"sonnet_legacy_3_7", "sonnet", []string{"claude-3-7-sonnet-20250219"}, false},
+		{"neon_alias", "neon", []string{"gemini-4-neon-high"}, false},
+		{"hydrogen_alias", "hydrogen", []string{"gemini-4-hydrogen-low"}, false},
+		{"carbon_alias", "carbon", []string{"gemini-4-carbon-high"}, false},
+		{"family_prefix_neon", "gemini-4-neon", []string{"gemini-4-neon-xhigh"}, false},
+		{"date_pinned_snapshot", "claude-sonnet-4-6", []string{"claude-sonnet-4-6-20260501"}, false},
+		{"mismatch_opus_vs_sonnet", "opus", []string{"claude-sonnet-5-6"}, true},
+		{"mismatch_sonnet_vs_haiku", "sonnet", []string{"claude-haiku-4-5"}, true},
+		{"mismatch_neon_vs_hydrogen", "neon", []string{"gemini-4-hydrogen-low"}, true},
+		{"mismatch_gpt4o_vs_mini", "gpt-4o", []string{"gpt-4o-mini"}, true},
+		{"mismatch_concrete_claude", "claude-sonnet-4-6", []string{"claude-haiku-4-5"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := verifyAnsweredModels(tc.req, tc.answered)
+			if got != tc.mismatch {
+				t.Errorf("verifyAnsweredModels(%q, %v) = %v, want %v", tc.req, tc.answered, got, tc.mismatch)
+			}
+		})
+	}
+}
+
+func TestClaudeCodeSkillAutoWrapPlainPromptAndOAuthHome(t *testing.T) {
+	ctx := context.Background()
+	st, gate, sec, _ := newTestDeps(t)
+
+	binDir := t.TempDir()
+	mockClaude := writeExecutableScript(t, binDir, "mock-claude-21357", `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "2.1.357 (Claude Code)"; exit 0; fi
+printf '%s\n' "$@" > args_dump.txt
+CWD_NOW=$(pwd)
+printf '{"type":"system","subtype":"init","claude_code_version":"2.1.357","model":"claude-sonnet-5-6","skills":["my-bare-skill","design-sync","verify","eval-builder"],"plugins":[{"name":"cc-plugin-agents-md","path":"builtin","source":"cc-plugin-agents-md@builtin"},{"name":"cc-plugin-verbs","path":"builtin","source":"cc-plugin-verbs@builtin"},{"name":"my-bare-skill","path":"/slot/plugin","source":"local"}],"tools":["Read"],"mcp_servers":[],"memory_paths":null,"cwd":"%s"}\n' "$CWD_NOW"
+printf '{"type":"assistant","message":{"model":"claude-sonnet-5-6","content":[{"type":"text","text":"wrapped ok"}]}}\n'
+printf '{"type":"result","subtype":"success","is_error":false,"result":"wrapped ok","num_turns":1,"duration_ms":120,"total_cost_usd":0.001,"usage":{"input_tokens":50,"output_tokens":10},"modelUsage":{"claude-sonnet-5-6":{"inputTokens":50,"outputTokens":10}},"permission_denials":[]}\n'
+`)
+
+	runner := NewClaudeCodeRunner(ClaudeCodeConfig{
+		BinaryPath: mockClaude,
+		Store:      st,
+		Gate:       gate,
+		Secrets:    sec,
+	})
+
+	// 1. Bare SKILL.md WITHOUT YAML frontmatter and WITHOUT .claude-plugin/plugin.json is auto-wrapped!
+	skillPrep, err := runner.Prepare(ctx, RunSpec{
+		SlotDir:         filepath.Join(t.TempDir(), "slot-bare-skill"),
+		DataClass:       store.ClassShareable,
+		Mode:            ModeHarness,
+		AuthMode:        AuthModeOAuth,
+		Model:           "sonnet",
+		PromptVersionID: "my-bare-skill",
+		PromptFiles: map[string][]byte{
+			"SKILL.md": []byte("# Bare Skill\nAlways answer concisely.\n"),
+		},
+		Message: "Run skill",
+	})
+	if err != nil {
+		t.Fatalf("Prepare bare SKILL.md: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(skillPrep.PluginDir, ".claude-plugin", "plugin.json")); err != nil {
+		t.Fatalf("expected auto-wrapped .claude-plugin/plugin.json: %v", err)
+	}
+	wrappedSkillBytes, err := os.ReadFile(filepath.Join(skillPrep.PluginDir, "skills", "my-bare-skill", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("expected auto-wrapped skills/my-bare-skill/SKILL.md: %v", err)
+	}
+	if !strings.Contains(string(wrappedSkillBytes), "name: my-bare-skill") {
+		t.Fatalf("expected auto-prepended frontmatter in wrapped SKILL.md, got:\n%s", string(wrappedSkillBytes))
+	}
+
+	// Live 2.1.357 alias model "sonnet" -> "claude-sonnet-5-6" + @builtin plugins + 2.1.357 built-in skills PASS!
+	skillRes, err := runner.Run(ctx, skillPrep, nil)
+	if err != nil {
+		t.Fatalf("Run bare SKILL.md: %v", err)
+	}
+	if skillRes.Status != StatusPassed || skillRes.ModelMismatch {
+		t.Fatalf("expected StatusPassed & ModelMismatch=false, got status=%s mismatch=%v envFail=%q err=%v",
+			skillRes.Status, skillRes.ModelMismatch, skillRes.EnvFailureReason, skillRes.Err)
+	}
+
+	// 2. Plain prompt.md (no SKILL.md, no plugin manifest) uses --append-system-prompt-file and omits --plugin-dir!
+	plainPrep, err := runner.Prepare(ctx, RunSpec{
+		SlotDir:   filepath.Join(t.TempDir(), "slot-plain-prompt"),
+		DataClass: store.ClassShareable,
+		Mode:      ModeHarness,
+		AuthMode:  AuthModeOAuth,
+		Model:     "sonnet",
+		PromptFiles: map[string][]byte{
+			"prompt.md": []byte("You are a strict SQL reviewer."),
+		},
+		Message: "Review SELECT 1;",
+	})
+	if err != nil {
+		t.Fatalf("Prepare plain prompt.md: %v", err)
+	}
+	if plainPrep.PluginDir != "" {
+		t.Fatalf("expected empty PluginDir for plain prompt.md, got %q", plainPrep.PluginDir)
+	}
+	if plainPrep.AppendSystemPromptFile == "" {
+		t.Fatalf("expected AppendSystemPromptFile to be written for plain prompt.md")
+	}
+	plainArgs := strings.Join(runner.BuildArgs(plainPrep), " ")
+	if strings.Contains(plainArgs, "--plugin-dir") {
+		t.Errorf("plain prompt.md should not pass --plugin-dir: %s", plainArgs)
+	}
+	if !strings.Contains(plainArgs, "--append-system-prompt-file "+plainPrep.AppendSystemPromptFile) {
+		t.Errorf("plain prompt.md missing --append-system-prompt-file: %s", plainArgs)
+	}
+
+	// 3. BuildEnv OAuth real-HOME detection vs IsolateOAuthHome vs api_key isolation.
+	fakeRealHome := t.TempDir()
+	if err := os.WriteFile(filepath.Join(fakeRealHome, ".claude.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatalf("write fake .claude.json: %v", err)
+	}
+	t.Setenv("HOME", fakeRealHome)
+	t.Setenv("USER", "testuser")
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-api"+"03-MUSTNOTLEAKINTOOAUTHENV00000")
+
+	oauthEnv := strings.Join(runner.BuildEnv(plainPrep, ""), "\n")
+	if !strings.Contains(oauthEnv, "HOME="+fakeRealHome) || !strings.Contains(oauthEnv, "USER=testuser") {
+		t.Fatalf("expected OAuth BuildEnv to pass real HOME + USER, got:\n%s", oauthEnv)
+	}
+	if strings.Contains(oauthEnv, "CLAUDE_CONFIG_DIR=") || strings.Contains(oauthEnv, "MUSTNOTLEAK") {
+		t.Fatalf("OAuth BuildEnv should omit CLAUDE_CONFIG_DIR and never inherit parent secrets:\n%s", oauthEnv)
+	}
+
+	isolatedRunner := NewClaudeCodeRunner(ClaudeCodeConfig{
+		BinaryPath:       mockClaude,
+		IsolateOAuthHome: true,
+		Gate:             gate,
+	})
+	isoEnv := strings.Join(isolatedRunner.BuildEnv(plainPrep, ""), "\n")
+	if !strings.Contains(isoEnv, "HOME="+plainPrep.HomeDir) || !strings.Contains(isoEnv, "CLAUDE_CONFIG_DIR="+filepath.Join(plainPrep.HomeDir, ".claude")) {
+		t.Fatalf("IsolateOAuthHome=true should force isolated slot HOME & CLAUDE_CONFIG_DIR, got:\n%s", isoEnv)
+	}
+}
+
+func TestAntigravityOAuthSymlinkSkillWrapAndLive163Run(t *testing.T) {
+	ctx := context.Background()
+	st, gate, _, _ := newTestDeps(t)
+
+	// Set up a synthetic REAL HOME with an antigravity-oauth-token file (and verify it is symlinked, never copied/logged).
+	fakeRealHome := t.TempDir()
+	tokenDir := filepath.Join(fakeRealHome, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(tokenDir, 0o700); err != nil {
+		t.Fatalf("mkdir tokenDir: %v", err)
+	}
+	srcToken := filepath.Join(tokenDir, "antigravity-oauth-token")
+	if err := os.WriteFile(srcToken, []byte("synthetic-oauth-marker-not-read"), 0o600); err != nil {
+		t.Fatalf("write synthetic token: %v", err)
+	}
+	t.Setenv("HOME", fakeRealHome)
+
+	binDir := t.TempDir()
+	mockAgy163 := writeExecutableScript(t, binDir, "mock-agy-163", `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "agy 1.6.3"; exit 0; fi
+CWD_NOW=$(pwd)
+printf '{"event":"init","conversation_id":"conv-live-1","init":{"model":"gemini-4-hydrogen-low","cwd":"%s","tools":["Read"]}}\n' "$CWD_NOW"
+cat <<'EOF'
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"OK","duration_seconds":1.9,"usage":{"input_tokens":13405,"output_tokens":12,"thinking_tokens":10,"cache_read_tokens":0,"total_tokens":13417}}}
+{"event":"result","result":{"status":"SUCCESS","response":"OK\n","duration_seconds":1.95,"num_turns":1,"usage":{"input_tokens":13405,"output_tokens":12,"thinking_tokens":10,"cache_read_tokens":0,"total_tokens":13417}}}
+EOF
+`)
+
+	runner := NewAntigravityRunner(AntigravityConfig{
+		BinaryPath: mockAgy163,
+		Store:      st,
+		Gate:       gate,
+	})
+
+	prep, err := runner.Prepare(ctx, RunSpec{
+		SlotDir:         filepath.Join(t.TempDir(), "slot-agy-163"),
+		DataClass:       store.ClassShareable,
+		Mode:            ModeHarness,
+		AuthMode:        AuthModeOAuth,
+		Model:           "hydrogen",
+		PromptVersionID: "my-agy-skill",
+		PromptFiles: map[string][]byte{
+			"SKILL.md": []byte("Always reply OK."),
+		},
+		Message: "Reply OK",
+	})
+	if err != nil {
+		t.Fatalf("Antigravity Prepare: %v", err)
+	}
+
+	// Verify OAuth token was symlinked into isolated slot HOME.
+	dstToken := filepath.Join(prep.HomeDir, ".gemini", "antigravity-cli", "antigravity-oauth-token")
+	linfo, err := os.Lstat(dstToken)
+	if err != nil || linfo.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("expected symlink at %s, got info=%v err=%v", dstToken, linfo, err)
+	}
+	target, err := os.Readlink(dstToken)
+	if err != nil || target != srcToken {
+		t.Fatalf("expected symlink target %q, got %q (err=%v)", srcToken, target, err)
+	}
+
+	// Verify bare SKILL.md was auto-wrapped into .antigravity-plugin/plugin.json + skills/<name>/SKILL.md.
+	pluginRoot := filepath.Join(prep.HomeDir, ".gemini", "config", "plugins", "my-agy-skill")
+	if _, err := os.Stat(filepath.Join(pluginRoot, ".antigravity-plugin", "plugin.json")); err != nil {
+		t.Fatalf("expected wrapped .antigravity-plugin/plugin.json: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(pluginRoot, "skills", "my-agy-skill", "SKILL.md")); err != nil {
+		t.Fatalf("expected wrapped skills/my-agy-skill/SKILL.md: %v", err)
+	}
+
+	// Verify end-to-end live 1.6.3 NDJSON normalization & alias verification ("hydrogen" <-> "gemini-4-hydrogen-low").
+	res, err := runner.Run(ctx, prep, nil)
+	if err != nil {
+		t.Fatalf("Antigravity Run: %v", err)
+	}
+	if res.Status != StatusPassed || res.ModelMismatch || res.ModelUnverified {
+		t.Fatalf("unexpected 1.6.3 Run result: status=%s mismatch=%v unverified=%v envFail=%q err=%v",
+			res.Status, res.ModelMismatch, res.ModelUnverified, res.EnvFailureReason, res.Err)
+	}
+	if res.FinalReply != "OK" || res.TokensIn != 13405 || res.TokensOut != 12 || res.DurationMS != 1950 {
+		t.Fatalf("unexpected 1.6.3 metrics: reply=%q in=%d out=%d dur=%d", res.FinalReply, res.TokensIn, res.TokensOut, res.DurationMS)
+	}
+}
+
+func TestCLIDirectModelClientComplete(t *testing.T) {
+	ctx := context.Background()
+	st, gate, sec, _ := newTestDeps(t)
+	binDir := t.TempDir()
+
+	// 1. ClaudeCodeRunner.Complete (zero-tool --tools "", --append-system-prompt-file, OAuth, zero API keys).
+	ccArgsCapture := filepath.Join(binDir, "cc_direct_args.txt")
+	mockCC := writeExecutableScript(t, binDir, "mock-cc-direct", fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "--version" ]; then echo "2.1.357"; exit 0; fi
+printf '%%s\n' "$@" > %q
+cat <<'EOF'
+{"type":"system","subtype":"init","claude_code_version":"2.1.357","model":"claude-opus-5-0","skills":[],"plugins":[],"tools":[],"mcp_servers":[],"cwd":"/tmp"}
+{"type":"assistant","message":{"model":"claude-opus-5-0","content":[{"type":"text","text":"{\"verdict\":\"pass\"}"}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"{\"verdict\":\"pass\"}","num_turns":1,"duration_ms":420,"total_cost_usd":0.005,"usage":{"input_tokens":100,"output_tokens":20},"modelUsage":{"claude-opus-5-0":{"inputTokens":100,"outputTokens":20}},"permission_denials":[]}
+EOF
+`, ccArgsCapture))
+
+	ccRunner := NewClaudeCodeRunner(ClaudeCodeConfig{
+		BinaryPath:       mockCC,
+		IsolateOAuthHome: true,
+		Store:            st,
+		Gate:             gate,
+		Secrets:          sec, // intentionally EMPTY keychain -> proves zero API keys needed!
+	})
+
+	ccResp, err := ccRunner.Complete(ctx, DirectRequest{
+		Model:        "opus",
+		Effort:       "high",
+		SystemPrompt: "Return strict JSON verdict.",
+		UserPrompt:   "Evaluate response quality.",
+		Purpose:      egress.PurposeReview,
+		DataClass:    store.ClassShareable,
+	})
+	if err != nil {
+		t.Fatalf("ClaudeCodeRunner.Complete: %v", err)
+	}
+	if ccResp.Text != `{"verdict":"pass"}` || ccResp.AnsweredModel != "claude-opus-5-0" || ccResp.TokensIn != 100 {
+		t.Fatalf("unexpected ClaudeCode Complete response: %+v", ccResp)
+	}
+	rawCCArgs, err := os.ReadFile(ccArgsCapture)
+	if err != nil {
+		t.Fatalf("read captured cc args: %v", err)
+	}
+	ccArgsStr := string(rawCCArgs)
+	for _, want := range []string{"--tools", "--output-format", "stream-json", "--append-system-prompt-file", "--strict-mcp-config", "--no-session-persistence", "--model", "opus"} {
+		if !strings.Contains(ccArgsStr, want) {
+			t.Errorf("ClaudeCode.Complete missing arg %q:\n%s", want, ccArgsStr)
+		}
+	}
+
+	// Event-triggered review MUST be blocked by egress.Gate.Prepare!
+	if _, err := ccRunner.Complete(ctx, DirectRequest{
+		Model:            "opus",
+		UserPrompt:       "auto review",
+		Purpose:          egress.PurposeReview,
+		DataClass:        store.ClassShareable,
+		TriggeredByEvent: true,
+	}); !errors.Is(err, egress.ErrEgressDenied) {
+		t.Fatalf("expected egress.ErrEgressDenied on event-triggered ClaudeCode.Complete, got %v", err)
+	}
+
+	// PreAuthorized request with embedded secret MUST still be blocked by INF-15 scan!
+	if _, err := ccRunner.Complete(ctx, DirectRequest{
+		Model:         "opus",
+		UserPrompt:    "leaked key sk-ant-api" + "03-SECRETVALUE1234567890abcdef",
+		PreAuthorized: true,
+	}); !errors.Is(err, egress.ErrSecretDetected) {
+		t.Fatalf("expected egress.ErrSecretDetected on PreAuthorized secret in ClaudeCode.Complete, got %v", err)
+	}
+
+	// 2. AntigravityRunner.Complete (agy --no-server --output-format stream-json -p <combined>).
+	agyArgsCapture := filepath.Join(binDir, "agy_direct_args.txt")
+	mockAgy := writeExecutableScript(t, binDir, "mock-agy-direct", fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "--version" ]; then echo "agy 1.6.3"; exit 0; fi
+printf '%%s\n' "$@" > %q
+cat <<'EOF'
+{"event":"init","conversation_id":"conv-d1","init":{"model":"gemini-4-neon-high","cwd":"/tmp","tools":[]}}
+{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"agent_response","text_delta":"{\"score\":9}","duration_seconds":0.8,"usage":{"input_tokens":200,"output_tokens":15,"cache_read_tokens":0,"total_tokens":215}}}
+{"event":"result","result":{"status":"SUCCESS","response":"{\"score\":9}\n","duration_seconds":0.85,"num_turns":1,"usage":{"input_tokens":200,"output_tokens":15,"cache_read_tokens":0,"total_tokens":215}}}
+EOF
+`, agyArgsCapture))
+
+	agyRunner := NewAntigravityRunner(AntigravityConfig{
+		BinaryPath: mockAgy,
+		Store:      st,
+		Gate:       gate,
+	})
+	agyResp, err := agyRunner.Complete(ctx, DirectRequest{
+		Model:        "gemini-4-neon-high",
+		Effort:       "medium",
+		SystemPrompt: "Score 1-10 as JSON.",
+		UserPrompt:   "Grade this output.",
+		Purpose:      egress.PurposeJudge,
+		DataClass:    store.ClassShareable,
+	})
+	if err != nil {
+		t.Fatalf("AntigravityRunner.Complete: %v", err)
+	}
+	if agyResp.Text != `{"score":9}` || agyResp.AnsweredModel != "gemini-4-neon-high" || agyResp.TokensIn != 200 || agyResp.DurationMS != 850 {
+		t.Fatalf("unexpected Antigravity Complete response: %+v", agyResp)
+	}
+	rawAgyArgs, err := os.ReadFile(agyArgsCapture)
+	if err != nil {
+		t.Fatalf("read captured agy args: %v", err)
+	}
+	agyArgsStr := string(rawAgyArgs)
+	for _, want := range []string{"--no-server", "--output-format", "stream-json", "-p", "Score 1-10 as JSON.", "Grade this output.", "--model", "gemini-4-neon-high"} {
+		if !strings.Contains(agyArgsStr, want) {
+			t.Errorf("Antigravity.Complete missing %q:\n%s", want, agyArgsStr)
+		}
+	}
+	if strings.Contains(agyArgsStr, "--effort") {
+		t.Errorf("Antigravity.Complete must omit --effort when model already has effort suffix (gemini-4-neon-high), got:\n%s", agyArgsStr)
+	}
+	// Row 5: cross-provider judge on local-only data MUST be denied by egress.Gate.Prepare!
+	if _, err := agyRunner.Complete(ctx, DirectRequest{
+		Model:        "gemini-4-neon-high",
+		UserPrompt:   "cross-provider judge on local-only",
+		Purpose:      egress.PurposeJudge,
+		DataClass:    store.ClassLocalOnly,
+		SameProvider: false,
+	}); !errors.Is(err, egress.ErrEgressDenied) {
+		t.Fatalf("expected egress.ErrEgressDenied on cross-provider local-only judge in Antigravity.Complete, got %v", err)
+	}
+	// Row 8: event-triggered review MUST be denied by egress.Gate.Prepare!
+	if _, err := agyRunner.Complete(ctx, DirectRequest{
+		Model:            "gemini-4-neon-high",
+		UserPrompt:       "auto review",
+		Purpose:          egress.PurposeReview,
+		DataClass:        store.ClassShareable,
+		TriggeredByEvent: true,
+	}); !errors.Is(err, egress.ErrEgressDenied) {
+		t.Fatalf("expected egress.ErrEgressDenied on event-triggered review in Antigravity.Complete, got %v", err)
+	}
+}
+
+func TestRegistryListModelsAndLiveSetBinaryOverride(t *testing.T) {
+	ctx := context.Background()
+	st, gate, sec, _ := newTestDeps(t)
+
+	binDir := t.TempDir()
+	probeCountFile := filepath.Join(binDir, "agy_models_probe_count.txt")
+	mockAgyV1 := writeExecutableScript(t, binDir, "mock-agy-v1", fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "--version" ]; then echo "agy 1.6.3-v1"; exit 0; fi
+echo "1" >> %q
+echo "gemini-4-neon-high"
+echo "gemini-4-neon-xhigh"
+echo "gemini-4-hydrogen-low"
+`, probeCountFile))
+
+	mockAgyV2 := writeExecutableScript(t, binDir, "mock-agy-v2", `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "agy 1.6.3-v2"; exit 0; fi
+echo '["gemini-4-carbon-high","gemini-4-neon-medium"]'
+`)
+
+	mockClaudeV1 := writeExecutableScript(t, binDir, "mock-claude-v1", "#!/bin/sh\necho 2.1.357-v1\n")
+	mockClaudeV2 := writeExecutableScript(t, binDir, "mock-claude-v2", "#!/bin/sh\necho 2.1.357-v2\n")
+	mockCodexV2 := writeExecutableScript(t, binDir, "mock-codex-v2", "#!/bin/sh\necho codex-0.99.0\n")
+
+	// Wire Ollama local models via in-memory Gate transport (sandbox-safe).
+	gateRT := egress.NewGate(st, nil, nil)
+	gateRT.LoopbackClient.Transport = runnerRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == "/api/tags" {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"models":[{"name":"qwen3:8b"},{"name":"gemma3:latest"}]}`)),
+			}, nil
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"version":"0.6.5"}`)),
+		}, nil
+	})
+
+	reg := NewDefaultRegistry(DefaultRegistryConfig{
+		Store:                 st,
+		Gate:                  gateRT,
+		Secrets:               sec,
+		ClaudeBinaryPath:      mockClaudeV1,
+		CodexBinaryPath:       "/nonexistent-codex",
+		AntigravityBinaryPath: mockAgyV1,
+		OllamaBaseURL:         "http://127.0.0.1:11434",
+	})
+
+	// 1. ListInfo includes ResolvedPath for CLI runners.
+	infos := reg.ListInfo(ctx)
+	infoByName := make(map[string]RunnerInfo, len(infos))
+	for _, inf := range infos {
+		infoByName[inf.Name] = inf
+	}
+	if infoByName[RunnerClaudeCode].ResolvedPath != mockClaudeV1 || !infoByName[RunnerClaudeCode].Available {
+		t.Fatalf("unexpected claudecode RunnerInfo: %+v", infoByName[RunnerClaudeCode])
+	}
+	if infoByName[RunnerAntigravity].ResolvedPath != mockAgyV1 || !infoByName[RunnerAntigravity].Available {
+		t.Fatalf("unexpected antigravity RunnerInfo: %+v", infoByName[RunnerAntigravity])
+	}
+
+	// 2. ListModels: ClaudeCode presets.
+	ccModels := reg.ListModels(ctx, RunnerClaudeCode)
+	if len(ccModels) < 4 || ccModels[0].ID != "opus" || ccModels[1].ID != "sonnet" {
+		t.Fatalf("unexpected claudecode models: %+v", ccModels)
+	}
+
+	// 3. ListModels: Antigravity live probe + 60s cache.
+	agyModels1 := reg.ListModels(ctx, RunnerAntigravity)
+	if len(agyModels1) != 3 || agyModels1[0].ID != "gemini-4-neon-high" || !agyModels1[0].Recommended {
+		t.Fatalf("unexpected antigravity live models: %+v", agyModels1)
+	}
+	agyModels2 := reg.ListModels(ctx, RunnerAntigravity)
+	if len(agyModels2) != 3 {
+		t.Fatalf("unexpected cached antigravity models: %+v", agyModels2)
+	}
+	countRaw, _ := os.ReadFile(probeCountFile)
+	if lines := strings.Split(strings.TrimSpace(string(countRaw)), "\n"); len(lines) != 1 {
+		t.Fatalf("expected agy models probe to be cached for 60s (1 invocation), got %d", len(lines))
+	}
+
+	// 4. ListModels: Ollama local discovery.
+	ollamaModels := reg.ListModels(ctx, RunnerOllama)
+	if len(ollamaModels) != 2 || ollamaModels[0].ID != "qwen3:8b" || ollamaModels[0].Tier != "local" {
+		t.Fatalf("unexpected ollama models: %+v", ollamaModels)
+	}
+
+	// 5. SetBinaryOverride updates ClaudeCode, Antigravity (invalidating model cache!), and Codex live without restart.
+	if err := reg.SetBinaryOverride(RunnerClaudeCode, mockClaudeV2); err != nil {
+		t.Fatalf("SetBinaryOverride claudecode: %v", err)
+	}
+	if err := reg.SetBinaryOverride(RunnerAntigravity, mockAgyV2); err != nil {
+		t.Fatalf("SetBinaryOverride antigravity: %v", err)
+	}
+	if err := reg.SetBinaryOverride(RunnerCodex, mockCodexV2); err != nil {
+		t.Fatalf("SetBinaryOverride codex: %v", err)
+	}
+	if err := reg.SetBinaryOverride("nonexistent-runner", "/bin/true"); !errors.Is(err, ErrRunnerNotFound) {
+		t.Fatalf("expected ErrRunnerNotFound, got %v", err)
+	}
+
+	infos2 := reg.ListInfo(ctx)
+	infoByName2 := make(map[string]RunnerInfo, len(infos2))
+	for _, inf := range infos2 {
+		infoByName2[inf.Name] = inf
+	}
+	if infoByName2[RunnerClaudeCode].Version != "2.1.357-v2" || infoByName2[RunnerClaudeCode].ResolvedPath != mockClaudeV2 {
+		t.Fatalf("expected live updated claudecode v2, got %+v", infoByName2[RunnerClaudeCode])
+	}
+	if infoByName2[RunnerAntigravity].Version != "agy 1.6.3-v2" || infoByName2[RunnerAntigravity].ResolvedPath != mockAgyV2 {
+		t.Fatalf("expected live updated antigravity v2, got %+v", infoByName2[RunnerAntigravity])
+	}
+	if infoByName2[RunnerCodex].Version != "codex-0.99.0" || infoByName2[RunnerCodex].ResolvedPath != mockCodexV2 {
+		t.Fatalf("expected live updated codex v2, got %+v", infoByName2[RunnerCodex])
+	}
+
+	// Antigravity model cache was invalidated by SetBinaryOverride -> probes v2 JSON output!
+	agyModelsV2 := reg.ListModels(ctx, RunnerAntigravity)
+	if len(agyModelsV2) != 2 || agyModelsV2[0].ID != "gemini-4-carbon-high" {
+		t.Fatalf("expected invalidated cache to pick up v2 models, got %+v", agyModelsV2)
+	}
+
+	// 6. Antigravity fallback presets when binary fails.
+	_ = reg.SetBinaryOverride(RunnerAntigravity, "/nonexistent-agy-fallback")
+	agyFallback := reg.ListModels(ctx, RunnerAntigravity)
+	if len(agyFallback) != 6 || agyFallback[0].ID != "gemini-4-neon-high" {
+		t.Fatalf("expected 6 fallback antigravity presets, got %+v", agyFallback)
+	}
+
+	// Silence unused var warning for default gate in this test.
+	_ = gate
+}
+
+func TestAntigravityEffortSuffixOmission(t *testing.T) {
+	ctx := context.Background()
+	st, gate, _, _ := newTestDeps(t)
+
+	binDir := t.TempDir()
+	argsCapture := filepath.Join(binDir, "agy_effort_args.txt")
+	mockAgy := writeExecutableScript(t, binDir, "mock-agy-effort", fmt.Sprintf(`#!/bin/sh
+if [ "$1" = "--version" ]; then echo "agy 1.6.3"; exit 0; fi
+printf '%%s\n' "$@" > %q
+cat <<'EOF'
+{"event":"init","conversation_id":"conv-eff","init":{"model":"gemini-4-neon","cwd":"/tmp","tools":[]}}
+{"event":"result","result":{"status":"SUCCESS","response":"OK\n","duration_seconds":0.2,"num_turns":1,"usage":{"input_tokens":10,"output_tokens":2,"cache_read_tokens":0,"total_tokens":12}}}
+EOF
+`, argsCapture))
+
+	agy := NewAntigravityRunner(AntigravityConfig{
+		BinaryPath: mockAgy,
+		Store:      st,
+		Gate:       gate,
+	})
+
+	// 1. BuildArgs: models with effort suffixes MUST omit --effort.
+	suffixedModels := []string{
+		"gemini-4-neon-high",
+		"gemini-4-hydrogen-low",
+		"gemini-4-hydrogen-medium",
+		"gemini-4-neon-xhigh",
+		"gemini-4-neon-max",
+		"gemini-4-neon-none",
+		"GEMINI-4-NEON-HIGH",
+	}
+	for _, m := range suffixedModels {
+		args := agy.BuildArgs(Prepared{
+			Spec: RunSpec{
+				Model:   m,
+				Effort:  "medium",
+				Message: "hello",
+			},
+		})
+		joined := strings.Join(args, " ")
+		if !strings.Contains(joined, "--model "+m) {
+			t.Errorf("BuildArgs(%q) missing --model: %v", m, args)
+		}
+		if strings.Contains(joined, "--effort") {
+			t.Errorf("BuildArgs(%q) must omit --effort when model encodes effort suffix: %v", m, args)
+		}
+	}
+
+	// 2. BuildArgs: model without effort suffix MUST include --effort high.
+	plainArgs := agy.BuildArgs(Prepared{
+		Spec: RunSpec{
+			Model:   "gemini-4-neon",
+			Effort:  "high",
+			Message: "hello",
+		},
+	})
+	plainJoined := strings.Join(plainArgs, " ")
+	if !strings.Contains(plainJoined, "--model gemini-4-neon") || !strings.Contains(plainJoined, "--effort high") {
+		t.Fatalf("BuildArgs(gemini-4-neon, high) expected --model and --effort high, got: %v", plainArgs)
+	}
+
+	// 3. Complete: suffixed model omits --effort.
+	if _, err := agy.Complete(ctx, DirectRequest{
+		Model:      "gemini-4-neon-high",
+		Effort:     "medium",
+		UserPrompt: "Ping",
+		Purpose:    egress.PurposeReview,
+		DataClass:  store.ClassShareable,
+	}); err != nil {
+		t.Fatalf("Complete(gemini-4-neon-high): %v", err)
+	}
+	rawSuffixed, err := os.ReadFile(argsCapture)
+	if err != nil {
+		t.Fatalf("read captured suffixed args: %v", err)
+	}
+	if strings.Contains(string(rawSuffixed), "--effort") {
+		t.Errorf("Complete(gemini-4-neon-high, medium) must omit --effort, got:\n%s", string(rawSuffixed))
+	}
+
+	// 4. Complete: unsuffixed model includes --effort high.
+	if _, err := agy.Complete(ctx, DirectRequest{
+		Model:      "gemini-4-neon",
+		Effort:     "high",
+		UserPrompt: "Ping",
+		Purpose:    egress.PurposeReview,
+		DataClass:  store.ClassShareable,
+	}); err != nil {
+		t.Fatalf("Complete(gemini-4-neon): %v", err)
+	}
+	rawPlain, err := os.ReadFile(argsCapture)
+	if err != nil {
+		t.Fatalf("read captured plain args: %v", err)
+	}
+	plainLines := strings.Split(strings.TrimSpace(string(rawPlain)), "\n")
+	foundEffortHigh := false
+	for i := 0; i+1 < len(plainLines); i++ {
+		if plainLines[i] == "--effort" && plainLines[i+1] == "high" {
+			foundEffortHigh = true
+			break
+		}
+	}
+	if !foundEffortHigh {
+		t.Errorf("Complete(gemini-4-neon, high) expected --effort high, got:\n%s", string(rawPlain))
+	}
 }

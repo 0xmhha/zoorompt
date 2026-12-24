@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -28,11 +29,16 @@ func NormalizeClaudeStream(rawJSONL []byte, allowedCommands []string, allowList 
 }
 
 // NormalizeAntigravityStream parses an Antigravity CLI (`agy -p --output-format stream-json`) JSONL stream (F-36).
-// Supports both Claude-compatible stream-json frames and Antigravity top-level init/message/tool_use/tool_result frames.
+// Supports live agy 1.6.3 `event: "init"|"step_update"|"result"|"error"` frames, Claude-compatible stream-json frames,
+// and legacy Antigravity top-level `type: "init"|"message"|"tool_use"|"tool_result"` frames.
 func NormalizeAntigravityStream(rawJSONL []byte, allowedCommands []string, allowList *AllowListCheck) (NormalizedTrace, error) {
 	rawFrames, err := parseJSONLFrames(rawJSONL)
 	if err != nil {
 		return NormalizedTrace{}, err
+	}
+	if isAntigravityEventStream(rawFrames) {
+		adapted := adaptAntigravityEventFrames(rawFrames)
+		return normalizeClaudeFrames(rawJSONL, adapted, allowedCommands, allowList)
 	}
 	adapted := make([]map[string]any, 0, len(rawFrames))
 	for _, f := range rawFrames {
@@ -89,6 +95,308 @@ func NormalizeAntigravityStream(rawJSONL []byte, allowedCommands []string, allow
 		}
 	}
 	return normalizeClaudeFrames(rawJSONL, adapted, allowedCommands, allowList)
+}
+
+func isAntigravityEventStream(frames []map[string]any) bool {
+	for _, f := range frames {
+		if strings.TrimSpace(stringField(f, "event")) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+type agyStepAccum struct {
+	index        int
+	stepType     string
+	state        string
+	model        string
+	text         strings.Builder
+	fullText     string
+	toolName     string
+	toolID       string
+	toolInput    map[string]any
+	toolOutput   string
+	errMsg       string
+	isError      bool
+	durationMS   int64
+	tokensIn     int64
+	tokensOut    int64
+	tokensCached int64
+}
+
+func adaptAntigravityEventFrames(rawFrames []map[string]any) []map[string]any {
+	adapted := make([]map[string]any, 0, len(rawFrames)+2)
+	var initModel string
+	var stepOrder []int
+	stepsByIdx := make(map[int]*agyStepAccum)
+	var resultFrames []map[string]any
+	var errorFrames []map[string]any
+	var initFrame map[string]any
+
+	for i, f := range rawFrames {
+		ev := strings.ToLower(strings.TrimSpace(stringField(f, "event")))
+		switch ev {
+		case "init":
+			initObj := mapOrEmpty(f["init"])
+			if len(initObj) == 0 {
+				initObj = shallowCopyMap(f)
+			}
+			cp := shallowCopyMap(initObj)
+			cp["type"] = "system"
+			cp["subtype"] = "init"
+			if m := stringField(cp, "model"); m != "" {
+				initModel = m
+			}
+			initFrame = cp
+
+		case "step_update":
+			su := mapOrEmpty(f["step_update"])
+			if len(su) == 0 {
+				su = f
+			}
+			idx := intField(su, "step_index")
+			if idx <= 0 {
+				idx = i + 1
+			}
+			acc, exists := stepsByIdx[idx]
+			if !exists {
+				acc = &agyStepAccum{index: idx}
+				stepsByIdx[idx] = acc
+				stepOrder = append(stepOrder, idx)
+			}
+			if st := strings.ToLower(strings.TrimSpace(stringField(su, "step_type"))); st != "" {
+				acc.stepType = st
+			}
+			state := strings.ToUpper(strings.TrimSpace(stringField(su, "state")))
+			if state != "" {
+				acc.state = state
+			}
+			if m := firstNonEmpty(stringField(su, "model"), initModel); m != "" {
+				acc.model = m
+			}
+			if delta := stringField(su, "text_delta"); delta != "" {
+				// Avoid doubling if a final DONE frame repeats the entire already-accumulated text.
+				if !(state == "DONE" && acc.text.Len() > 0 && acc.text.String() == delta) {
+					acc.text.WriteString(delta)
+				}
+			}
+			if full := firstNonEmpty(stringField(su, "response"), stringField(su, "text"), extractTextContent(su["content"])); full != "" {
+				acc.fullText = full
+			}
+			if tn := firstNonEmpty(stringField(su, "tool_name"), stringField(su, "tool"), stringField(su, "name")); tn != "" {
+				acc.toolName = tn
+			}
+			if tid := firstNonEmpty(stringField(su, "tool_use_id"), stringField(su, "id")); tid != "" {
+				acc.toolID = tid
+			}
+			if inp := mapOrEmpty(su["tool_input"]); len(inp) > 0 {
+				acc.toolInput = inp
+			} else if inp := mapOrEmpty(su["input"]); len(inp) > 0 {
+				acc.toolInput = inp
+			} else if inp := mapOrEmpty(su["arguments"]); len(inp) > 0 {
+				acc.toolInput = inp
+			} else if cmd := stringField(su, "command"); cmd != "" {
+				acc.toolInput = map[string]any{"command": cmd}
+				if acc.toolName == "" {
+					acc.toolName = "Bash"
+				}
+			}
+			if out := firstNonEmpty(stringField(su, "tool_output"), stringField(su, "output"), extractTextContent(su["result"])); out != "" {
+				acc.toolOutput = out
+			}
+			if errStr := firstNonEmpty(stringField(su, "error"), stringField(mapOrEmpty(su["error"]), "message")); errStr != "" {
+				acc.errMsg = errStr
+				acc.isError = true
+			}
+			if state == "ERROR" || state == "FAILED" || boolField(su, "is_error") {
+				acc.isError = true
+			}
+			if durMS := int64Field(su, "duration_ms"); durMS > 0 {
+				acc.durationMS = durMS
+			} else if durSec := floatField(su, "duration_seconds"); durSec > 0 {
+				acc.durationMS = int64(math.Round(durSec * 1000))
+			}
+			if usage := mapOrEmpty(su["usage"]); len(usage) > 0 {
+				if v := int64Field(usage, "input_tokens"); v > 0 {
+					acc.tokensIn = v
+				}
+				if v := int64Field(usage, "output_tokens"); v > 0 {
+					acc.tokensOut = v
+				}
+				if v := int64Field(usage, "cache_read_tokens"); v > 0 {
+					acc.tokensCached = v
+				} else if v := int64Field(usage, "cache_read_input_tokens"); v > 0 {
+					acc.tokensCached = v
+				}
+			}
+
+		case "result":
+			resObj := mapOrEmpty(f["result"])
+			if len(resObj) == 0 {
+				resObj = f
+			}
+			status := strings.ToUpper(strings.TrimSpace(stringField(resObj, "status")))
+			isErr := status == "ERROR" || status == "FAILED" || status == "FAILURE" || boolField(resObj, "is_error")
+			errMsg := firstNonEmpty(stringField(resObj, "error"), stringField(mapOrEmpty(resObj["error"]), "message"))
+			respText := firstNonEmpty(stringField(resObj, "response"), stringField(resObj, "result"), errMsg, stringField(resObj, "message"))
+
+			durMS := int64Field(resObj, "duration_ms")
+			if durMS == 0 {
+				if durSec := floatField(resObj, "duration_seconds"); durSec > 0 {
+					durMS = int64(math.Round(durSec * 1000))
+				}
+			}
+			numTurns := intField(resObj, "num_turns")
+
+			usageObj := mapOrEmpty(resObj["usage"])
+			inTok := int64Field(usageObj, "input_tokens")
+			outTok := int64Field(usageObj, "output_tokens")
+			cachedTok := int64Field(usageObj, "cache_read_tokens")
+			if cachedTok == 0 {
+				cachedTok = int64Field(usageObj, "cache_read_input_tokens")
+			}
+
+			subtype := "success"
+			if isErr {
+				subtype = "error"
+			}
+			resFrame := map[string]any{
+				"type":           "result",
+				"subtype":        subtype,
+				"is_error":       isErr,
+				"result":         respText,
+				"num_turns":      numTurns,
+				"duration_ms":    durMS,
+				"total_cost_usd": floatField(resObj, "total_cost_usd"),
+				"usage": map[string]any{
+					"input_tokens":            inTok,
+					"output_tokens":           outTok,
+					"cache_read_input_tokens": cachedTok,
+				},
+			}
+			if pd, ok := resObj["permission_denials"]; ok {
+				resFrame["permission_denials"] = pd
+			}
+			if m := firstNonEmpty(stringField(resObj, "model"), initModel); m != "" {
+				resFrame["modelUsage"] = map[string]any{
+					m: map[string]any{
+						"inputTokens":  inTok,
+						"outputTokens": outTok,
+					},
+				}
+			}
+			resultFrames = append(resultFrames, resFrame)
+
+		case "error":
+			errorFrames = append(errorFrames, map[string]any{
+				"type":    "error",
+				"error":   f["error"],
+				"message": firstNonEmpty(stringField(f, "message"), stringField(mapOrEmpty(f["error"]), "message")),
+				"status":  intField(f, "status"),
+			})
+
+		default:
+			if strings.TrimSpace(stringField(f, "type")) != "" {
+				adapted = append(adapted, f)
+			}
+		}
+	}
+
+	out := make([]map[string]any, 0, len(stepOrder)*2+len(resultFrames)+len(errorFrames)+len(adapted)+1)
+	if initFrame != nil {
+		out = append(out, initFrame)
+	}
+	out = append(out, adapted...)
+
+	for _, idx := range stepOrder {
+		acc := stepsByIdx[idx]
+		model := firstNonEmpty(acc.model, initModel)
+		usageMap := map[string]any{
+			"input_tokens":            acc.tokensIn,
+			"output_tokens":           acc.tokensOut,
+			"cache_read_input_tokens": acc.tokensCached,
+		}
+
+		isToolStep := acc.toolName != "" ||
+			strings.Contains(acc.stepType, "tool") ||
+			strings.Contains(acc.stepType, "command") ||
+			strings.Contains(acc.stepType, "file_")
+
+		if isToolStep {
+			toolID := firstNonEmpty(acc.toolID, fmt.Sprintf("tu_agy_%d", acc.index))
+			toolName := firstNonEmpty(acc.toolName, acc.stepType, "tool")
+			inp := acc.toolInput
+			if inp == nil {
+				inp = map[string]any{}
+			}
+			out = append(out, map[string]any{
+				"type": "assistant",
+				"message": map[string]any{
+					"model": model,
+					"usage": usageMap,
+					"content": []any{
+						map[string]any{
+							"type":  "tool_use",
+							"id":    toolID,
+							"name":  toolName,
+							"input": inp,
+						},
+					},
+				},
+			})
+			resContent := firstNonEmpty(acc.toolOutput, acc.errMsg, acc.fullText, acc.text.String())
+			if resContent != "" || acc.state == "DONE" || acc.isError {
+				out = append(out, map[string]any{
+					"type": "user",
+					"message": map[string]any{
+						"content": []any{
+							map[string]any{
+								"type":        "tool_result",
+								"tool_use_id": toolID,
+								"is_error":    acc.isError,
+								"content":     resContent,
+							},
+						},
+					},
+				})
+			}
+			continue
+		}
+
+		text := strings.TrimSpace(acc.text.String())
+		if text == "" {
+			text = strings.TrimSpace(acc.fullText)
+		}
+		if text == "" && acc.errMsg != "" {
+			text = acc.errMsg
+		}
+		if text == "" {
+			continue
+		}
+
+		frame := map[string]any{
+			"type": "assistant",
+			"message": map[string]any{
+				"model": model,
+				"usage": usageMap,
+				"content": []any{
+					map[string]any{
+						"type": "text",
+						"text": text,
+					},
+				},
+			},
+		}
+		if acc.isError && acc.errMsg != "" {
+			frame["error"] = acc.errMsg
+		}
+		out = append(out, frame)
+	}
+
+	out = append(out, errorFrames...)
+	out = append(out, resultFrames...)
+	return out
 }
 
 // NormalizeCodexStream parses a Codex CLI (`codex exec --json`) JSONL event stream (F-36).
@@ -1287,17 +1595,47 @@ func isSystemInitFrame(f map[string]any) bool {
 }
 
 func parseSystemInit(f map[string]any) LoadedMetadata {
+	plugins, builtinPlugins := parsePluginsSlice(f["plugins"])
 	return LoadedMetadata{
 		ClaudeCodeVersion: stringField(f, "claude_code_version"),
 		Model:             stringField(f, "model"),
 		CWD:               stringField(f, "cwd"),
 		Skills:            parseNameSlice(f["skills"]),
-		Plugins:           parseNameSlice(f["plugins"]),
+		Plugins:           plugins,
+		BuiltinPlugins:    builtinPlugins,
 		Tools:             parseNameSlice(f["tools"]),
 		MCPServers:        parseNameSlice(f["mcp_servers"]),
 		MemoryPaths:       parseNameSlice(f["memory_paths"]),
 		HasSystemInit:     true,
 	}
+}
+
+func parsePluginsSlice(raw any) (plugins []string, builtinPlugins []string) {
+	arr, ok := raw.([]any)
+	if !ok || len(arr) == 0 {
+		return []string{}, nil
+	}
+	plugins = make([]string, 0, len(arr))
+	for _, elem := range arr {
+		switch v := elem.(type) {
+		case string:
+			if s := strings.TrimSpace(v); s != "" {
+				plugins = append(plugins, s)
+			}
+		case map[string]any:
+			name := firstNonEmpty(stringField(v, "name"), stringField(v, "id"), stringField(v, "path"))
+			if name == "" {
+				continue
+			}
+			plugins = append(plugins, name)
+			p := strings.TrimSpace(stringField(v, "path"))
+			src := strings.TrimSpace(stringField(v, "source"))
+			if strings.EqualFold(p, "builtin") || strings.HasSuffix(strings.ToLower(src), "@builtin") {
+				builtinPlugins = append(builtinPlugins, name)
+			}
+		}
+	}
+	return plugins, builtinPlugins
 }
 
 func parseNameSlice(raw any) []string {

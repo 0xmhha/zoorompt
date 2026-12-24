@@ -107,3 +107,134 @@ export const IconStop: React.FC<IconProps> = ({ size = 13 }) => (
     <rect x="6.5" y="6.5" width="5" height="5" rx="0.75" fill="currentColor" />
   </svg>
 );
+
+export const IconPlaybook: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M4.5 2.75h9A1.5 1.5 0 0 1 15 4.25v10.5a.75.75 0 0 1-1.15.63L9 12.25l-4.85 3.13A.75.75 0 0 1 3 14.75V4.25a1.5 1.5 0 0 1 1.5-1.5Z" />
+    <path d="M6.5 6.5h5M6.5 9.25h3.5" />
+  </svg>
+);
+
+export const IconAgent: React.FC<IconProps> = ({ size = 15 }) => (
+  <svg {...baseProps(size)}>
+    <rect x="3" y="5" width="12" height="9" rx="2.25" />
+    <path d="M9 2.5V5M6.75 9.5h.01M11.25 9.5h.01" />
+    <circle cx="6.75" cy="9.5" r="0.6" fill="currentColor" />
+    <circle cx="11.25" cy="9.5" r="0.6" fill="currentColor" />
+    <path d="M6.75 11.75h4.5" />
+  </svg>
+);
+
+export const IconSparkles: React.FC<IconProps> = ({ size = 15 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M9 2.5l1.35 3.65L14 7.5l-3.65 1.35L9 12.5l-1.35-3.65L4 7.5l3.65-1.35L9 2.5Z" />
+    <path d="M14 12.25l.65 1.6 1.6.65-1.6.65-.65 1.6-.65-1.6-1.6-.65 1.6-.65.65-1.6Z" />
+  </svg>
+);
+
+export const IconHelp: React.FC<IconProps> = ({ size = 13 }) => (
+  <svg {...baseProps(size)}>
+    <circle cx="9" cy="9" r="6.75" />
+    <path d="M7.15 7.1a1.9 1.9 0 0 1 3.7.65c0 1.25-1.85 1.55-1.85 2.75" />
+    <circle cx="9" cy="12.9" r="0.55" fill="currentColor" />
+  </svg>
+);
+
+export const IconPluginLint: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M3.5 9.25 7 12.75 14.5 5.25" />
+    <circle cx="9" cy="9" r="6.75" />
+  </svg>
+);
+
+export const IconPluginFormat: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M3.5 5h11M3.5 9h8M3.5 13h11M13 7.5l2 1.5-2 1.5" />
+  </svg>
+);
+
+export const IconPluginReview: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M3.25 4.25h11.5v8.25H7.25L4 15v-2.5h-.75V4.25Z" />
+    <path d="M6.25 7.5h5.5M6.25 10h3.5" />
+  </svg>
+);
+
+export const IconPluginSnippet: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M6.5 5.5 3 9l3.5 3.5M11.5 5.5 15 9l-3.5 3.5M10 4l-2 10" />
+  </svg>
+);
+
+export const IconPluginBook: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M3.5 3.25h4.25A1.75 1.75 0 0 1 9.5 5v9.75H5a1.5 1.5 0 0 0-1.5 1.5v-13Z" />
+    <path d="M14.5 3.25h-3.25A1.75 1.75 0 0 0 9.5 5v9.75H13a1.5 1.5 0 0 1 1.5 1.5v-13Z" />
+  </svg>
+);
+
+export const IconPluginGrade: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M3.25 13.75h11.5" />
+    <rect x="4.25" y="8.75" width="2.25" height="5" rx="0.5" />
+    <rect x="7.875" y="5.75" width="2.25" height="8" rx="0.5" />
+    <rect x="11.5" y="3.5" width="2.25" height="10.25" rx="0.5" />
+  </svg>
+);
+
+export const IconPluginLens: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <circle cx="8.25" cy="8.25" r="4.75" />
+    <path d="M11.75 11.75 15 15" />
+    <path d="M6.25 8.25h4M8.25 6.25v4" />
+  </svg>
+);
+
+export const IconPluginShield: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M9 2.5 14.5 4.75v4.1c0 3.25-2.25 5.7-5.5 6.65-3.25-.95-5.5-3.4-5.5-6.65v-4.1L9 2.5Z" />
+    <path d="M6.75 9l1.6 1.6L11.5 7.5" />
+  </svg>
+);
+
+export const IconPluginStorage: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <ellipse cx="9" cy="4.75" rx="5.5" ry="2" />
+    <path d="M3.5 4.75v8.5c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2v-8.5" />
+    <path d="M3.5 9c0 1.1 2.46 2 5.5 2s5.5-.9 5.5-2" />
+  </svg>
+);
+
+export const IconPluginPuzzle: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M6.5 3.5h5v2.2a1.4 1.4 0 1 1 0 2.6v2.2h-2.2a1.4 1.4 0 1 1-2.6 0H4.5v-5h2a1.4 1.4 0 1 1 0-2Z" />
+  </svg>
+);
+
+export const PluginIcon: React.FC<{ icon?: string; size?: number }> = ({
+  icon,
+  size = 17,
+}) => {
+  switch (icon) {
+    case "lint":
+      return <IconPluginLint size={size} />;
+    case "format":
+      return <IconPluginFormat size={size} />;
+    case "review":
+      return <IconPluginReview size={size} />;
+    case "snippet":
+      return <IconPluginSnippet size={size} />;
+    case "book":
+      return <IconPluginBook size={size} />;
+    case "grade":
+      return <IconPluginGrade size={size} />;
+    case "lens":
+      return <IconPluginLens size={size} />;
+    case "shield":
+      return <IconPluginShield size={size} />;
+    case "storage":
+      return <IconPluginStorage size={size} />;
+    default:
+      return <IconPluginPuzzle size={size} />;
+  }
+};

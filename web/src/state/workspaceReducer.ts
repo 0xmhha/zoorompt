@@ -19,10 +19,14 @@ export type NavDestination =
   | "editor"
   | "playground"
   | "timeline"
+  | "playbook"
   | "plugins"
+  | "plugin_panel"
   | "publish"
   | "tutorials"
   | "settings";
+
+export type UIExperienceMode = "guided" | "advanced";
 
 export type ThemeMode = "auto" | "light" | "dark";
 
@@ -79,6 +83,9 @@ export interface WorkspaceState {
   activeRunId: string | null;
 
   nav: NavDestination;
+  activePluginInstallId: string | null;
+  uiMode: UIExperienceMode;
+  agentModalOpen: boolean;
   hasUserChosenNav: boolean;
   layoutPreset: LayoutPreset;
   railCollapsed: boolean;
@@ -180,6 +187,9 @@ export function createInitialWorkspaceState(): WorkspaceState {
     activeRunId: null,
 
     nav: "editor",
+    activePluginInstallId: null,
+    uiMode: "guided",
+    agentModalOpen: false,
     hasUserChosenNav: false,
     layoutPreset: "default",
     railCollapsed: true,
@@ -191,7 +201,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     blindVoteOpen: false,
 
     selectedRunner: "claudecode",
-    selectedModel: "claude-sonnet-4-6",
+    selectedModel: "sonnet",
     selectedMode: "harness",
     selectedEffort: "medium",
     spentUsd: 0,
@@ -255,6 +265,9 @@ export type WorkspaceAction =
   | { type: "SET_ACTIVE_TIMELINE"; timeline: RunTimelineDTO | null }
   | { type: "SET_ACTIVE_CONTEXT_LEDGER"; contextLedger: RunContextLedgerDTO | null }
   | { type: "SET_NAV"; nav: NavDestination }
+  | { type: "OPEN_PLUGIN_PANEL"; installId: string }
+  | { type: "SET_UI_MODE"; mode: UIExperienceMode }
+  | { type: "SET_AGENT_MODAL_OPEN"; open: boolean }
   | { type: "APPLY_LAYOUT_PRESET"; preset: LayoutPreset }
   | { type: "TOGGLE_RAIL" }
   | { type: "SET_RAIL_COLLAPSED"; collapsed: boolean }
@@ -356,7 +369,7 @@ export function workspaceReducer(
         diagnostics: [],
         uiCards: [],
         nav: "editor",
-        hasUserChosenNav: false,
+        hasUserChosenNav: true,
       };
 
     case "SELECT_PROJECT":
@@ -506,7 +519,27 @@ export function workspaceReducer(
       return { ...state, activeContextLedger: action.contextLedger };
 
     case "SET_NAV":
-      return { ...state, nav: action.nav, hasUserChosenNav: true };
+      return {
+        ...state,
+        nav: action.nav,
+        activePluginInstallId:
+          action.nav === "plugin_panel" ? state.activePluginInstallId : null,
+        hasUserChosenNav: true,
+      };
+
+    case "OPEN_PLUGIN_PANEL":
+      return {
+        ...state,
+        nav: "plugin_panel",
+        activePluginInstallId: action.installId,
+        hasUserChosenNav: true,
+      };
+
+    case "SET_UI_MODE":
+      return { ...state, uiMode: action.mode };
+
+    case "SET_AGENT_MODAL_OPEN":
+      return { ...state, agentModalOpen: action.open };
 
     case "APPLY_LAYOUT_PRESET": {
       switch (action.preset) {

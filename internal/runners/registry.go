@@ -59,7 +59,7 @@ func NewDefaultRegistry(cfg DefaultRegistryConfig) *Registry {
 		OSVersion: cfg.OSVersion,
 	}))
 	reg.Register(NewCodexRunner(CodexConfig{
-		BinaryPath: cfg.CodexBinaryPath,
+		BinaryPath: ResolveBinaryPath("codex", cfg.CodexBinaryPath),
 		Store:      cfg.Store,
 		Gate:       cfg.Gate,
 		Secrets:    cfg.Secrets,

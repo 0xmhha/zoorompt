@@ -92,19 +92,24 @@ func (s *Server) computeCapabilitiesAndDoctor(ctx context.Context) (Capabilities
 		})
 	}
 
-	// 3. Runners check (Claude CLI & local loopback Ollama)
+	// 3. Runners check (Claude CLI, Antigravity CLI & local loopback Ollama)
 	var runnerInfos []runners.RunnerInfo
 	if s.deps.Runners != nil {
 		runnerInfos = s.deps.Runners.ListInfo(ctx)
 	}
-	var claudeFound, ollamaFound bool
-	var claudeVer, ollamaVer string
+	var claudeFound, agyFound, ollamaFound bool
+	var claudeVer, agyVer, ollamaVer string
 	for _, ri := range runnerInfos {
 		switch ri.Name {
 		case runners.RunnerClaudeCode:
 			if ri.Available {
 				claudeFound = true
 				claudeVer = ri.Version
+			}
+		case runners.RunnerAntigravity:
+			if ri.Available {
+				agyFound = true
+				agyVer = ri.Version
 			}
 		case runners.RunnerOllama:
 			if ri.Available {
@@ -131,7 +136,24 @@ func (s *Server) computeCapabilitiesAndDoctor(ctx context.Context) (Capabilities
 			Name:        "Claude Code CLI Runner (F-35)",
 			Status:      "warn",
 			Message:     "Claude Code CLI is not currently detected in PATH.",
-			Remediation: "Install Claude Code CLI or run experiments via Claude API / local Ollama.",
+			Remediation: "Install Claude Code CLI or set custom path in Agent Connection Center.",
+		})
+	}
+
+	if agyFound {
+		checks = append(checks, DoctorCheckDTO{
+			ID:      "antigravity_cli",
+			Name:    "Antigravity CLI Runner (F-36)",
+			Status:  "pass",
+			Message: "Detected agy CLI " + agyVer + " (Neon & Hydrogen ready).",
+		})
+	} else {
+		checks = append(checks, DoctorCheckDTO{
+			ID:          "antigravity_cli",
+			Name:        "Antigravity CLI Runner (F-36)",
+			Status:      "warn",
+			Message:     "Antigravity CLI (agy) is not currently detected in PATH.",
+			Remediation: "Install agy CLI or set custom binary path in Agent Connection Center.",
 		})
 	}
 

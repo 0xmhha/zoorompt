@@ -47,6 +47,7 @@ export const DEMO_PROJECTS: ProjectDTO[] = [
 
 export const V1_CONTENT = `---
 name: sample-chart-skill
+description: Generate HTML revenue charts from CSV input data.
 version: 1.0.0
 ---
 
@@ -60,6 +61,7 @@ Keep response concise.
 
 export const V2_CONTENT = `---
 name: sample-chart-skill
+description: Generate self-contained HTML inline-SVG charts from CSV data using Python stdlib only.
 version: 1.1.0
 ---
 

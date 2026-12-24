@@ -32,9 +32,12 @@ import {
   LiveClientStatusDTOSchema,
   PackageReportDTOSchema,
   PlaygroundRunResponseDTOSchema,
+  PlaybookNoteDTOSchema,
   PluginScanReportDTOSchema,
   ProjectDTOSchema,
+  ProjectPlaybookDTOSchema,
   PromptChangedResponseDTOSchema,
+  QuickCompareResponseDTOSchema,
   ReleaseDTOSchema,
   ReleaseRecordDTOSchema,
   RestoreResultDTOSchema,
@@ -45,7 +48,11 @@ import {
   RunContextLedgerDTOSchema,
   RunDetailDTOSchema,
   RunTimelineDTOSchema,
+  RunnerConfigDTOSchema,
+  RunnerDetailsListResponseSchema,
   RunnerInfoDTOSchema,
+  RunnerTestResultDTOSchema,
+  OptimizeVersionResponseDTOSchema,
   ScenarioDTOSchema,
   SecretsStatusResponseSchema,
   StepCheckResultDTOSchema,
@@ -79,11 +86,16 @@ import {
   type LensDefinitionDTO,
   type LiveClientPlanDTO,
   type LiveClientStatusDTO,
+  type OptimizeVersionResponseDTO,
   type PackageReportDTO,
+  type PlaybookNoteCategory,
+  type PlaybookNoteDTO,
   type PlaygroundRunResponseDTO,
   type PluginScanReportDTO,
   type ProjectDTO,
+  type ProjectPlaybookDTO,
   type PromptChangedResponseDTO,
+  type QuickCompareResponseDTO,
   type ReleaseRecordDTO,
   type RestoreResultDTO,
   type ReviewDTO,
@@ -92,6 +104,9 @@ import {
   type RunContextLedgerDTO,
   type RunDetailDTO,
   type RunTimelineDTO,
+  type RunnerConfigDTO,
+  type RunnerDetailDTO,
+  type RunnerTestResultDTO,
   type ScenarioDTO,
   type StepCheckResultDTO,
   type SyncConfigDTO,
@@ -1496,6 +1511,120 @@ export class ZooromptClient {
       method: "PUT",
       body: cfg,
     });
+  }
+
+  // ---- AI Agent Connection Center, AI Optimize, Quick A/B, Playbook & Catalog Auto-Scan ----
+
+  async listRunnerDetails(): Promise<RunnerDetailDTO[]> {
+    const res = await this.request(
+      "/api/runners/details",
+      RunnerDetailsListResponseSchema,
+    );
+    return res.items;
+  }
+
+  testRunner(input: {
+    runner: string;
+    model: string;
+    effort?: string;
+  }): Promise<RunnerTestResultDTO> {
+    return this.request("/api/runners/test", RunnerTestResultDTOSchema, {
+      method: "POST",
+      body: input,
+    });
+  }
+
+  getRunnerConfig(): Promise<RunnerConfigDTO> {
+    return this.request("/api/runners/config", RunnerConfigDTOSchema);
+  }
+
+  saveRunnerConfig(cfg: RunnerConfigDTO): Promise<RunnerConfigDTO> {
+    return this.request("/api/runners/config", RunnerConfigDTOSchema, {
+      method: "PUT",
+      body: cfg,
+    });
+  }
+
+  optimizeVersion(
+    projectId: string,
+    versionId: string,
+    input: {
+      goal: string;
+      targetFile?: string;
+      runner?: string;
+      model: string;
+      effort?: string;
+      runId?: string;
+      experimentId?: string;
+      includeGuides?: boolean;
+      confirmProvider?: boolean;
+    },
+  ): Promise<OptimizeVersionResponseDTO> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/optimize`,
+      OptimizeVersionResponseDTOSchema,
+      { method: "POST", body: input },
+    );
+  }
+
+  quickCompare(
+    projectId: string,
+    input: {
+      name?: string;
+      aVersionId: string;
+      bVersionId: string;
+      promptMessage: string;
+      criteria: string;
+      goal?: string;
+      runner: string;
+      model: string;
+      mode?: "harness" | "controlled";
+      effort?: string;
+      authMode?: string;
+      repeats?: number;
+      costCap?: number;
+      confirmProvider: boolean;
+    },
+  ): Promise<QuickCompareResponseDTO> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/quick-compare`,
+      QuickCompareResponseDTOSchema,
+      { method: "POST", body: input },
+    );
+  }
+
+  scanCatalogPlugin(pluginId: string): Promise<PluginScanReportDTO> {
+    return this.request(
+      "/api/plugins/catalog/scan",
+      PluginScanReportDTOSchema,
+      { method: "POST", body: { pluginId } },
+    );
+  }
+
+  getProjectPlaybook(projectId: string): Promise<ProjectPlaybookDTO> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/playbook`,
+      ProjectPlaybookDTOSchema,
+    );
+  }
+
+  addPlaybookNote(
+    projectId: string,
+    input: {
+      versionId?: string;
+      experimentId?: string;
+      runId?: string;
+      category: PlaybookNoteCategory;
+      title: string;
+      body: string;
+      tags?: string[];
+    },
+  ): Promise<PlaybookNoteDTO> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/playbook/notes`,
+      PlaybookNoteDTOSchema,
+      { method: "POST", body: input },
+    );
   }
 }
 

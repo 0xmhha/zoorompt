@@ -289,25 +289,26 @@ type RunSpec struct {
 
 // Prepared holds validated, materialized slot paths and computed environment metadata for one run.
 type Prepared struct {
-	RunID            string
-	RunnerName       string
-	Slot             int
-	SlotDir          string
-	HomeDir          string
-	WorkDir          string
-	TmpDir           string
-	PluginDir        string
-	SystemPromptFile string
-	MCPConfigFile    string
-	SettingsFile     string // optional isolated settings.json (e.g., apiKeyHelper under slot-k/home/.claude/settings.json)
-	SkillName        string
-	Spec             RunSpec
-	ExcludedPrivate  []string
-	IgnoreWorkPaths  map[string]struct{} // e.g. skill install dir under workdir for Codex
-	Mocked           bool
-	AllowList        *trace.AllowListCheck
-	Environment      store.Environment
-	PreparedAt       time.Time
+	RunID                  string
+	RunnerName             string
+	Slot                   int
+	SlotDir                string
+	HomeDir                string
+	WorkDir                string
+	TmpDir                 string
+	PluginDir              string
+	SystemPromptFile       string
+	AppendSystemPromptFile string // optional --append-system-prompt-file for harness-mode plain prompts
+	MCPConfigFile          string
+	SettingsFile           string // optional isolated settings.json (e.g., apiKeyHelper under slot-k/home/.claude/settings.json)
+	SkillName              string
+	Spec                   RunSpec
+	ExcludedPrivate        []string
+	IgnoreWorkPaths        map[string]struct{} // e.g. skill install dir under workdir for Codex
+	Mocked                 bool
+	AllowList              *trace.AllowListCheck
+	Environment            store.Environment
+	PreparedAt             time.Time
 }
 
 // RunResult captures all normalized outputs, context ledger turns, artifacts, and metrics for one run.
@@ -352,13 +353,30 @@ type RunResult struct {
 
 // --- Runner Registry (GET /api/runners) ---
 
-// RunnerInfo summarizes a registered runner's detected version, availability, and capabilities.
+// RunnerInfo summarizes a registered runner's detected version, availability, resolved binary path, and capabilities.
 type RunnerInfo struct {
 	Name         string       `json:"name"`
 	Version      string       `json:"version"`
 	Available    bool         `json:"available"`
 	VersionError string       `json:"versionError,omitempty"`
+	ResolvedPath string       `json:"resolvedPath,omitempty"`
 	Capabilities Capabilities `json:"capabilities"`
+}
+
+// ModelOption describes an available model preset or dynamically probed model for a runner.
+type ModelOption struct {
+	ID          string `json:"id"`
+	Label       string `json:"label"`
+	Tier        string `json:"tier"`
+	Recommended bool   `json:"recommended"`
+}
+
+type binaryPathProvider interface {
+	ResolvedPath() string
+}
+
+type binaryPathSetter interface {
+	SetBinaryPath(path string)
 }
 
 // Registry holds all compiled-in core runners for lookup by engine and discovery by GET /api/runners.
@@ -409,7 +427,32 @@ func (reg *Registry) Names() []string {
 	return out
 }
 
-// ListInfo probes every registered runner's Version and Capabilities for GET /api/runners.
+// SetBinaryOverride updates the configured binary path for a CLI runner live at runtime
+// without requiring a server restart. Thread-safe across concurrent probes and runs.
+func (reg *Registry) SetBinaryOverride(runnerName, binaryPath string) error {
+	name := strings.TrimSpace(runnerName)
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	r, ok := reg.runners[name]
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrRunnerNotFound, name)
+	}
+	if setter, ok := r.(binaryPathSetter); ok {
+		setter.SetBinaryPath(binaryPath)
+	}
+	// CodexRunner holds cfg.BinaryPath immutably inside codex.go; swap a fresh copy in Registry
+	// so Version() and Run() immediately use the updated path with zero data race.
+	if cr, ok := r.(*CodexRunner); ok {
+		cfgCopy := cr.cfg
+		cfgCopy.BinaryPath = ResolveBinaryPath("codex", binaryPath)
+		newCR := NewCodexRunner(cfgCopy)
+		newCR.SetBinaryPath(binaryPath)
+		reg.runners[name] = newCR
+	}
+	return nil
+}
+
+// ListInfo probes every registered runner's Version, ResolvedPath, and Capabilities for GET /api/runners.
 func (reg *Registry) ListInfo(ctx context.Context) []RunnerInfo {
 	reg.mu.RLock()
 	list := make([]Runner, 0, len(reg.order))
@@ -432,12 +475,105 @@ func (reg *Registry) ListInfo(ctx context.Context) []RunnerInfo {
 			Available:    err == nil && strings.TrimSpace(ver) != "",
 			Capabilities: r.Capabilities(),
 		}
+		if bp, ok := r.(binaryPathProvider); ok {
+			info.ResolvedPath = bp.ResolvedPath()
+		}
 		if err != nil {
 			info.VersionError = err.Error()
 		}
 		infos = append(infos, info)
 	}
 	return infos
+}
+
+// ListModels returns available model options for the named runner, combining curated presets
+// with live discovery for Antigravity (`agy models`, cached 60s) and Ollama (`GET /api/tags`).
+func (reg *Registry) ListModels(ctx context.Context, runnerName string) []ModelOption {
+	name := strings.ToLower(strings.TrimSpace(runnerName))
+	switch name {
+	case RunnerClaudeCode:
+		return []ModelOption{
+			{ID: "opus", Label: "Claude Opus (Latest)", Tier: "flagship", Recommended: true},
+			{ID: "sonnet", Label: "Claude Sonnet (Latest)", Tier: "balanced", Recommended: true},
+			{ID: "claude-opus-4-6", Label: "Claude Opus 4.6", Tier: "flagship", Recommended: false},
+			{ID: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6", Tier: "balanced", Recommended: false},
+			{ID: "haiku", Label: "Claude Haiku (Latest)", Tier: "fast", Recommended: false},
+		}
+	case RunnerClaudeAPI:
+		return []ModelOption{
+			{ID: "claude-opus-4-6", Label: "Claude Opus 4.6", Tier: "flagship", Recommended: true},
+			{ID: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6", Tier: "balanced", Recommended: true},
+			{ID: "claude-haiku-4-5", Label: "Claude Haiku 4.5", Tier: "fast", Recommended: false},
+		}
+	case RunnerAntigravity:
+		if r, ok := reg.Get(RunnerAntigravity); ok {
+			if ar, ok := r.(*AntigravityRunner); ok {
+				return ar.ListModels(ctx)
+			}
+		}
+		return defaultAntigravityModels()
+	case RunnerOllama:
+		if r, ok := reg.Get(RunnerOllama); ok {
+			if or, ok := r.(*OllamaRunner); ok {
+				probeCtx, cancel := context.WithTimeout(ctx, defaultVersionTimeout)
+				models, err := or.ListLocalModels(probeCtx)
+				cancel()
+				if err == nil && len(models) > 0 {
+					opts := make([]ModelOption, 0, len(models))
+					for i, m := range models {
+						opts = append(opts, ModelOption{
+							ID:          m,
+							Label:       m,
+							Tier:        "local",
+							Recommended: i == 0,
+						})
+					}
+					return opts
+				}
+			}
+		}
+		return []ModelOption{}
+	case RunnerOpenAI:
+		return []ModelOption{
+			{ID: "gpt-4.1", Label: "GPT-4.1", Tier: "flagship", Recommended: true},
+			{ID: "gpt-4o", Label: "GPT-4o", Tier: "balanced", Recommended: true},
+			{ID: "o3-mini", Label: "o3-mini", Tier: "reasoning", Recommended: false},
+			{ID: "gpt-4o-mini", Label: "GPT-4o mini", Tier: "fast", Recommended: false},
+		}
+	case RunnerCodex:
+		return []ModelOption{
+			{ID: "o4-mini", Label: "o4-mini", Tier: "reasoning", Recommended: true},
+			{ID: "gpt-5", Label: "GPT-5", Tier: "flagship", Recommended: false},
+			{ID: "codex-mini", Label: "Codex mini", Tier: "fast", Recommended: false},
+		}
+	default:
+		return []ModelOption{}
+	}
+}
+
+// Thread-safe binary path support for CodexRunner without mutating codex.go.
+var (
+	codexBinMu        sync.RWMutex
+	codexBinOverrides = make(map[*CodexRunner]string)
+)
+
+// SetBinaryPath updates the resolved binary path override for CodexRunner in a thread-safe manner.
+func (r *CodexRunner) SetBinaryPath(path string) {
+	resolved := ResolveBinaryPath("codex", path)
+	codexBinMu.Lock()
+	codexBinOverrides[r] = resolved
+	codexBinMu.Unlock()
+}
+
+// ResolvedPath returns the resolved executable path for CodexRunner.
+func (r *CodexRunner) ResolvedPath() string {
+	codexBinMu.RLock()
+	override, ok := codexBinOverrides[r]
+	codexBinMu.RUnlock()
+	if ok && strings.TrimSpace(override) != "" {
+		return override
+	}
+	return ResolveBinaryPath("codex", r.cfg.BinaryPath)
 }
 
 // --- Price Table Cost Estimation (N-05, 02-design.md §5.6 & §6) ---
@@ -462,14 +598,20 @@ var defaultPriceTable = []modelPricing{
 	{prefix: "local", inputPer1M: 0, outPer1M: 0, isLocal: true},
 
 	// Anthropic Claude family
+	{prefix: "claude-opus-5", inputPer1M: 15.00, outPer1M: 75.00},
 	{prefix: "claude-opus-4", inputPer1M: 15.00, outPer1M: 75.00},
 	{prefix: "claude-3-opus", inputPer1M: 15.00, outPer1M: 75.00},
+	{prefix: "opus", inputPer1M: 15.00, outPer1M: 75.00},
+	{prefix: "claude-sonnet-5", inputPer1M: 3.00, outPer1M: 15.00},
 	{prefix: "claude-sonnet-4", inputPer1M: 3.00, outPer1M: 15.00},
 	{prefix: "claude-3-7-sonnet", inputPer1M: 3.00, outPer1M: 15.00},
 	{prefix: "claude-3-5-sonnet", inputPer1M: 3.00, outPer1M: 15.00},
+	{prefix: "sonnet", inputPer1M: 3.00, outPer1M: 15.00},
+	{prefix: "claude-haiku-5", inputPer1M: 0.80, outPer1M: 4.00},
 	{prefix: "claude-haiku-4", inputPer1M: 0.80, outPer1M: 4.00},
 	{prefix: "claude-3-5-haiku", inputPer1M: 0.80, outPer1M: 4.00},
 	{prefix: "claude-3-haiku", inputPer1M: 0.25, outPer1M: 1.25},
+	{prefix: "haiku", inputPer1M: 0.80, outPer1M: 4.00},
 
 	// OpenAI / Codex family
 	{prefix: "gpt-4o-mini", inputPer1M: 0.15, outPer1M: 0.60},
@@ -488,6 +630,9 @@ var defaultPriceTable = []modelPricing{
 	{prefix: "o1", inputPer1M: 15.00, outPer1M: 60.00},
 
 	// Google Gemini / Antigravity family
+	{prefix: "gemini-4-neon", inputPer1M: 2.50, outPer1M: 15.00},
+	{prefix: "gemini-4-hydrogen", inputPer1M: 0.50, outPer1M: 3.00},
+	{prefix: "gemini-4-carbon", inputPer1M: 1.25, outPer1M: 10.00},
 	{prefix: "gemini-2.5-pro", inputPer1M: 1.25, outPer1M: 10.00},
 	{prefix: "gemini-2.5-flash", inputPer1M: 0.15, outPer1M: 0.60},
 	{prefix: "gemini-2.0-flash", inputPer1M: 0.10, outPer1M: 0.40},
@@ -836,11 +981,128 @@ func isIgnoredPrefix(relSlash string, prefixes map[string]struct{}) bool {
 
 // --- Shared Helpers for Runners ---
 
-func safeDefaultPATH() string {
-	if p := os.Getenv("PATH"); strings.TrimSpace(p) != "" {
-		return p
+// ResolveBinaryPath resolves a CLI tool executable path by checking explicit override first,
+// then searching PATH plus `$HOME/.local/bin`, `$HOME/.claude/local`, `/opt/homebrew/bin`, and
+// `/usr/local/bin`, preferring real binaries over `cmux-cli-shims` / `cmux.app` shim wrappers.
+func ResolveBinaryPath(tool, override string) string {
+	ov := strings.TrimSpace(override)
+	t := strings.TrimSpace(tool)
+
+	// Explicit path override (contains a path separator) is honored verbatim.
+	if ov != "" {
+		if strings.ContainsRune(ov, os.PathSeparator) || strings.ContainsRune(ov, '/') {
+			return ov
+		}
+		t = ov
 	}
-	return "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	if t == "" {
+		return ""
+	}
+	if strings.ContainsRune(t, os.PathSeparator) || strings.ContainsRune(t, '/') {
+		return t
+	}
+
+	var dirs []string
+	seen := make(map[string]struct{})
+	addDir := func(d string) {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			return
+		}
+		clean := filepath.Clean(d)
+		if _, ok := seen[clean]; ok {
+			return
+		}
+		seen[clean] = struct{}{}
+		dirs = append(dirs, clean)
+	}
+
+	if envPath := os.Getenv("PATH"); envPath != "" {
+		for _, p := range filepath.SplitList(envPath) {
+			addDir(p)
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		addDir(filepath.Join(home, ".local", "bin"))
+		addDir(filepath.Join(home, ".claude", "local"))
+	}
+	addDir("/opt/homebrew/bin")
+	addDir("/usr/local/bin")
+
+	var firstShim string
+	for _, dir := range dirs {
+		cand := filepath.Join(dir, t)
+		if !isExecutableFile(cand) {
+			continue
+		}
+		if !isShimBinaryPath(cand) {
+			return cand
+		}
+		if firstShim == "" {
+			firstShim = cand
+		}
+	}
+	if firstShim != "" {
+		return firstShim
+	}
+	return t
+}
+
+func isExecutableFile(p string) bool {
+	info, err := os.Stat(p)
+	if err != nil || info.IsDir() {
+		return false
+	}
+	return info.Mode().Perm()&0o111 != 0
+}
+
+func isShimBinaryPath(p string) bool {
+	check := func(s string) bool {
+		l := strings.ToLower(filepath.ToSlash(s))
+		return strings.Contains(l, "cmux-cli-shims") || strings.Contains(l, "cmux.app/contents/resources/bin")
+	}
+	if check(p) {
+		return true
+	}
+	if resolved, err := filepath.EvalSymlinks(p); err == nil && resolved != p {
+		if check(resolved) {
+			return true
+		}
+	}
+	return false
+}
+
+func safeDefaultPATH() string {
+	base := os.Getenv("PATH")
+	if strings.TrimSpace(base) == "" {
+		base = "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	}
+	var parts []string
+	seen := make(map[string]struct{})
+	add := func(d string) {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			return
+		}
+		clean := filepath.Clean(d)
+		if _, ok := seen[clean]; ok {
+			return
+		}
+		seen[clean] = struct{}{}
+		parts = append(parts, clean)
+	}
+	for _, p := range filepath.SplitList(base) {
+		add(p)
+	}
+	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
+		add(filepath.Join(home, ".local", "bin"))
+		add(filepath.Join(home, ".claude", "local"))
+	}
+	add("/opt/homebrew/bin")
+	add("/usr/local/bin")
+	add("/usr/bin")
+	add("/bin")
+	return strings.Join(parts, string(os.PathListSeparator))
 }
 
 func newHardenedHTTPClient(timeout time.Duration) *http.Client {
@@ -871,7 +1133,27 @@ func newHardenedHTTPClient(timeout time.Duration) *http.Client {
 	}
 }
 
+// canonicalModelAliasPrefixes maps canonical short aliases and family names to their
+// answering model ID prefixes (F-07).
+var canonicalModelAliasPrefixes = map[string][]string{
+	"opus":              {"claude-opus-"},
+	"sonnet":            {"claude-sonnet-"},
+	"haiku":             {"claude-haiku-"},
+	"claude-opus":       {"claude-opus-"},
+	"claude-sonnet":     {"claude-sonnet-"},
+	"claude-haiku":      {"claude-haiku-"},
+	"neon":              {"gemini-4-neon-", "gemini-pro-orchestrator-neon"},
+	"hydrogen":          {"gemini-4-hydrogen-"},
+	"carbon":            {"gemini-4-carbon-"},
+	"gemini-4-neon":     {"gemini-4-neon-"},
+	"gemini-4-hydrogen": {"gemini-4-hydrogen-"},
+	"gemini-4-carbon":   {"gemini-4-carbon-"},
+}
+
 // verifyAnsweredModels checks whether every answered model matches requestedModel (F-07).
+// Recognizes canonical alias families (opus <-> claude-opus-*, sonnet <-> claude-sonnet-*,
+// haiku <-> claude-haiku-*, neon <-> gemini-4-neon-*, hydrogen <-> gemini-4-hydrogen-*,
+// carbon <-> gemini-4-carbon-*) while flagging cross-family mismatches (e.g. opus vs claude-sonnet-5-6).
 // Returns true if a mismatch is detected.
 func verifyAnsweredModels(requestedModel string, answered []string) bool {
 	req := strings.TrimSpace(requestedModel)
@@ -883,11 +1165,156 @@ func verifyAnsweredModels(requestedModel string, answered []string) bool {
 		if g == "" || g == "unverified" {
 			continue
 		}
-		if !strings.EqualFold(g, req) {
+		if !modelsMatchAliasAware(req, g) {
 			return true
 		}
 	}
 	return false
+}
+
+func modelsMatchAliasAware(requested, answered string) bool {
+	rl := strings.ToLower(strings.TrimSpace(requested))
+	gl := strings.ToLower(strings.TrimSpace(answered))
+	if rl == gl {
+		return true
+	}
+	if matchesAliasFamily(rl, gl) || matchesAliasFamily(gl, rl) {
+		return true
+	}
+	// Exact date-pinned snapshot match (e.g. claude-sonnet-4-6 <-> claude-sonnet-4-6-20250514),
+	// without falsely matching tier variants like gpt-4o <-> gpt-4o-mini.
+	if strings.HasPrefix(gl, rl+"-") && isDateVersionSuffix(strings.TrimPrefix(gl, rl+"-")) {
+		return true
+	}
+	if strings.HasPrefix(rl, gl+"-") && isDateVersionSuffix(strings.TrimPrefix(rl, gl+"-")) {
+		return true
+	}
+	return false
+}
+
+func matchesAliasFamily(alias, concrete string) bool {
+	prefixes, ok := canonicalModelAliasPrefixes[alias]
+	if !ok {
+		return false
+	}
+	for _, p := range prefixes {
+		if strings.HasPrefix(concrete, p) {
+			return true
+		}
+	}
+	// Also match Claude 3.x naming convention (claude-3-opus-*, claude-3-5-sonnet-*, claude-3-7-sonnet-*, claude-3-5-haiku-*).
+	switch alias {
+	case "opus", "sonnet", "haiku":
+		if strings.HasPrefix(concrete, "claude-") && (strings.HasSuffix(concrete, "-"+alias) || strings.Contains(concrete, "-"+alias+"-")) {
+			return true
+		}
+	}
+	return false
+}
+
+func isDateVersionSuffix(s string) bool {
+	if len(s) != 8 {
+		return false
+	}
+	for i := 0; i < 8; i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// renderDirectUserPrompt flattens DirectRequest.Messages / UserPrompt into a single prompt string
+// for zero-tool CLI DirectModelClient.Complete invocations.
+func renderDirectUserPrompt(req DirectRequest) string {
+	if len(req.Messages) == 0 {
+		return strings.TrimSpace(req.UserPrompt)
+	}
+	if len(req.Messages) == 1 && strings.EqualFold(strings.TrimSpace(req.Messages[0].Role), "user") {
+		return strings.TrimSpace(req.Messages[0].Content)
+	}
+	var sb strings.Builder
+	for i, m := range req.Messages {
+		role := strings.TrimSpace(m.Role)
+		if role == "" {
+			role = "user"
+		}
+		if i > 0 {
+			sb.WriteString("\n\n")
+		}
+		sb.WriteString(strings.ToUpper(role))
+		sb.WriteString(":\n")
+		sb.WriteString(m.Content)
+	}
+	return strings.TrimSpace(sb.String())
+}
+
+// authorizeDirectCLIRequest enforces egress.Gate.Prepare (or INF-15 secret scan when PreAuthorized)
+// on a DirectRequest and returns the possibly redacted (systemPrompt, userPrompt) pair.
+func authorizeDirectCLIRequest(
+	ctx context.Context,
+	gate *egress.Gate,
+	destination string,
+	req DirectRequest,
+	userPrompt string,
+) (string, string, error) {
+	if gate == nil {
+		return "", "", fmt.Errorf("%w: egress gate is required", ErrInvalidSpec)
+	}
+	envelope := struct {
+		System string `json:"system,omitempty"`
+		User   string `json:"user"`
+	}{
+		System: req.SystemPrompt,
+		User:   userPrompt,
+	}
+	rawBytes, err := json.Marshal(envelope)
+	if err != nil {
+		return "", "", fmt.Errorf("marshal direct request envelope: %w", err)
+	}
+
+	outbound := rawBytes
+	if req.PreAuthorized {
+		if findings := egress.ScanSecrets(rawBytes); len(findings) > 0 {
+			return "", "", fmt.Errorf("%w: secret detected in pre-authorized request", egress.ErrSecretDetected)
+		}
+	} else {
+		purpose := req.Purpose
+		if purpose == "" {
+			purpose = egress.PurposeReview
+		}
+		dataClass := resolveRunDataClass(req.DataClass)
+		actor := req.Actor
+		if actor == "" {
+			actor = "host"
+		}
+		transfer, err := gate.Prepare(ctx, egress.Request{
+			Actor:                  actor,
+			Target:                 req.Target,
+			Destination:            destination,
+			DestKind:               egress.DestModelProvider,
+			Purpose:                purpose,
+			DataClass:              dataClass,
+			SameProvider:           req.SameProvider,
+			SameAuthMode:           req.SameAuthMode,
+			TriggeredByEvent:       req.TriggeredByEvent,
+			AuthorConfirmedConsent: req.AuthorConfirmedConsent,
+			ContentType:            "application/json",
+		}, rawBytes)
+		if err != nil {
+			return "", "", err
+		}
+		outbound = transfer.Payload
+	}
+
+	var decoded struct {
+		System string `json:"system,omitempty"`
+		User   string `json:"user"`
+	}
+	if err := json.Unmarshal(outbound, &decoded); err == nil && decoded.User != "" {
+		return decoded.System, decoded.User, nil
+	}
+	return req.SystemPrompt, userPrompt, nil
 }
 
 // persistRunArtifacts writes run blobs to CAS (when st != nil), fills Step.DetailBlob,

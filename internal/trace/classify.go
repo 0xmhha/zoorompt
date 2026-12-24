@@ -36,18 +36,33 @@ func EvaluateIsolation(meta LoadedMetadata, allow *AllowListCheck) (bool, string
 	if allow.AllowedSkills != nil || allow.BuiltinSkills != nil {
 		allowed := makeSet(allow.AllowedSkills, allow.BuiltinSkills)
 		for _, sk := range meta.Skills {
-			if _, ok := allowed[sk]; !ok {
-				return false, fmt.Sprintf("isolation_unexpected_skill:%s", sk)
+			if _, ok := allowed[sk]; ok {
+				continue
 			}
+			// Claude Code 2.1.357+ namespaces --plugin-dir skills as "<plugin>:<skill>".
+			if idx := strings.IndexByte(sk, ':'); idx > 0 {
+				suffix := sk[idx+1:]
+				if _, ok := allowed[suffix]; ok {
+					continue
+				}
+			}
+			return false, fmt.Sprintf("isolation_unexpected_skill:%s", sk)
 		}
 	}
 
 	if allow.AllowedPlugins != nil || allow.BuiltinPlugins != nil {
 		allowed := makeSet(allow.AllowedPlugins, allow.BuiltinPlugins)
+		reportedBuiltin := makeSet(meta.BuiltinPlugins, nil)
 		for _, pl := range meta.Plugins {
-			if _, ok := allowed[pl]; !ok {
-				return false, fmt.Sprintf("isolation_unexpected_plugin:%s", pl)
+			if _, ok := allowed[pl]; ok {
+				continue
 			}
+			// Built-in plugins explicitly marked by CLI system/init (path=="builtin" or source ending in "@builtin")
+			// are CLI runtime internals rather than leaked user plugins (Claude Code 2.1.357+).
+			if _, isBuiltin := reportedBuiltin[pl]; isBuiltin {
+				continue
+			}
+			return false, fmt.Sprintf("isolation_unexpected_plugin:%s", pl)
 		}
 	}
 

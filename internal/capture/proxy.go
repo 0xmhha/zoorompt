@@ -70,6 +70,7 @@ type RunProxyRegistration struct {
 type runState struct {
 	reg         RunProxyRegistration
 	upstreamURL *url.URL
+	inFlight    sync.WaitGroup
 
 	mu            sync.Mutex
 	nextTurnSeq   int
@@ -341,6 +342,10 @@ func (p *Proxy) UnregisterRun(runID string) (turns []store.RunContextTurn, sysPr
 		return nil, "", ""
 	}
 
+	// Wait for any in-flight proxy requests for this run to finish recording
+	// their RunContextTurn before returning staged turns.
+	st.inFlight.Wait()
+
 	st.mu.Lock()
 	defer st.mu.Unlock()
 
@@ -369,6 +374,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.denyAndAudit(r.Context(), w, store.ClassLocalOnly, "capture_proxy:unknown_secret", "capture_proxy:rejected", false, false)
 		return
 	}
+	defer state.inFlight.Done()
 
 	// 3. Strict provider (method, path) allow-list (M-03).
 	if !isAllowedProviderEndpoint(state.reg.Provider, r.Method, upstreamPath) {
@@ -572,6 +578,9 @@ func (p *Proxy) lookupRunConstantTime(providedSecret string) *runState {
 		if subtle.ConstantTimeCompare(providedBytes, []byte(st.reg.Secret)) == 1 {
 			matched = st
 		}
+	}
+	if matched != nil {
+		matched.inFlight.Add(1)
 	}
 	return matched
 }

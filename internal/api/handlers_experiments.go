@@ -30,6 +30,42 @@ import (
 // §4.3 Cases, Scenarios, Playground & Formal Experiments
 // ============================================================================
 
+// defaultModeForRunner returns the default isolation mode when the client does not specify one.
+// CLI harness runners (claudecode, antigravity, codex) default to harness mode; API/local/fake runners default to controlled.
+func defaultModeForRunner(runnerID string) string {
+	switch strings.ToLower(strings.TrimSpace(runnerID)) {
+	case runners.RunnerClaudeCode, runners.RunnerAntigravity, runners.RunnerCodex:
+		return runners.ModeHarness
+	default:
+		return runners.ModeControlled
+	}
+}
+
+// defaultAuthModeForRunner selects the default auth_mode when the client omitted authMode:
+//   - ollama -> local
+//   - claudeapi / openai -> api_key
+//   - claudecode / antigravity / codex:
+//       * controlled mode -> api_key (strictly preserves D-09)
+//       * harness or empty mode -> oauth
+//   - other runners (e.g. fake) -> api_key
+func defaultAuthModeForRunner(runnerID, mode string) string {
+	r := strings.ToLower(strings.TrimSpace(runnerID))
+	m := strings.ToLower(strings.TrimSpace(mode))
+	switch r {
+	case runners.RunnerOllama:
+		return runners.AuthModeLocal
+	case runners.RunnerClaudeAPI, runners.RunnerOpenAI:
+		return runners.AuthModeAPIKey
+	case runners.RunnerClaudeCode, runners.RunnerAntigravity, runners.RunnerCodex:
+		if m == runners.ModeControlled {
+			return runners.AuthModeAPIKey
+		}
+		return runners.AuthModeOAuth
+	default:
+		return runners.AuthModeAPIKey
+	}
+}
+
 // GET /api/projects/{projectId}/cases
 func (s *Server) handleListCases(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Store == nil {
@@ -421,11 +457,7 @@ func (s *Server) handlePlaygroundRun(w http.ResponseWriter, r *http.Request) {
 	if envSpec.AuthMode == "" {
 		envSpec.AuthMode = req.AuthMode
 		if envSpec.AuthMode == "" {
-			if envSpec.Runner == runners.RunnerOllama {
-				envSpec.AuthMode = runners.AuthModeLocal
-			} else {
-				envSpec.AuthMode = runners.AuthModeAPIKey
-			}
+			envSpec.AuthMode = defaultAuthModeForRunner(envSpec.Runner, envSpec.Mode)
 		}
 	}
 
@@ -472,6 +504,9 @@ func (s *Server) handleEstimateExperiment(w http.ResponseWriter, r *http.Request
 	if err := decodeJSON(r, &req, false); err != nil {
 		writeError(w, r, http.StatusBadRequest, CodeValidationError, "invalid estimate payload: "+err.Error(), nil)
 		return
+	}
+	if req.Environment.Runner != "" && req.Environment.AuthMode == "" {
+		req.Environment.AuthMode = defaultAuthModeForRunner(req.Environment.Runner, req.Environment.Mode)
 	}
 	res, err := s.deps.Engine.EstimateExperiment(r.Context(), req)
 	if err != nil {
@@ -581,17 +616,13 @@ func (s *Server) handleCreateExperiment(w http.ResponseWriter, r *http.Request) 
 	if envSpec.Mode == "" {
 		envSpec.Mode = rawReq.Mode
 		if envSpec.Mode == "" {
-			envSpec.Mode = runners.ModeControlled
+			envSpec.Mode = defaultModeForRunner(envSpec.Runner)
 		}
 	}
 	if envSpec.AuthMode == "" {
 		envSpec.AuthMode = rawReq.AuthMode
 		if envSpec.AuthMode == "" {
-			if envSpec.Runner == runners.RunnerOllama {
-				envSpec.AuthMode = runners.AuthModeLocal
-			} else {
-				envSpec.AuthMode = runners.AuthModeAPIKey
-			}
+			envSpec.AuthMode = defaultAuthModeForRunner(envSpec.Runner, envSpec.Mode)
 		}
 	}
 
