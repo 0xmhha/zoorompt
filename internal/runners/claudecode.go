@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/0xmhha/zoorompt/internal/capture"
@@ -20,86 +22,130 @@ import (
 	"github.com/0xmhha/zoorompt/internal/trace"
 )
 
+var _ DirectModelClient = (*ClaudeCodeRunner)(nil)
+
 // ClaudeBuiltinBaseline holds the Spike A empirically verified Claude Code CLI bundled skills
-// and plugins baseline (docs/specs/02-design.md §5.2, checked 2026-12-22 on Claude Code 2.1.354).
+// and plugins baseline (docs/specs/02-design.md §5.2, updated 2026-12-24 for Claude Code 2.1.357).
 type ClaudeBuiltinBaseline struct {
 	CLIVersion string   `json:"cliVersion"`
 	Skills     []string `json:"skills"`
 	Plugins    []string `json:"plugins"`
 }
 
-// DefaultClaudeBuiltinBaseline returns fresh slice copies of the Spike A Claude Code 2.1.354
-// built-in bundled skills (18) and built-in cc-plugin-* entries (7) so real isolated Claude Code
+// DefaultClaudeBuiltinBaseline returns fresh slice copies of the Claude Code 2.1.354..2.1.357
+// built-in bundled skills (28) and built-in cc-plugin-* entries (14) so real isolated Claude Code
 // runs do not false-positive isolation_unexpected_skill/plugin while rogue user skills still fail
 // as env_failed (F-05, 02-design.md §5.2).
 func DefaultClaudeBuiltinBaseline() ClaudeBuiltinBaseline {
 	return ClaudeBuiltinBaseline{
-		CLIVersion: "2.1.354",
+		CLIVersion: "2.1.357",
 		Skills: []string{
 			"batch",
 			"claude-api",
+			"claude-approvals",
 			"code-review",
 			"dataviz",
 			"debug",
 			"deep-research",
+			"design-sync",
+			"doctor",
+			"eval-builder",
+			"fewer-permission-prompts",
 			"init",
 			"keybindings-help",
 			"loop",
+			"plugin-authoring",
 			"pr-comments",
 			"release-notes",
 			"remember",
 			"review",
+			"run",
+			"run-skill-generator",
 			"schedule",
 			"security-review",
 			"simplify",
 			"skillify",
 			"update-config",
+			"verify",
+			"workflow-authoring",
 		},
 		Plugins: []string{
+			"cc-plugin-agents-md",
 			"cc-plugin-builtin",
 			"cc-plugin-claude-api",
 			"cc-plugin-code-review",
 			"cc-plugin-dataviz",
 			"cc-plugin-deep-research",
+			"cc-plugin-flag",
+			"cc-plugin-flag-gate",
+			"cc-plugin-plugin-authoring",
 			"cc-plugin-pr-review",
+			"cc-plugin-privacy",
 			"cc-plugin-security-review",
+			"cc-plugin-telemetry",
+			"cc-plugin-verbs",
 		},
 	}
 }
 
 // ClaudeCodeConfig configures ClaudeCodeRunner (F-05..F-08, F-35, D-09, D-18, RT-04).
 type ClaudeCodeConfig struct {
-	BinaryPath      string                 // defaults to "claude"; tests inject controlled mock scripts
-	APIKeyHelper    string                 // optional default apiKeyHelper command/path for auth_mode=api_key_helper (D-09)
-	BuiltinBaseline *ClaudeBuiltinBaseline // optional Spike A baseline override; defaults to DefaultClaudeBuiltinBaseline()
-	Store           *store.Store           // optional; persists CAS blobs when non-nil
-	Gate            *egress.Gate           // required; enforces Row 1/2 egress & audit before spawn
-	Secrets         *secrets.Store         // required for controlled mode api_key check (D-09)
-	Proxy           *capture.Proxy         // optional; registers 127.0.0.1 per-run route & D-18 key swap
-	UpstreamBaseURL string                 // defaults to capture.AnthropicUpstreamBaseURL; overridable in tests
-	DefaultTimeout  time.Duration          // defaults to 5m
-	OSVersion       string                 // defaults to CurrentOSVersion()
+	BinaryPath       string                 // defaults to ResolveBinaryPath("claude", ""); tests inject controlled mock scripts
+	APIKeyHelper     string                 // optional default apiKeyHelper command/path for auth_mode=api_key_helper (D-09)
+	BuiltinBaseline  *ClaudeBuiltinBaseline // optional Spike A baseline override; defaults to DefaultClaudeBuiltinBaseline()
+	IsolateOAuthHome bool                   // when true, forces HOME=<slot>/home even for auth_mode=oauth
+	Store            *store.Store           // optional; persists CAS blobs when non-nil
+	Gate             *egress.Gate           // required; enforces Row 1/2 egress & audit before spawn
+	Secrets          *secrets.Store         // required for controlled mode api_key check (D-09)
+	Proxy            *capture.Proxy         // optional; registers 127.0.0.1 per-run route & D-18 key swap
+	UpstreamBaseURL  string                 // defaults to capture.AnthropicUpstreamBaseURL; overridable in tests
+	DefaultTimeout   time.Duration          // defaults to 5m
+	OSVersion        string                 // defaults to CurrentOSVersion()
 }
 
 // ClaudeCodeRunner executes Claude Code CLI (`claude -p`) inside an isolated slot with
 // empty inherited env, Capture Proxy outbound Keychain key swap (D-18, RT-04),
-// strict D-09 controlled API-key enforcement, and Spike A/E support.
+// strict D-09 controlled API-key enforcement, DirectModelClient zero-tool completion,
+// and Spike A/E support.
 type ClaudeCodeRunner struct {
-	cfg ClaudeCodeConfig
+	cfg        ClaudeCodeConfig
+	mu         sync.RWMutex
+	binaryPath string
 }
 
 // NewClaudeCodeRunner constructs a ClaudeCodeRunner with defaults applied.
 func NewClaudeCodeRunner(cfg ClaudeCodeConfig) *ClaudeCodeRunner {
-	if strings.TrimSpace(cfg.BinaryPath) == "" {
-		cfg.BinaryPath = "claude"
-	}
+	resolved := ResolveBinaryPath("claude", cfg.BinaryPath)
+	cfg.BinaryPath = resolved
 	if cfg.DefaultTimeout <= 0 {
 		cfg.DefaultTimeout = defaultRunTimeout
 	}
 	if strings.TrimSpace(cfg.OSVersion) == "" {
 		cfg.OSVersion = CurrentOSVersion()
 	}
-	return &ClaudeCodeRunner{cfg: cfg}
+	return &ClaudeCodeRunner{
+		cfg:        cfg,
+		binaryPath: resolved,
+	}
+}
+
+// SetBinaryPath updates the Claude Code CLI executable path override in a thread-safe manner.
+func (r *ClaudeCodeRunner) SetBinaryPath(path string) {
+	resolved := ResolveBinaryPath("claude", path)
+	r.mu.Lock()
+	r.binaryPath = resolved
+	r.mu.Unlock()
+}
+
+// ResolvedPath returns the currently resolved executable path for Claude Code CLI.
+func (r *ClaudeCodeRunner) ResolvedPath() string {
+	r.mu.RLock()
+	p := r.binaryPath
+	r.mu.RUnlock()
+	if strings.TrimSpace(p) == "" {
+		return ResolveBinaryPath("claude", "")
+	}
+	return p
 }
 
 func (r *ClaudeCodeRunner) Name() string { return RunnerClaudeCode }
@@ -120,7 +166,7 @@ func (r *ClaudeCodeRunner) Capabilities() Capabilities {
 
 // Version probes `<BinaryPath> --version` in a minimal PATH-only environment.
 func (r *ClaudeCodeRunner) Version(ctx context.Context) (string, error) {
-	return probeCLIVersion(ctx, r.cfg.BinaryPath, "--version")
+	return probeCLIVersion(ctx, r.ResolvedPath(), "--version")
 }
 
 // Prepare validates D-09 controlled API-key requirements, prepares the isolated slot,
@@ -210,27 +256,75 @@ func (r *ClaudeCodeRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared,
 		}
 	}
 
-	// Materialize plugin/prompt directory if provided inline.
+	// Materialize plugin/skill or plain-prompt files for Claude Code.
+	// - Full plugin (has .claude-plugin/plugin.json or plugin.json): materialize directly into <slot>/plugin/.
+	// - Bare SKILL.md (with or without YAML frontmatter, no plugin manifest): auto-wrap into
+	//   <slot>/plugin/.claude-plugin/plugin.json + <slot>/plugin/skills/<skillName>/SKILL.md so --plugin-dir loads it cleanly.
+	// - Plain prompt files (no plugin manifest, no SKILL.md) or harness SystemPrompt: write
+	//   <slot>/append-system-prompt.txt and pass --append-system-prompt-file in harness mode.
 	pluginDir := strings.TrimSpace(spec.PromptDir)
-	if pluginDir == "" && len(spec.PromptFiles) > 0 {
-		pluginDir = filepath.Join(slot.SlotDir, "plugin")
-		if err := os.MkdirAll(pluginDir, 0o700); err != nil {
-			return Prepared{}, fmt.Errorf("create plugin dir: %w", err)
+	var appendSysPromptFile string
+	var plainPromptText string
+
+	if pluginDir != "" {
+		// If PromptDir is a bare skill folder without a plugin manifest, auto-wrap into <slot>/plugin/.
+		if !dirHasClaudePluginManifest(pluginDir) && dirHasRootSkillMD(pluginDir) {
+			wrappedDir := filepath.Join(slot.SlotDir, "plugin")
+			pExcl, err := wrapClaudeSkillDir(pluginDir, wrappedDir, spec.PromptVersionID)
+			if err != nil {
+				return Prepared{}, fmt.Errorf("wrap prompt dir skill: %w", err)
+			}
+			excluded = append(excluded, pExcl...)
+			pluginDir = wrappedDir
 		}
-		pExcl, err := writeContainedFiles(pluginDir, spec.PromptFiles)
-		if err != nil {
-			return Prepared{}, fmt.Errorf("materialize prompt files: %w", err)
+	} else if len(spec.PromptFiles) > 0 {
+		switch {
+		case promptFilesHaveClaudeManifest(spec.PromptFiles):
+			pluginDir = filepath.Join(slot.SlotDir, "plugin")
+			if err := os.MkdirAll(pluginDir, 0o700); err != nil {
+				return Prepared{}, fmt.Errorf("create plugin dir: %w", err)
+			}
+			pExcl, err := writeContainedFiles(pluginDir, spec.PromptFiles)
+			if err != nil {
+				return Prepared{}, fmt.Errorf("materialize prompt files: %w", err)
+			}
+			excluded = append(excluded, pExcl...)
+
+		case promptFilesHaveRootSkillMD(spec.PromptFiles):
+			pluginDir = filepath.Join(slot.SlotDir, "plugin")
+			pExcl, err := wrapClaudeSkillFiles(spec.PromptFiles, pluginDir, spec.PromptVersionID)
+			if err != nil {
+				return Prepared{}, fmt.Errorf("materialize wrapped skill plugin: %w", err)
+			}
+			excluded = append(excluded, pExcl...)
+			if !rootSkillHasFrontmatter(spec.PromptFiles) {
+				// Bare SKILL.md without YAML frontmatter is authored as a plain prompt —
+				// also pass --append-system-prompt-file so the model obeys it immediately on turn 1.
+				plainPromptText = collectPlainPromptFilesText(spec.PromptFiles)
+			}
+
+		default:
+			// Plain prompt file(s) without plugin manifest or SKILL.md (e.g. prompt.md).
+			plainPromptText = collectPlainPromptFilesText(spec.PromptFiles)
 		}
-		excluded = append(excluded, pExcl...)
 	}
 
-	// Write controlled-mode system prompt file (--system-prompt-file).
+	// Write controlled-mode system prompt file (--system-prompt-file) or harness-mode
+	// append system prompt file (--append-system-prompt-file).
 	var sysPromptFile string
 	if mode == ModeControlled {
 		sysPrompt := resolveSystemPromptText(spec)
 		sysPromptFile = filepath.Join(slot.SlotDir, "system-prompt.txt")
 		if err := osx.WriteFileAtomic0600(sysPromptFile, []byte(sysPrompt)); err != nil {
 			return Prepared{}, fmt.Errorf("write system prompt file: %w", err)
+		}
+	} else if mode == ModeHarness {
+		combined := combineHarnessAppendPrompt(spec.SystemPrompt, plainPromptText)
+		if combined != "" {
+			appendSysPromptFile = filepath.Join(slot.SlotDir, "append-system-prompt.txt")
+			if err := osx.WriteFileAtomic0600(appendSysPromptFile, []byte(combined)); err != nil {
+				return Prepared{}, fmt.Errorf("write append system prompt file: %w", err)
+			}
 		}
 	}
 
@@ -287,22 +381,23 @@ func (r *ClaudeCodeRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared,
 	env.ID = ComputeEnvironmentFingerprint(env)
 
 	return Prepared{
-		RunID:            spec.RunID,
-		RunnerName:       RunnerClaudeCode,
-		Slot:             spec.Slot,
-		SlotDir:          slot.SlotDir,
-		HomeDir:          slot.HomeDir,
-		WorkDir:          slot.WorkDir,
-		TmpDir:           slot.TmpDir,
-		PluginDir:        pluginDir,
-		SystemPromptFile: sysPromptFile,
-		MCPConfigFile:    mcpConfigFile,
-		SettingsFile:     settingsFile,
-		Spec:             spec,
-		ExcludedPrivate:  dedupSortedStrings(excluded),
-		AllowList:        allowList,
-		Environment:      env,
-		PreparedAt:       time.Now().UTC(),
+		RunID:                  spec.RunID,
+		RunnerName:             RunnerClaudeCode,
+		Slot:                   spec.Slot,
+		SlotDir:                slot.SlotDir,
+		HomeDir:                slot.HomeDir,
+		WorkDir:                slot.WorkDir,
+		TmpDir:                 slot.TmpDir,
+		PluginDir:              pluginDir,
+		SystemPromptFile:       sysPromptFile,
+		AppendSystemPromptFile: appendSysPromptFile,
+		MCPConfigFile:          mcpConfigFile,
+		SettingsFile:           settingsFile,
+		Spec:                   spec,
+		ExcludedPrivate:        dedupSortedStrings(excluded),
+		AllowList:              allowList,
+		Environment:            env,
+		PreparedAt:             time.Now().UTC(),
 	}, nil
 }
 
@@ -356,6 +451,8 @@ func (r *ClaudeCodeRunner) BuildArgs(p Prepared) []string {
 		if p.Spec.DisableSlashCmds {
 			args = append(args, "--disable-slash-commands")
 		}
+	} else if strings.TrimSpace(p.AppendSystemPromptFile) != "" {
+		args = append(args, "--append-system-prompt-file", p.AppendSystemPromptFile)
 	}
 
 	return args
@@ -364,12 +461,37 @@ func (r *ClaudeCodeRunner) BuildArgs(p Prepared) []string {
 // BuildEnv constructs a strictly empty-base child environment (ZERO inheritance from parent process,
 // D-18, RT-04). When auth_mode is api_key, ONLY an ephemeral dummy API key is placed in cmd.Env;
 // the real Keychain key is NEVER exposed to the child CLI.
+// When auth_mode is oauth (and IsolateOAuthHome is false) and the system user home has Claude OAuth
+// credentials (.claude.json or .claude/), real HOME + USER are passed so macOS Keychain lookup succeeds
+// while --setting-sources "", --strict-mcp-config, --no-session-persistence, --no-chrome, and cwd=<slot>/work
+// keep skills/plugins/MCP/memory strictly isolated.
 func (r *ClaudeCodeRunner) BuildEnv(p Prepared, proxyBaseURL string) []string {
-	env := []string{
+	var env []string
+	if p.Spec.AuthMode == AuthModeOAuth && !r.cfg.IsolateOAuthHome {
+		if realHome, ok := detectSystemClaudeOAuthHome(); ok {
+			env = []string{
+				"PATH=" + safeDefaultPATH(),
+				"HOME=" + realHome,
+				"TMPDIR=" + p.TmpDir,
+				"DISABLE_TELEMETRY=1",
+				"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+			}
+			if user := strings.TrimSpace(os.Getenv("USER")); user != "" {
+				env = append(env, "USER="+user)
+			}
+			if proxyBaseURL != "" {
+				env = append(env, "ANTHROPIC_BASE_URL="+proxyBaseURL)
+			}
+			return env
+		}
+	}
+	env = []string{
 		"PATH=" + safeDefaultPATH(),
 		"HOME=" + p.HomeDir,
 		"CLAUDE_CONFIG_DIR=" + filepath.Join(p.HomeDir, ".claude"),
 		"TMPDIR=" + p.TmpDir,
+		"DISABLE_TELEMETRY=1",
+		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 	}
 	if proxyBaseURL != "" {
 		env = append(env, "ANTHROPIC_BASE_URL="+proxyBaseURL)
@@ -379,6 +501,20 @@ func (r *ClaudeCodeRunner) BuildEnv(p Prepared, proxyBaseURL string) []string {
 		env = append(env, "ANTHROPIC_API_KEY="+capture.GenerateDummyAPIKey(capture.ProviderAnthropic))
 	}
 	return env
+}
+
+func detectSystemClaudeOAuthHome() (string, bool) {
+	realHome, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(realHome) == "" {
+		return "", false
+	}
+	if _, err := os.Stat(filepath.Join(realHome, ".claude.json")); err == nil {
+		return realHome, true
+	}
+	if _, err := os.Stat(filepath.Join(realHome, ".claude")); err == nil {
+		return realHome, true
+	}
+	return "", false
 }
 
 // Run authorizes egress (Row 1/2), registers the per-run capture proxy route (D-18),
@@ -477,7 +613,7 @@ func (r *ClaudeCodeRunner) Run(ctx context.Context, p Prepared, sink EventSink) 
 	}
 
 	start := time.Now()
-	execRes, execErr := executeIsolatedCommand(ctx, timeout, r.cfg.BinaryPath, args, p.WorkDir, env, stdinData, sink)
+	execRes, execErr := executeIsolatedCommand(ctx, timeout, r.ResolvedPath(), args, p.WorkDir, env, stdinData, sink)
 	elapsedMS := time.Since(start).Milliseconds()
 
 	// Unregister capture proxy immediately once child exits to revoke 256-bit secret and gather context turns.
@@ -601,6 +737,137 @@ func (r *ClaudeCodeRunner) Run(ctx context.Context, p Prepared, sink EventSink) 
 	return res, nil
 }
 
+// Complete implements DirectModelClient using zero-tool Claude Code CLI execution (`--tools ""`)
+// with OAuth (zero API keys required) and strict egress.Gate.Prepare enforcement before spawn (N-01, N-11).
+func (r *ClaudeCodeRunner) Complete(ctx context.Context, req DirectRequest) (DirectResponse, error) {
+	userPrompt := renderDirectUserPrompt(req)
+	if userPrompt == "" {
+		return DirectResponse{}, fmt.Errorf("%w: userPrompt or messages required", ErrInvalidSpec)
+	}
+
+	systemPrompt, userPrompt, err := authorizeDirectCLIRequest(ctx, r.cfg.Gate, "model_provider:anthropic", req, userPrompt)
+	if err != nil {
+		return DirectResponse{}, err
+	}
+
+	tmpBase, err := os.MkdirTemp("", "zoorompt-cc-direct-*")
+	if err != nil {
+		return DirectResponse{}, fmt.Errorf("create temp dir for claudecode direct completion: %w", err)
+	}
+	defer os.RemoveAll(tmpBase)
+
+	slot, err := PrepareSlot(filepath.Join(tmpBase, "slot"), nil)
+	if err != nil {
+		return DirectResponse{}, err
+	}
+
+	mcpConfigFile := filepath.Join(slot.SlotDir, "mcp-config.json")
+	if err := osx.WriteFileAtomic0600(mcpConfigFile, []byte(`{"mcpServers":{}}`)); err != nil {
+		return DirectResponse{}, fmt.Errorf("write empty mcp-config: %w", err)
+	}
+
+	var appendSysFile string
+	if strings.TrimSpace(systemPrompt) != "" {
+		appendSysFile = filepath.Join(slot.SlotDir, "append-system-prompt.txt")
+		if err := osx.WriteFileAtomic0600(appendSysFile, []byte(systemPrompt)); err != nil {
+			return DirectResponse{}, fmt.Errorf("write append system prompt: %w", err)
+		}
+	}
+
+	args := []string{
+		"-p", userPrompt,
+		"--tools", "",
+		"--output-format", "stream-json",
+		"--verbose",
+	}
+	if model := strings.TrimSpace(req.Model); model != "" {
+		args = append(args, "--model", model)
+	}
+	if effort := strings.TrimSpace(req.Effort); effort != "" {
+		args = append(args, "--effort", effort)
+	}
+	if appendSysFile != "" {
+		args = append(args, "--append-system-prompt-file", appendSysFile)
+	}
+	args = append(args,
+		"--setting-sources", "",
+		"--strict-mcp-config",
+		"--mcp-config", mcpConfigFile,
+		"--no-session-persistence",
+		"--no-chrome",
+		"--permission-mode", "dontAsk",
+		"--permission-prompts", "none",
+	)
+	if req.MaxCostUSD > 0 {
+		args = append(args, "--max-budget-usd", fmt.Sprintf("%.4f", req.MaxCostUSD))
+	}
+
+	env := r.BuildEnv(Prepared{
+		HomeDir: slot.HomeDir,
+		TmpDir:  slot.TmpDir,
+		Spec: RunSpec{
+			Mode:     ModeHarness,
+			AuthMode: AuthModeOAuth,
+		},
+	}, "")
+
+	start := time.Now()
+	execRes, execErr := executeIsolatedCommand(ctx, r.cfg.DefaultTimeout, r.ResolvedPath(), args, slot.WorkDir, env, nil, nil)
+	elapsedMS := time.Since(start).Milliseconds()
+
+	norm, normErr := trace.NormalizeClaudeStream(execRes.Stdout, nil, nil)
+	if execRes.Cancelled {
+		return DirectResponse{}, context.Canceled
+	}
+	if execRes.TimedOut {
+		return DirectResponse{}, context.DeadlineExceeded
+	}
+	if execErr != nil || execRes.ExitCode != 0 || (normErr == nil && norm.StreamIsError) {
+		detail := strings.TrimSpace(norm.FinalReply)
+		if detail == "" {
+			detail = strings.TrimSpace(string(execRes.Stderr))
+		}
+		if detail == "" && execErr != nil {
+			detail = execErr.Error()
+		}
+		return DirectResponse{}, fmt.Errorf("claudecode direct completion failed (exit %d): %s", execRes.ExitCode, detail)
+	}
+	if normErr != nil {
+		return DirectResponse{}, fmt.Errorf("normalize claudecode direct response: %w", normErr)
+	}
+
+	answered := strings.TrimSpace(req.Model)
+	if len(norm.AnsweredModels) > 0 && strings.TrimSpace(norm.AnsweredModels[0]) != "" {
+		answered = strings.TrimSpace(norm.AnsweredModels[0])
+	} else if strings.TrimSpace(norm.LoadedList.Model) != "" {
+		answered = strings.TrimSpace(norm.LoadedList.Model)
+	}
+
+	costUSD := norm.TotalCostUSD
+	costSource := CostSourceReported
+	if costUSD <= 0 && (norm.TokensIn > 0 || norm.TokensOut > 0) {
+		costUSD = EstimateCostWithCacheUSD(answered, norm.TokensIn, norm.TokensCached, norm.TokensOut)
+		costSource = CostSourcePriceTable
+	}
+
+	durMS := norm.DurationMS
+	if durMS <= 0 {
+		durMS = elapsedMS
+	}
+
+	return DirectResponse{
+		Text:          norm.FinalReply,
+		AnsweredModel: answered,
+		TokensIn:      norm.TokensIn,
+		TokensCached:  norm.TokensCached,
+		TokensOut:     norm.TokensOut,
+		CostUSD:       costUSD,
+		CostSource:    costSource,
+		DurationMS:    durMS,
+		StopReason:    "end_turn",
+	}, nil
+}
+
 func (r *ClaudeCodeRunner) hasConfiguredAPIKey(ctx context.Context) bool {
 	if r.cfg.Secrets == nil {
 		return false
@@ -651,11 +918,12 @@ func probeCLIVersion(ctx context.Context, binaryPath string, args ...string) (st
 	probeCtx, cancel := context.WithTimeout(ctx, defaultVersionTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(probeCtx, binaryPath, args...)
+	resolved := ResolveBinaryPath(binaryPath, binaryPath)
+	cmd := exec.CommandContext(probeCtx, resolved, args...)
 	cmd.Env = []string{"PATH=" + safeDefaultPATH()}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		return "", fmt.Errorf("probe %s %v: %w", binaryPath, args, err)
+		return "", fmt.Errorf("probe %s %v: %w", resolved, args, err)
 	}
 	line := strings.TrimSpace(string(out))
 	if idx := strings.IndexByte(line, '\n'); idx >= 0 {
@@ -684,7 +952,8 @@ func executeIsolatedCommand(
 		defer cancel()
 	}
 
-	cmd := exec.Command(binaryPath, args...)
+	resolved := ResolveBinaryPath(binaryPath, binaryPath)
+	cmd := exec.Command(resolved, args...)
 	cmd.Dir = workDir
 	cmd.Env = env
 	if len(stdinData) > 0 {
@@ -850,7 +1119,8 @@ func extractDeclaredClaudeSkillsAndPlugins(promptFiles map[string][]byte, plugin
 		for rel, data := range promptFiles {
 			inspectFile(rel, data)
 		}
-	} else if strings.TrimSpace(pluginDir) != "" {
+	}
+	if strings.TrimSpace(pluginDir) != "" {
 		for _, candidate := range []string{"SKILL.md", ".claude-plugin/plugin.json", "plugin.json"} {
 			p := filepath.Join(pluginDir, filepath.FromSlash(candidate))
 			if raw, err := os.ReadFile(p); err == nil {
@@ -963,4 +1233,208 @@ func buildRunScanPayload(spec RunSpec) []byte {
 		sb.WriteByte('\n')
 	}
 	return []byte(sb.String())
+}
+
+// --- Skill Auto-Wrapping & Harness Plain-Prompt Helpers ---
+
+func promptFilesHaveClaudeManifest(files map[string][]byte) bool {
+	for rel := range files {
+		norm := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./")
+		if norm == ".claude-plugin/plugin.json" || norm == "plugin.json" {
+			return true
+		}
+	}
+	return false
+}
+
+func promptFilesHaveRootSkillMD(files map[string][]byte) bool {
+	for rel := range files {
+		norm := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./")
+		if strings.EqualFold(norm, "SKILL.md") {
+			return true
+		}
+	}
+	return false
+}
+
+func dirHasClaudePluginManifest(dir string) bool {
+	for _, rel := range []string{".claude-plugin/plugin.json", "plugin.json"} {
+		if info, err := os.Stat(filepath.Join(dir, filepath.FromSlash(rel))); err == nil && !info.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+func dirHasRootSkillMD(dir string) bool {
+	if info, err := os.Stat(filepath.Join(dir, "SKILL.md")); err == nil && !info.IsDir() {
+		return true
+	}
+	return false
+}
+
+func rootSkillHasFrontmatter(files map[string][]byte) bool {
+	for rel, data := range files {
+		norm := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./")
+		if strings.EqualFold(norm, "SKILL.md") {
+			trimmed := strings.TrimLeft(string(data), "\ufeff \t\r\n")
+			return strings.HasPrefix(trimmed, "---\n") || strings.HasPrefix(trimmed, "---\r\n")
+		}
+	}
+	return false
+}
+
+func ensureSkillFrontmatter(raw []byte, skillName string) []byte {
+	trimmed := strings.TrimLeft(string(raw), "\ufeff \t\r\n")
+	if strings.HasPrefix(trimmed, "---\n") || strings.HasPrefix(trimmed, "---\r\n") {
+		// If frontmatter exists but lacks description:, inject a default description
+		// so Claude Code 2.1.357+ does not silently skip loading the skill.
+		norm := strings.ReplaceAll(trimmed, "\r\n", "\n")
+		lines := strings.Split(norm, "\n")
+		endIdx := -1
+		hasDesc := false
+		for i := 1; i < len(lines); i++ {
+			t := strings.TrimSpace(lines[i])
+			if t == "---" || t == "..." {
+				endIdx = i
+				break
+			}
+			if strings.HasPrefix(strings.ToLower(t), "description:") {
+				hasDesc = true
+			}
+		}
+		if endIdx > 0 && !hasDesc {
+			out := make([]string, 0, len(lines)+1)
+			out = append(out, lines[:endIdx]...)
+			out = append(out, "description: Skill under evaluation")
+			out = append(out, lines[endIdx:]...)
+			return []byte(strings.Join(out, "\n"))
+		}
+		return raw
+	}
+	var sb strings.Builder
+	sb.WriteString("---\nname: ")
+	sb.WriteString(skillName)
+	sb.WriteString("\ndescription: Skill under evaluation\n---\n\n")
+	sb.Write(raw)
+	return []byte(sb.String())
+}
+
+func writePluginManifestJSON(manifestPath, pluginName string) error {
+	if err := os.MkdirAll(filepath.Dir(manifestPath), 0o700); err != nil {
+		return err
+	}
+	manifestBytes, err := json.Marshal(struct {
+		Name        string `json:"name"`
+		Version     string `json:"version"`
+		Description string `json:"description"`
+	}{
+		Name:        pluginName,
+		Version:     "1.0.0",
+		Description: "zoorompt isolated skill plugin",
+	})
+	if err != nil {
+		return err
+	}
+	return osx.WriteFileAtomic0600(manifestPath, append(manifestBytes, '\n'))
+}
+
+func resolveBareSkillName(skillBytes []byte, versionID, fallback string) string {
+	if name := parseFrontmatterName(skillBytes); name != "" {
+		return sanitizeSkillDirName(name, fallback)
+	}
+	return sanitizeSkillDirName(versionID, fallback)
+}
+
+func wrapClaudeSkillFiles(files map[string][]byte, dstPluginDir, versionID string) ([]string, error) {
+	var skillRaw []byte
+	for rel, data := range files {
+		norm := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./")
+		if strings.EqualFold(norm, "SKILL.md") {
+			skillRaw = data
+			break
+		}
+	}
+	skillName := resolveBareSkillName(skillRaw, versionID, "zoorompt-skill")
+	if err := os.MkdirAll(dstPluginDir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := writePluginManifestJSON(filepath.Join(dstPluginDir, ".claude-plugin", "plugin.json"), skillName); err != nil {
+		return nil, err
+	}
+	wrapped := make(map[string][]byte, len(files))
+	for rel, data := range files {
+		norm := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./")
+		if strings.EqualFold(norm, "SKILL.md") {
+			wrapped["skills/"+skillName+"/SKILL.md"] = ensureSkillFrontmatter(data, skillName)
+		} else {
+			wrapped["skills/"+skillName+"/"+norm] = data
+		}
+	}
+	return writeContainedFiles(dstPluginDir, wrapped)
+}
+
+func wrapClaudeSkillDir(srcDir, dstPluginDir, versionID string) ([]string, error) {
+	skillRaw, _ := os.ReadFile(filepath.Join(srcDir, "SKILL.md"))
+	skillName := resolveBareSkillName(skillRaw, versionID, "zoorompt-skill")
+	if err := os.MkdirAll(dstPluginDir, 0o700); err != nil {
+		return nil, err
+	}
+	if err := writePluginManifestJSON(filepath.Join(dstPluginDir, ".claude-plugin", "plugin.json"), skillName); err != nil {
+		return nil, err
+	}
+	skillDest := filepath.Join(dstPluginDir, "skills", skillName)
+	if err := os.MkdirAll(skillDest, 0o700); err != nil {
+		return nil, err
+	}
+	excluded, err := copyDirContained(srcDir, skillDest)
+	if err != nil {
+		return excluded, err
+	}
+	skillPath := filepath.Join(skillDest, "SKILL.md")
+	if raw, rerr := os.ReadFile(skillPath); rerr == nil {
+		withFM := ensureSkillFrontmatter(raw, skillName)
+		if !bytes.Equal(raw, withFM) {
+			if err := osx.WriteFileAtomic0600(skillPath, withFM); err != nil {
+				return excluded, err
+			}
+		}
+	}
+	return excluded, nil
+}
+
+func collectPlainPromptFilesText(files map[string][]byte) string {
+	if len(files) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(files))
+	for k := range files {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var parts []string
+	for _, k := range keys {
+		text := strings.TrimSpace(string(files[k]))
+		if text == "" {
+			continue
+		}
+		parts = append(parts, text)
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func combineHarnessAppendPrompt(systemPrompt, plainPrompt string) string {
+	s := strings.TrimSpace(systemPrompt)
+	p := strings.TrimSpace(plainPrompt)
+	switch {
+	case s != "" && p != "":
+		if s == p {
+			return s
+		}
+		return s + "\n\n" + p
+	case s != "":
+		return s
+	default:
+		return p
+	}
 }

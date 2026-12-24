@@ -746,28 +746,30 @@ type HistorySearchItemDTO struct {
 }
 
 type InstalledPluginDTO struct {
-	InstallID       string                  `json:"installId"`
-	PluginID        string                  `json:"pluginId"`
-	Name            string                  `json:"name"`
-	Version         string                  `json:"version"`
-	CommitSHA       string                  `json:"commitSha"`
-	TreeSHA256      string                  `json:"treeSha256"`
-	TrustTier       string                  `json:"trustTier"`
-	Status          string                  `json:"status"`
-	ExtensionPoints []string                `json:"extensionPoints"`
-	Permissions     PluginPermissionsDTO    `json:"permissions"`
-	Rules           []PluginRuleManifestDTO `json:"rules,omitempty"`
+	InstallID       string                        `json:"installId"`
+	PluginID        string                        `json:"pluginId"`
+	Name            string                        `json:"name"`
+	Version         string                        `json:"version"`
+	CommitSHA       string                        `json:"commitSha"`
+	TreeSHA256      string                        `json:"treeSha256"`
+	TrustTier       string                        `json:"trustTier"`
+	Status          string                        `json:"status"`
+	ExtensionPoints []string                      `json:"extensionPoints"`
+	Permissions     PluginPermissionsDTO          `json:"permissions"`
+	Rules           []PluginRuleManifestDTO       `json:"rules,omitempty"`
+	UI              *plugins.PluginUIContribution `json:"ui,omitempty"`
 }
 
 type CatalogPluginDTO struct {
-	ID              string   `json:"id"`
-	Name            string   `json:"name"`
-	Version         string   `json:"version"`
-	Description     string   `json:"description"`
-	CommitSHA       string   `json:"commitSha"`
-	LocalPath       string   `json:"localPath,omitempty"`
-	TrustTier       string   `json:"trustTier"`
-	ExtensionPoints []string `json:"extensionPoints"`
+	ID              string                        `json:"id"`
+	Name            string                        `json:"name"`
+	Version         string                        `json:"version"`
+	Description     string                        `json:"description"`
+	CommitSHA       string                        `json:"commitSha"`
+	LocalPath       string                        `json:"localPath,omitempty"`
+	TrustTier       string                        `json:"trustTier"`
+	ExtensionPoints []string                      `json:"extensionPoints"`
+	UI              *plugins.PluginUIContribution `json:"ui,omitempty"`
 }
 
 type ReleaseDTO struct {

@@ -230,7 +230,22 @@ func NewAppRuntime(ctx context.Context, opts RuntimeOptions) (*AppRuntime, error
 		Proxy:   proxy,
 	})
 
+	// Apply any persisted non-secret custom CLI binary overrides from <DataDir>/runner_config.json.
+	if rawRC, rcErr := os.ReadFile(filepath.Join(opts.DataDir, "runner_config.json")); rcErr == nil {
+		var rc struct {
+			BinaryOverrides map[string]string `json:"binaryOverrides"`
+		}
+		if json.Unmarshal(rawRC, &rc) == nil {
+			for rName, binPath := range rc.BinaryOverrides {
+				if strings.TrimSpace(binPath) != "" {
+					_ = reg.SetBinaryOverride(rName, binPath)
+				}
+			}
+		}
+	}
+
 	router := newDirectModelRouter(reg)
+	router.secrets = sec
 
 	pluginHost := plugins.NewHost(plugins.HostConfig{
 		DataDir:          opts.DataDir,
@@ -274,6 +289,8 @@ func NewAppRuntime(ctx context.Context, opts RuntimeOptions) (*AppRuntime, error
 		}
 		return nil, fmt.Errorf("init tutorial manager: %w", err)
 	}
+	// Seed built-in interactive workshops idempotently so first-time users never see an empty Tutorials screen.
+	_, _ = tutorial.EnsureBuiltinWorkshops(ctx, tutMgr)
 
 	staticFS, err := webui.DistFS()
 	if err != nil {
@@ -534,6 +551,7 @@ type ollamaModelLister interface {
 
 type directModelRouter struct {
 	registry      *runners.Registry
+	secrets       *secrets.Store
 	ollamaTTL     time.Duration
 	ollamaTimeout time.Duration
 	clock         func() time.Time
@@ -593,7 +611,14 @@ func (d *directModelRouter) resolveRunner(ctx context.Context, provider, model s
 			return runners.RunnerOllama, trimmedModel
 		case "openai":
 			return runners.RunnerOpenAI, trimmedModel
+		case "claudecode", "claude-code":
+			return runners.RunnerClaudeCode, trimmedModel
+		case "antigravity", "agy", "google":
+			return runners.RunnerAntigravity, trimmedModel
 		case "anthropic", "claude", "claudeapi", "claude-api":
+			if d.shouldUseClaudeCodeCLI(ctx) {
+				return runners.RunnerClaudeCode, trimmedModel
+			}
 			return runners.RunnerClaudeAPI, trimmedModel
 		}
 	}
@@ -603,8 +628,19 @@ func (d *directModelRouter) resolveRunner(ctx context.Context, provider, model s
 		return runners.RunnerOllama, strings.TrimSpace(trimmedModel[len("ollama:"):])
 	}
 
-	// 2. Known Anthropic models -> claudeapi.
+	// 2. Known Antigravity (Neon / Hydrogen / Carbon / Orchestrator) models -> antigravity.
+	if isKnownAntigravityModel(lowerModel) {
+		return runners.RunnerAntigravity, trimmedModel
+	}
+
+	// 3. Claude Code short aliases (opus/sonnet/haiku) -> claudecode CLI; full claude* -> claudeapi (or claudecode OAuth fallback when no API key is stored).
+	if lowerModel == "opus" || lowerModel == "sonnet" || lowerModel == "haiku" {
+		return runners.RunnerClaudeCode, trimmedModel
+	}
 	if strings.HasPrefix(lowerModel, "claude") {
+		if d.shouldUseClaudeCodeCLI(ctx) {
+			return runners.RunnerClaudeCode, trimmedModel
+		}
 		return runners.RunnerClaudeAPI, trimmedModel
 	}
 
@@ -859,4 +895,31 @@ func (a pluginLLMAdapter) Complete(ctx context.Context, req plugins.LLMRequest) 
 		TokensOut: int(resp.TokensOut),
 		CostUSD:   resp.CostUSD,
 	}, nil
+}
+
+func isKnownAntigravityModel(lowerModel string) bool {
+	return lowerModel == "neon" ||
+		lowerModel == "hydrogen" ||
+		lowerModel == "carbon" ||
+		strings.HasPrefix(lowerModel, "gemini-4-") ||
+		strings.HasPrefix(lowerModel, "gemini-helium") ||
+		strings.HasPrefix(lowerModel, "gemini-pro-orchestrator")
+}
+
+func (d *directModelRouter) shouldUseClaudeCodeCLI(ctx context.Context) bool {
+	if d == nil || d.registry == nil {
+		return false
+	}
+	// If an Anthropic API key is stored in Keychain, prefer direct Claude API.
+	if d.secrets != nil {
+		if status, err := d.secrets.Status(ctx); err == nil && status[secrets.AnthropicAPIKey] {
+			return false
+		}
+	}
+	if r, ok := d.registry.Get(runners.RunnerClaudeCode); ok {
+		if _, err := r.Version(ctx); err == nil {
+			return true
+		}
+	}
+	return false
 }

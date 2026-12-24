@@ -2230,6 +2230,32 @@
         "auditId": { "type": "string" }
       }
     },
+    "PluginQuickActionDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "description", "method", "inputMode", "primary"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "method": { "type": "string", "minLength": 1 },
+        "inputMode": { "type": "string", "enum": ["active_files", "active_file_text", "text_input", "active_experiment", "none"] },
+        "primary": { "type": "boolean" }
+      }
+    },
+    "PluginUIContributionDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sidebarIcon", "sidebarLabel", "category", "summary", "whereUsed", "quickActions"],
+      "properties": {
+        "sidebarIcon": { "type": "string", "minLength": 1 },
+        "sidebarLabel": { "type": "string", "minLength": 1 },
+        "category": { "type": "string", "minLength": 1 },
+        "summary": { "type": "string" },
+        "whereUsed": { "type": "array", "items": { "type": "string" } },
+        "quickActions": { "type": "array", "items": { "$ref": "#/$defs/PluginQuickActionDTO" } }
+      }
+    },
     "InstalledPluginDTO": {
       "type": "object",
       "additionalProperties": false,
@@ -2256,7 +2282,8 @@
         "status": { "type": "string", "enum": ["approved", "disabled", "quarantined", "revoked"] },
         "extensionPoints": { "type": "array", "items": { "$ref": "#/$defs/PluginExtensionPoint" } },
         "permissions": { "$ref": "#/$defs/PluginPermissionsDTO" },
-        "rules": { "type": "array", "items": { "$ref": "#/$defs/PluginRuleManifestDTO" } }
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/PluginRuleManifestDTO" } },
+        "ui": { "$ref": "#/$defs/PluginUIContributionDTO" }
       }
     },
     "CatalogPluginDTO": {
@@ -2271,7 +2298,8 @@
         "commitSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
         "localPath": { "type": "string" },
         "trustTier": { "type": "string", "enum": ["official-signed", "reviewed-local"] },
-        "extensionPoints": { "type": "array", "items": { "$ref": "#/$defs/PluginExtensionPoint" } }
+        "extensionPoints": { "type": "array", "items": { "$ref": "#/$defs/PluginExtensionPoint" } },
+        "ui": { "$ref": "#/$defs/PluginUIContributionDTO" }
       }
     },
     "ReleaseDTO": {

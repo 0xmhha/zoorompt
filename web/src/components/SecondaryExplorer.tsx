@@ -170,21 +170,25 @@ export const SecondaryExplorer: React.FC<SecondaryExplorerProps> = ({
                     const origin = ver.lineage[0]?.originKind || "edit";
                     const isBase = compareVersionId === ver.id;
                     const isHead = activeVersionId === ver.id;
+                    const versionTag = `v${idx + 1}`;
                     return (
                       <button
                         key={ver.id}
                         type="button"
                         className={`flat-row${isHead ? " active" : ""}`}
                         onClick={() => onSelectVersion(ver.id)}
+                        title={
+                          versions.length >= 2 && isBase
+                            ? `${label} (Compare Base)`
+                            : label
+                        }
                       >
                         <span className="flat-row-label">
                           {idx > 0 ? "↳ " : ""}
                           {label}
                         </span>
                         <span className="type-micro mono muted">
-                          {isBase ? "v1·" : ""}
-                          {isHead ? "v2·" : ""}
-                          {origin}
+                          {versionTag}·{origin}
                         </span>
                       </button>
                     );

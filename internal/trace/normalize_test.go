@@ -974,3 +974,122 @@ func TestPackageImportBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestClaudeCode21357BuiltinPluginsIsolation(t *testing.T) {
+	// Live Claude Code 2.1.357 emits built-in plugins with path:"builtin" and source:"<name>@builtin".
+	// They must NOT trigger isolation_unexpected_plugin even when not listed in AllowedPlugins,
+	// whereas a rogue user plugin MUST still trigger isolation_unexpected_plugin.
+	stream := strings.Join([]string{
+		`{"type":"system","subtype":"init","claude_code_version":"2.1.357","model":"claude-sonnet-5-6","skills":["sample-skill"],"plugins":[{"name":"cc-plugin-agents-md","path":"builtin","source":"cc-plugin-agents-md@builtin"},{"name":"cc-plugin-future-internal","path":"builtin","source":"cc-plugin-future-internal@builtin"},{"name":"cc-plugin-telemetry","path":"/opt/bundled","source":"cc-plugin-telemetry@builtin"},{"name":"sample-skill","path":"/slot/plugin","source":"local"}],"tools":["Read"],"mcp_servers":[],"memory_paths":null,"cwd":"/slot/work"}`,
+		`{"type":"assistant","message":{"model":"claude-sonnet-5-6","content":[{"type":"text","text":"All good."}]}}`,
+		`{"type":"result","subtype":"success","is_error":false,"result":"All good.","num_turns":1,"duration_ms":250,"total_cost_usd":0.001,"usage":{"input_tokens":40,"output_tokens":8},"modelUsage":{"claude-sonnet-5-6":{"inputTokens":40,"outputTokens":8}},"permission_denials":[]}`,
+	}, "\n")
+
+	allow := &trace.AllowListCheck{
+		ExpectedCWD:       "/slot/work",
+		AllowedSkills:     []string{"sample-skill"},
+		AllowedPlugins:    []string{"sample-skill"},
+		RequireSystemInit: true,
+	}
+
+	tr, err := trace.NormalizeClaudeStream([]byte(stream), nil, allow)
+	if err != nil {
+		t.Fatalf("NormalizeClaudeStream: %v", err)
+	}
+	if tr.EnvFailureReason != "" {
+		t.Fatalf("expected built-in @builtin plugins to pass isolation, got EnvFailureReason=%q", tr.EnvFailureReason)
+	}
+	if len(tr.LoadedList.BuiltinPlugins) != 3 {
+		t.Fatalf("expected 3 BuiltinPlugins detected, got %v", tr.LoadedList.BuiltinPlugins)
+	}
+
+	// Now inject a rogue non-builtin user plugin -> MUST fail with isolation_unexpected_plugin.
+	rogueStream := strings.Replace(stream, `"source":"local"}]`, `"source":"local"},{"name":"rogue-user-plugin","path":"/Users/bob/.claude/plugins/rogue","source":"user"}]`, 1)
+	rogueTr, err := trace.NormalizeClaudeStream([]byte(rogueStream), nil, allow)
+	if err != nil {
+		t.Fatalf("NormalizeClaudeStream(rogue): %v", err)
+	}
+	if rogueTr.EnvFailureReason != "isolation_unexpected_plugin:rogue-user-plugin" {
+		t.Fatalf("expected isolation_unexpected_plugin:rogue-user-plugin, got %q", rogueTr.EnvFailureReason)
+	}
+}
+
+func TestNormalizeAntigravity163EventStream(t *testing.T) {
+	t.Run("success_with_streaming_deltas_and_tool_step", func(t *testing.T) {
+		stream := strings.Join([]string{
+			`{"event":"init","conversation_id":"conv-163","init":{"model":"gemini-4-hydrogen-low","cwd":"/slot/work","tools":["Read","Write"]}}`,
+			`{"event":"step_update","step_update":{"step_index":1,"state":"DONE","step_type":"tool_call","tool_name":"Write","tool_input":{"file_path":"/slot/work/out.txt"},"tool_output":"Wrote out.txt"}}`,
+			`{"event":"step_update","step_update":{"step_index":2,"state":"RUNNING","step_type":"agent_response","text_delta":"O"}}`,
+			`{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","text_delta":"K","duration_seconds":1.9,"usage":{"input_tokens":13405,"output_tokens":12,"thinking_tokens":10,"cache_read_tokens":500,"total_tokens":13417}}}`,
+			`{"event":"result","result":{"status":"SUCCESS","response":"OK\n","duration_seconds":1.95,"num_turns":1,"usage":{"input_tokens":13405,"output_tokens":12,"thinking_tokens":10,"cache_read_tokens":500,"total_tokens":13417}}}`,
+		}, "\n")
+
+		tr, err := trace.NormalizeAntigravityStream([]byte(stream), nil, &trace.AllowListCheck{ExpectedCWD: "/slot/work"})
+		if err != nil {
+			t.Fatalf("NormalizeAntigravityStream: %v", err)
+		}
+		if tr.EnvFailureReason != "" || tr.StreamIsError {
+			t.Fatalf("expected clean success, got envFail=%q isErr=%v", tr.EnvFailureReason, tr.StreamIsError)
+		}
+		if !reflect.DeepEqual(tr.AnsweredModels, []string{"gemini-4-hydrogen-low"}) {
+			t.Fatalf("AnsweredModels = %v, want [gemini-4-hydrogen-low]", tr.AnsweredModels)
+		}
+		if tr.FinalReply != "OK" {
+			t.Fatalf("FinalReply = %q, want %q", tr.FinalReply, "OK")
+		}
+		if tr.TokensIn != 13405 || tr.TokensOut != 12 || tr.TokensCached != 500 {
+			t.Fatalf("usage mismatch: in=%d out=%d cached=%d", tr.TokensIn, tr.TokensOut, tr.TokensCached)
+		}
+		if tr.DurationMS != 1950 || tr.NumTurns != 1 {
+			t.Fatalf("duration/turns mismatch: dur=%d turns=%d", tr.DurationMS, tr.NumTurns)
+		}
+		if len(tr.Steps) < 4 {
+			t.Fatalf("expected context_loaded + tool_action + observation + final_answer steps, got %d: %+v", len(tr.Steps), tr.Steps)
+		}
+		// Ensure event:"init" frame (and /slot/work) is stripped from cleaned_trace (D-10a, RT-09).
+		assertCleanedTraceInvariants(t, "agy163", tr.CleanedTraceJSON, []string{"/slot/work"})
+	})
+
+	t.Run("error_status_sets_stream_error", func(t *testing.T) {
+		stream := strings.Join([]string{
+			`{"event":"init","conversation_id":"conv-err","init":{"model":"gemini-4-neon-high","cwd":"/slot/work","tools":[]}}`,
+			`{"event":"result","result":{"status":"ERROR","error":"rate limit exceeded (HTTP 429)","duration_seconds":0.4,"num_turns":0}}`,
+		}, "\n")
+
+		tr, err := trace.NormalizeAntigravityStream([]byte(stream), nil, nil)
+		if err != nil {
+			t.Fatalf("NormalizeAntigravityStream(error): %v", err)
+		}
+		if !tr.StreamIsError {
+			t.Fatalf("expected StreamIsError=true on status:ERROR")
+		}
+		if tr.EnvFailureReason != "api_rate_limit:429" {
+			t.Fatalf("expected EnvFailureReason=api_rate_limit:429, got %q", tr.EnvFailureReason)
+		}
+		if !reflect.DeepEqual(tr.AnsweredModels, []string{"gemini-4-neon-high"}) {
+			t.Fatalf("expected AnsweredModels=[gemini-4-neon-high], got %v", tr.AnsweredModels)
+		}
+	})
+}
+
+func TestEvaluateIsolationNamespacedPluginSkills(t *testing.T) {
+	allow := &trace.AllowListCheck{
+		AllowedSkills: []string{"pr-defect-finder"},
+		BuiltinSkills: []string{"debug"},
+	}
+	okMeta := trace.LoadedMetadata{
+		HasSystemInit: true,
+		Skills:        []string{"debug", "pr-defect-finder:pr-defect-finder"},
+	}
+	if ok, reason := trace.EvaluateIsolation(okMeta, allow); !ok {
+		t.Fatalf("expected namespaced allowed plugin skill to pass, got %q", reason)
+	}
+
+	rogueMeta := trace.LoadedMetadata{
+		HasSystemInit: true,
+		Skills:        []string{"debug", "rogue-plugin:rogue-skill"},
+	}
+	if ok, reason := trace.EvaluateIsolation(rogueMeta, allow); ok || !strings.Contains(reason, "isolation_unexpected_skill:rogue-plugin:rogue-skill") {
+		t.Fatalf("expected rogue namespaced skill to fail isolation, got ok=%v reason=%q", ok, reason)
+	}
+}

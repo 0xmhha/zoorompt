@@ -20,19 +20,25 @@ import type {
   HistorySearchItemDTO,
   InstalledPluginDTO,
   LensDefinitionDTO,
+  PlaygroundRunResponseDTO,
   PluginScanReportDTO,
+  ProjectPlaybookDTO,
   ReleaseDTO,
   ReviewDTO,
   RuleEvidenceSummaryDTO,
   RunDetailDTO,
+  RunnerConfigDTO,
+  RunnerDetailDTO,
   RunnerInfoDTO,
   ScenarioDTO,
   SecretStatusItem,
   StructuralDiagnosticDTO,
   SyncConfigDTO,
+  VersionDTO,
   WorkshopDTO,
 } from "./api/schemas";
 import { ZooromptWSClient, buildLocalWSUrl } from "./api/ws";
+import { AgentConnectModal } from "./components/AgentConnectModal";
 import { BottomTelemetryStrip } from "./components/BottomTelemetryStrip";
 import { BrandLockup } from "./components/BrandMark";
 import {
@@ -67,6 +73,8 @@ import {
 import { applyLSPTextEdits, parsePromptRef } from "./utils/textEdits";
 import { BlindVoteModal } from "./views/BlindVoteModal";
 import { EditorPlaygroundView } from "./views/EditorPlaygroundView";
+import { PlaybookView } from "./views/PlaybookView";
+import { PluginWorkbenchPanel } from "./views/PluginWorkbenchPanel";
 import {
   PluginsGuardView,
   type PluginInvokeMethod,
@@ -148,6 +156,13 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
   const [releases, setReleases] = useState<ReleaseDTO[]>([]);
   const [workshops, setWorkshops] = useState<WorkshopDTO[]>([]);
   const [runners, setRunners] = useState<RunnerInfoDTO[]>([]);
+  const [runnerDetails, setRunnerDetails] = useState<RunnerDetailDTO[]>([]);
+  const [runnerConfig, setRunnerConfig] = useState<RunnerConfigDTO | null>(null);
+  const [runnerDetailsLoading, setRunnerDetailsLoading] = useState(false);
+  const [playbook, setPlaybook] = useState<ProjectPlaybookDTO | null>(null);
+  const [playbookLoading, setPlaybookLoading] = useState(false);
+  const [latestPlaygroundRun, setLatestPlaygroundRun] =
+    useState<PlaygroundRunResponseDTO | null>(null);
   const [environments, setEnvironments] = useState<EnvironmentDTO[]>([]);
   const [secretsStatus, setSecretsStatus] = useState<SecretStatusItem[]>([]);
   const [doctorChecks, setDoctorChecks] = useState<DoctorCheckDTO[]>([]);
@@ -222,7 +237,77 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     [showToast],
   );
 
+  const autoPickedRunnerRef = useRef(false);
+  const activeProjectIdRef = useRef<string | null>(ws.activeProjectId);
+  activeProjectIdRef.current = ws.activeProjectId;
+
+  const refreshRunnerDetails = useCallback(async () => {
+    setRunnerDetailsLoading(true);
+    try {
+      const [detailsRes, cfgRes] = await Promise.allSettled([
+        apiClient.listRunnerDetails(),
+        apiClient.getRunnerConfig(),
+      ]);
+      if (detailsRes.status === "rejected") {
+        console.warn(
+          "[zoorompt] refreshRunnerDetails(listRunnerDetails) failed:",
+          detailsRes.reason,
+        );
+      }
+      if (cfgRes.status === "rejected") {
+        console.warn(
+          "[zoorompt] refreshRunnerDetails(getRunnerConfig) failed:",
+          cfgRes.reason,
+        );
+      }
+      const details =
+        detailsRes.status === "fulfilled" ? detailsRes.value : [];
+      const cfg = cfgRes.status === "fulfilled" ? cfgRes.value : null;
+      if (detailsRes.status === "fulfilled") setRunnerDetails(details);
+      if (cfgRes.status === "fulfilled") setRunnerConfig(cfg);
+
+      // Auto-select persisted default or highest-priority available & auth-ready agent once on startup.
+      if (!autoPickedRunnerRef.current && details.length > 0) {
+        autoPickedRunnerRef.current = true;
+        if (cfg && cfg.defaultRunner) {
+          const match = details.find((d) => d.id === cfg.defaultRunner);
+          if (match) {
+            const eff =
+              cfg.defaultEffort === "low" ||
+              cfg.defaultEffort === "medium" ||
+              cfg.defaultEffort === "high"
+                ? cfg.defaultEffort
+                : "medium";
+            dispatch({
+              type: "SET_RUNNER",
+              runner: match.id,
+              model: cfg.defaultModel || match.defaultModel,
+              mode: match.supportsHarness ? "harness" : "controlled",
+              effort: eff,
+            });
+            return;
+          }
+        }
+        const best =
+          details.find((d) => d.available && d.authReady) ??
+          details.find((d) => d.available) ??
+          details[0];
+        if (best) {
+          dispatch({
+            type: "SET_RUNNER",
+            runner: best.id,
+            model: best.defaultModel,
+            mode: best.supportsHarness ? "harness" : "controlled",
+          });
+        }
+      }
+    } finally {
+      setRunnerDetailsLoading(false);
+    }
+  }, []);
+
   const refreshSystemState = useCallback(async () => {
+    void refreshRunnerDetails();
     const [
       healthRes,
       projectsRes,
@@ -252,6 +337,30 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
       apiClient.getBackupConfig(),
       apiClient.getSyncConfig(),
     ]);
+
+    const settledResults: readonly [string, PromiseSettledResult<unknown>][] = [
+      ["health", healthRes],
+      ["projects", projectsRes],
+      ["runners", runRes],
+      ["environments", envRes],
+      ["secrets", secRes],
+      ["audit", audRes],
+      ["plugins", plgRes],
+      ["pluginCatalog", catRes],
+      ["tutorials", tutRes],
+      ["guides", guidesRes],
+      ["lenses", lensesRes],
+      ["backupConfig", bakCfgRes],
+      ["syncConfig", syncCfgRes],
+    ];
+    for (const [label, res] of settledResults) {
+      if (res.status === "rejected") {
+        console.warn(
+          `[zoorompt] refreshSystemState(${label}) failed:`,
+          res.reason,
+        );
+      }
+    }
 
     if (healthRes.status === "fulfilled") {
       dispatch({
@@ -288,13 +397,17 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     if (projectsRes.status === "fulfilled") {
       const list = projectsRes.value.items;
       dispatch({ type: "SET_PROJECTS", projects: list });
-      if (list.length > 0) {
-        dispatch({ type: "SELECT_PROJECT", projectId: list[0].id });
+      const userProjects = list.filter((p) => !p.name.startsWith("tutorial:"));
+      const currentActiveId = activeProjectIdRef.current;
+      const stillValid =
+        currentActiveId !== null && list.some((p) => p.id === currentActiveId);
+      if (!stillValid && userProjects.length > 0) {
+        dispatch({ type: "SELECT_PROJECT", projectId: userProjects[0].id });
       }
     } else {
       handleApiError(projectsRes.reason, "Failed to load projects");
     }
-  }, [handleApiError]);
+  }, [handleApiError, refreshRunnerDetails]);
 
   // Boot & Auth State Machine (D-18, RT-01)
   const startBootstrap = useCallback(
@@ -334,6 +447,16 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
               });
             }
             dispatch({ type: "WS_EVENT_RECEIVED", event });
+            if (
+              event.type === "verdict.updated" ||
+              event.type === "run.completed" ||
+              (event.type === "experiment.status" &&
+                (event.payload.status === "completed" ||
+                  event.payload.status === "paused_cost_cap" ||
+                  event.payload.status === "cancelled"))
+            ) {
+              setDiffReloadToken((n) => n + 1);
+            }
           },
         });
         wsClientRef.current = client;
@@ -448,7 +571,19 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     }
   }, [bootState.status, refreshSystemState]);
 
-  // Reactive Project Loader: re-fetch versions, cases, scenarios, experiments, releases, claims, history
+  const refreshPlaybook = useCallback(async (projectId: string) => {
+    setPlaybookLoading(true);
+    try {
+      const pb = await apiClient.getProjectPlaybook(projectId);
+      setPlaybook(pb);
+    } catch {
+      // Non-fatal; keep previous playbook state.
+    } finally {
+      setPlaybookLoading(false);
+    }
+  }, []);
+
+  // Reactive Project Loader: re-fetch versions, cases, scenarios, experiments, releases, claims, history, playbook
   useEffect(() => {
     if (!authorized || !ws.activeProjectId) {
       setCases([]);
@@ -457,6 +592,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
       setClaims([]);
       setReviews([]);
       setAnalyses([]);
+      setPlaybook(null);
       setExperimentDetail(null);
       setDivergenceReport(null);
       setActiveRunDetail(null);
@@ -466,6 +602,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     const projectId = ws.activeProjectId;
     let cancelled = false;
     setProjectLoading(true);
+    void refreshPlaybook(projectId);
 
     void Promise.allSettled([
       apiClient.listVersions(projectId, { limit: 100 }),
@@ -641,7 +778,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     return () => {
       cancelled = true;
     };
-  }, [authorized, ws.activeExperimentId]);
+  }, [authorized, ws.activeExperimentId, diffReloadToken]);
 
   // Reactive Run Detail, Timeline & Context Loader whenever activeRunId changes
   useEffect(() => {
@@ -702,6 +839,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         "4": "plugins",
         "5": "publish",
         "6": "tutorials",
+        "7": "playbook",
         ",": "settings",
       };
       if (navByDigit[e.key]) {
@@ -988,8 +1126,8 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     originId?: string;
     confirmElevation?: boolean;
     acknowledgeSecurityFindings?: boolean;
-  }) => {
-    if (!activeProject) return;
+  }): Promise<VersionDTO | null> => {
+    if (!activeProject) return null;
     try {
       const saved = await apiClient.saveVersion(activeProject.id, {
         kind: activeVersion?.kind ?? "skill",
@@ -1007,6 +1145,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         "pass",
         `Saved immutable child version ${saved.id.slice(0, 8)} (${params.label}).`,
       );
+      return saved;
     } catch (err) {
       if (
         err instanceof ApiError &&
@@ -1031,7 +1170,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
             }
           },
         });
-        return;
+        return null;
       }
       if (
         err instanceof ApiError &&
@@ -1058,9 +1197,10 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
             }
           },
         });
-        return;
+        return null;
       }
       handleApiError(err, "Save child version failed");
+      return null;
     }
   };
 
@@ -1180,6 +1320,33 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     dispatch({ type: "SET_EXPERIMENTS", experiments: res.items });
   };
 
+  const selectedRunnerDetail =
+    runnerDetails.find((r) => r.id === ws.selectedRunner) ?? null;
+  const hasReadyOAuthOrLocalRunner =
+    runnerDetails.some((r) => r.available && r.authReady) ||
+    runners.some(
+      (r) =>
+        r.available &&
+        (r.id === "claudecode" ||
+          r.id === "antigravity" ||
+          r.id === "ollama"),
+    );
+  const selectedReady = selectedRunnerDetail
+    ? selectedRunnerDetail.available && selectedRunnerDetail.authReady
+    : hasReadyOAuthOrLocalRunner;
+  const effectiveOfflineMode =
+    ws.capabilities.offlineMode ||
+    (!runnerDetailsLoading &&
+      ws.offlineMode &&
+      !selectedReady &&
+      !hasReadyOAuthOrLocalRunner);
+  const activePluginForPanel =
+    ws.activePluginInstallId
+      ? installedPlugins.find(
+          (p) => p.installId === ws.activePluginInstallId,
+        ) ?? null
+      : null;
+
   return (
     <div className="app-shell" data-testid="zoorompt-workbench">
       {/* Zone 1: Top Bar (40px) */}
@@ -1187,15 +1354,17 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         projects={ws.projects}
         activeProject={activeProject}
         runners={runners}
+        runnerDetails={runnerDetails}
         selectedRunner={ws.selectedRunner}
         selectedModel={ws.selectedModel}
         selectedMode={ws.selectedMode}
         selectedEffort={ws.selectedEffort}
         layoutPreset={ws.layoutPreset}
+        uiMode={ws.uiMode}
         spentUsd={ws.spentUsd}
         costCap={ws.costCap}
         theme={ws.theme}
-        offlineMode={ws.offlineMode}
+        offlineMode={effectiveOfflineMode}
         explorerOpen={ws.explorerOpen}
         inspectorOpen={ws.inspectorOpen}
         onSelectProject={(projectId) =>
@@ -1211,6 +1380,11 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         onApplyLayoutPreset={(preset) =>
           dispatch({ type: "APPLY_LAYOUT_PRESET", preset })
         }
+        onSetUIMode={(mode) => dispatch({ type: "SET_UI_MODE", mode })}
+        onOpenAgentCenter={() => {
+          dispatch({ type: "SET_AGENT_MODAL_OPEN", open: true });
+          void refreshRunnerDetails();
+        }}
         onOpenCommandPalette={() =>
           dispatch({ type: "SET_COMMAND_PALETTE", open: true })
         }
@@ -1224,7 +1398,12 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         <UnifiedNavRail
           activeNav={ws.nav}
           collapsed={ws.railCollapsed}
+          installedPlugins={installedPlugins}
+          activePluginInstallId={ws.activePluginInstallId}
           onSelectNav={(nav) => dispatch({ type: "SET_NAV", nav })}
+          onSelectPluginPanel={(installId) =>
+            dispatch({ type: "OPEN_PLUGIN_PANEL", installId })
+          }
           onToggleCollapsed={() => dispatch({ type: "TOGGLE_RAIL" })}
         />
 
@@ -1309,11 +1488,84 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
               selectedModel={ws.selectedModel}
               selectedMode={ws.selectedMode}
               selectedEffort={ws.selectedEffort}
-              offlineMode={ws.offlineMode}
+              offlineMode={effectiveOfflineMode}
+              uiMode={ws.uiMode}
+              latestPlaygroundRun={latestPlaygroundRun}
               preloadedPlaygroundPrompt={preloadedPlaygroundPrompt}
               preloadedScenarioId={preloadedScenarioId}
               onModeChange={(next) => dispatch({ type: "SET_NAV", nav: next })}
               onSelectFile={(path) => dispatch({ type: "SELECT_FILE", path })}
+              onOpenAgentCenter={() => {
+                dispatch({ type: "SET_AGENT_MODAL_OPEN", open: true });
+                void refreshRunnerDetails();
+              }}
+              onOpenTutorials={() =>
+                dispatch({ type: "SET_NAV", nav: "tutorials" })
+              }
+              onOptimizeVersion={async (input) => {
+                if (!activeProject || !activeVersion) return null;
+                try {
+                  const res = await apiClient.optimizeVersion(
+                    activeProject.id,
+                    activeVersion.id,
+                    {
+                      ...input,
+                      runner: ws.selectedRunner,
+                      model: ws.selectedModel,
+                      effort: ws.selectedEffort,
+                      confirmProvider: true,
+                    },
+                  );
+                  showToast(
+                    "pass",
+                    `AI 개선안이 생성되었습니다 (${res.model}, ${res.latencyMs}ms). Diff를 확인 후 새 버전으로 적용하세요.`,
+                  );
+                  return res;
+                } catch (err) {
+                  handleApiError(err, "AI 프롬프트 최적화 실패");
+                  return null;
+                }
+              }}
+              onQuickCompare={async (input) => {
+                if (!activeProject) return null;
+                try {
+                  const res = await apiClient.quickCompare(activeProject.id, {
+                    ...input,
+                    runner: ws.selectedRunner,
+                    model: ws.selectedModel,
+                    mode: ws.selectedMode,
+                    effort: ws.selectedEffort,
+                    confirmProvider: true,
+                  });
+                  await refreshProjectExperiments();
+                  dispatch({
+                    type: "SELECT_EXPERIMENT",
+                    experimentId: res.experimentId,
+                  });
+                  showToast(
+                    "pass",
+                    `v1 vs v2 비교 실험(${res.experimentId.slice(0, 8)})을 시작했습니다 (${res.runner} / ${res.model}).`,
+                  );
+                  return res;
+                } catch (err) {
+                  handleApiError(err, "Quick A/B 비교 시작 실패");
+                  return null;
+                }
+              }}
+              onNavigateToExperiment={(experimentId) => {
+                dispatch({ type: "SELECT_EXPERIMENT", experimentId });
+                dispatch({ type: "SET_NAV", nav: "timeline" });
+              }}
+              onQuickSavePlaybookNote={async (input) => {
+                if (!activeProject) return;
+                try {
+                  await apiClient.addPlaybookNote(activeProject.id, input);
+                  await refreshPlaybook(activeProject.id);
+                  showToast("pass", `플레이북에 '${input.title}' 노트를 기록했습니다.`);
+                } catch (err) {
+                  handleApiError(err, "플레이북 노트 저장 실패");
+                }
+              }}
               onOpenCreateProject={() => {
                 setCreateProjectError(null);
                 setCreateProjectOpen(true);
@@ -1423,25 +1675,30 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
                 }
               }}
               onLaunchPlayground={async (params) => {
-                if (!activeProject || !activeVersion) return null;
+                const targetVersionId = params.versionId ?? activeVersion?.id;
+                if (!activeProject || !targetVersionId) return null;
                 try {
                   const res = await apiClient.runPlayground({
                     projectId: activeProject.id,
-                    versionId: activeVersion.id,
+                    versionId: targetVersionId,
                     runner: ws.selectedRunner,
                     model: ws.selectedModel,
                     mode: ws.selectedMode,
-                    ...params,
+                    message: params.message,
+                    scenarioId: params.scenarioId,
+                    turns: params.turns,
+                    costCap: params.costCap,
                     confirmProvider: true,
                   });
+                  setLatestPlaygroundRun(res);
                   dispatch({ type: "SELECT_RUN", runId: res.runId });
                   showToast(
                     res.status === "passed" ? "pass" : "warn",
-                    `Playground run ${res.runId.slice(0, 8)} finished (${res.status}, $${res.costUsd.toFixed(4)}).`,
+                    `실행 완료 (${res.runId.slice(0, 8)} · ${res.status} · $${res.costUsd.toFixed(4)}).`,
                   );
                   return res;
                 } catch (err) {
-                  handleApiError(err, "Playground run failed");
+                  handleApiError(err, "프롬프트 테스트 실행 실패");
                   return null;
                 }
               }}
@@ -1575,7 +1832,187 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
                   handleApiError(err, `Export (${format.toUpperCase()}) failed`);
                 }
               }}
+              onQuickOptimizeFromExperiment={(_expId) => {
+                dispatch({ type: "SET_NAV", nav: "editor" });
+                showToast(
+                  "info",
+                  "에디터의 'AI로 개선안 생성 (v1 → v2)' 패널에서 이 실험을 근거로 개선안을 생성할 수 있습니다.",
+                );
+              }}
+              onSaveFindingToPlaybook={(title, body, experimentId) => {
+                if (!activeProject) return;
+                void apiClient
+                  .addPlaybookNote(activeProject.id, {
+                    category: "insight",
+                    title,
+                    body,
+                    experimentId,
+                    versionId: activeVersion?.id,
+                    tags: ["timeline", "comparison"],
+                  })
+                  .then(() => refreshPlaybook(activeProject.id))
+                  .then(() => {
+                    showToast(
+                      "pass",
+                      "비교/타임라인 발견 사항을 플레이북에 저장했습니다.",
+                    );
+                  })
+                  .catch((err) => handleApiError(err, "플레이북 저장 실패"));
+              }}
+              onOpenPlaygroundCompare={() =>
+                dispatch({ type: "SET_NAV", nav: "playground" })
+              }
               onRetry={() => setDiffReloadToken((n) => n + 1)}
+            />
+          )}
+
+          {ws.nav === "playbook" && (
+            <PlaybookView
+              project={activeProject}
+              activeVersion={activeVersion}
+              activeExperimentId={ws.activeExperimentId}
+              activeRunId={ws.activeRunId}
+              playbook={playbook}
+              loading={playbookLoading}
+              onRefresh={async () => {
+                if (activeProject) await refreshPlaybook(activeProject.id);
+              }}
+              onAddNote={async (input) => {
+                if (!activeProject) return;
+                try {
+                  await apiClient.addPlaybookNote(activeProject.id, input);
+                  await refreshPlaybook(activeProject.id);
+                  showToast("pass", `플레이북에 '${input.title}' 노트를 추가했습니다.`);
+                } catch (err) {
+                  handleApiError(err, "플레이북 노트 추가 실패");
+                }
+              }}
+              onOpenVersion={(versionId) => {
+                dispatch({ type: "SELECT_VERSION", versionId });
+                dispatch({ type: "SET_NAV", nav: "editor" });
+              }}
+              onOpenExperiment={(experimentId) => {
+                dispatch({ type: "SELECT_EXPERIMENT", experimentId });
+                dispatch({ type: "SET_NAV", nav: "timeline" });
+              }}
+              onOpenCreateProject={() => {
+                setCreateProjectError(null);
+                setCreateProjectOpen(true);
+              }}
+              onLoadSampleProject={handleLoadSampleProject}
+            />
+          )}
+
+          {ws.nav === "plugin_panel" && activePluginForPanel && (
+            <PluginWorkbenchPanel
+              plugin={activePluginForPanel}
+              project={activeProject}
+              activeVersion={activeVersion}
+              activeFilePath={ws.activeFilePath}
+              experiments={ws.experiments}
+              activeExperimentId={ws.activeExperimentId}
+              onInvokePlugin={async (installId, method, params) => {
+                try {
+                  const out = await apiClient.invokePlugin(installId, {
+                    method: method as PluginInvokeMethod,
+                    dataClass: activeProject?.dataClass ?? "local-only",
+                    projectId: activeProject?.id,
+                    params,
+                  });
+                  showToast("pass", `플러그인 ${method} 실행 완료.`);
+                  return out;
+                } catch (err) {
+                  handleApiError(err, `플러그인 실행 (${method}) 실패`);
+                  return null;
+                }
+              }}
+              onImportGuidePack={async (installId) => {
+                try {
+                  const res = await apiClient.importGuidePack(installId);
+                  const refreshed = await apiClient.listGuides({ limit: 100 });
+                  setGuides(refreshed.items);
+                  if (activeProject) void refreshPlaybook(activeProject.id);
+                  showToast(
+                    "pass",
+                    `가이드 팩에서 ${res.importedCount}개 가이드를 가져왔습니다.`,
+                  );
+                } catch (err) {
+                  handleApiError(err, "가이드 팩 가져오기 실패");
+                }
+              }}
+              onTogglePluginStatus={async (installId, action) => {
+                try {
+                  if (action === "disable") {
+                    await apiClient.disablePlugin(installId);
+                  } else {
+                    await apiClient.reenablePlugin(installId);
+                  }
+                  const list = await apiClient.listPlugins({ limit: 100 });
+                  setInstalledPlugins(list.items);
+                  if (action === "disable") {
+                    dispatch({ type: "SET_NAV", nav: "plugins" });
+                  }
+                  showToast(
+                    "info",
+                    action === "disable"
+                      ? "플러그인을 비활성화했습니다."
+                      : "플러그인을 활성화했습니다.",
+                  );
+                } catch (err) {
+                  handleApiError(err, `플러그인 상태 변경 (${action}) 실패`);
+                }
+              }}
+              onApplyCandidateFix={async (fix, originId) => {
+                await handleAcceptInspectorFix(fix, "fix", originId);
+                dispatch({ type: "SET_NAV", nav: "editor" });
+              }}
+              onApplyFormattedContent={async (filePath, formattedText, label) => {
+                if (!activeProject || !activeVersion) return;
+                const nextFiles = (activeVersion.files ?? []).map((f) =>
+                  f.path === filePath
+                    ? { path: f.path, content: formattedText }
+                    : { path: f.path, content: f.content ?? "" },
+                );
+                if (!nextFiles.some((f) => f.path === filePath)) {
+                  nextFiles.push({ path: filePath, content: formattedText });
+                }
+                await executeSaveChildVersion({
+                  label,
+                  files: nextFiles,
+                  originKind: "fix",
+                  originId: activePluginForPanel.installId,
+                });
+                dispatch({ type: "SET_NAV", nav: "editor" });
+              }}
+              onInsertSnippetText={async (snippetTitle, snippetBody) => {
+                if (!activeProject || !activeVersion) return;
+                const currentText =
+                  activeVersion.files?.find((f) => f.path === ws.activeFilePath)
+                    ?.content ?? "";
+                const merged = currentText.trimEnd() + "\n\n" + snippetBody.trim() + "\n";
+                const nextFiles = (activeVersion.files ?? []).map((f) =>
+                  f.path === ws.activeFilePath
+                    ? { path: f.path, content: merged }
+                    : { path: f.path, content: f.content ?? "" },
+                );
+                if (!nextFiles.some((f) => f.path === ws.activeFilePath)) {
+                  nextFiles.push({ path: ws.activeFilePath, content: merged });
+                }
+                await executeSaveChildVersion({
+                  label: `snippet: ${snippetTitle.slice(0, 28)}`,
+                  files: nextFiles,
+                  originKind: "edit",
+                  originId: activePluginForPanel.installId,
+                });
+                dispatch({ type: "SET_NAV", nav: "editor" });
+              }}
+              onJumpToLine={(file, line) => {
+                dispatch({ type: "JUMP_TO_PROMPT_REF", file, line });
+                dispatch({ type: "SET_NAV", nav: "editor" });
+              }}
+              onOpenPluginManager={() =>
+                dispatch({ type: "SET_NAV", nav: "plugins" })
+              }
             />
           )}
 
@@ -1587,6 +2024,25 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
               projectDataClass={activeProject?.dataClass ?? "local-only"}
               scanReport={scanReport}
               ruleEvidence={ruleEvidence}
+              onScanCatalogPlugin={async (pluginId) => {
+                try {
+                  const rep = await apiClient.scanCatalogPlugin(pluginId);
+                  setScanReport(rep);
+                  showToast(
+                    rep.verdict === "block"
+                      ? "fail"
+                      : rep.verdict === "warn"
+                        ? "warn"
+                        : "pass",
+                    `카탈로그 플러그인 스캔 완료: ${rep.verdict} (${rep.findings.length}건). 아래 보안 체크리스트 확인 후 설치하세요.`,
+                  );
+                } catch (err) {
+                  handleApiError(err, "카탈로그 플러그인 스캔 실패");
+                }
+              }}
+              onOpenPluginPanel={(installId) =>
+                dispatch({ type: "OPEN_PLUGIN_PANEL", installId })
+              }
               onScanSource={async (src) => {
                 try {
                   const rep = await apiClient.scanPlugin(src);
@@ -1646,7 +2102,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
               ) => {
                 try {
                   const out = await apiClient.invokePlugin(installId, {
-                    method,
+                    method: method as PluginInvokeMethod,
                     dataClass: activeProject?.dataClass ?? "local-only",
                     projectId: activeProject?.id,
                     params,
@@ -2041,7 +2497,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
             uiCards={ws.uiCards}
             selectedModel={ws.selectedModel}
             selectedEffort={ws.selectedEffort}
-            offlineMode={ws.offlineMode}
+            offlineMode={effectiveOfflineMode}
             onSelectTab={(tab) => dispatch({ type: "SET_INSPECTOR_TAB", tab })}
             onJumpToPromptRef={(ref) => {
               const parsed = parsePromptRef(ref);
@@ -2268,6 +2724,61 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         lastExcludedPaths={importExcludedPaths}
         onClose={() => setImportVersionOpen(false)}
         onImport={(input) => executeImportVersion(input)}
+      />
+
+      {/* AI Agent Connection Center Modal */}
+      <AgentConnectModal
+        open={ws.agentModalOpen}
+        runnerDetails={runnerDetails}
+        runnerConfig={runnerConfig}
+        secretsStatus={secretsStatus}
+        selectedRunner={ws.selectedRunner}
+        selectedModel={ws.selectedModel}
+        selectedEffort={ws.selectedEffort}
+        loading={runnerDetailsLoading}
+        onClose={() => dispatch({ type: "SET_AGENT_MODAL_OPEN", open: false })}
+        onRefresh={refreshRunnerDetails}
+        onSelectAgent={(runner, model, effort) => {
+          const detail = runnerDetails.find((r) => r.id === runner);
+          dispatch({
+            type: "SET_RUNNER",
+            runner,
+            model,
+            mode: detail?.supportsHarness === false ? "controlled" : ws.selectedMode,
+            effort: effort ?? ws.selectedEffort,
+          });
+          showToast("pass", `AI Agent를 ${runner} (${model})로 전환했습니다.`);
+        }}
+        onTestRunner={(runner, model, effort) =>
+          apiClient.testRunner({ runner, model, effort })
+        }
+        onSaveConfig={async (cfg) => {
+          try {
+            const saved = await apiClient.saveRunnerConfig(cfg);
+            setRunnerConfig(saved);
+            await refreshRunnerDetails();
+            showToast("pass", "AI Agent 설정을 저장했습니다.");
+            return saved;
+          } catch (err) {
+            handleApiError(err, "AI Agent 설정 저장 실패");
+            return null;
+          }
+        }}
+        onSaveSecret={async (provider, value) => {
+          try {
+            await apiClient.setSecret(provider, value);
+            const res = await apiClient.getSecretsStatus();
+            setSecretsStatus(res.providers);
+            dispatch({
+              type: "SET_SECRETS_STATUS",
+              secretsStatus: res.providers,
+            });
+            await refreshRunnerDetails();
+            showToast("pass", `${provider} 키를 OS Keychain에 저장했습니다 (N-08).`);
+          } catch (err) {
+            handleApiError(err, `API 키 저장(${provider}) 실패`);
+          }
+        }}
       />
 
       {/* 409 D-10f / D-10b / 403 N-11 Explicit Security Consent Modal */}

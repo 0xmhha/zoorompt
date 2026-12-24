@@ -87,9 +87,10 @@ func shouldDropFrameFromCleanedTrace(obj map[string]any) bool {
 	typ := strings.ToLower(stringField(obj, "type"))
 	subtype := strings.ToLower(stringField(obj, "subtype"))
 	stream := strings.ToLower(stringField(obj, "stream"))
+	ev := strings.ToLower(stringField(obj, "event"))
 
-	// Strip ALL system/init and system environment frames.
-	if typ == "system" || typ == "init" || typ == "thread.started" {
+	// Strip ALL system/init and system environment frames (including agy 1.6.3 event:"init").
+	if typ == "system" || typ == "init" || typ == "thread.started" || ev == "init" {
 		return true
 	}
 	if subtype == "init" {

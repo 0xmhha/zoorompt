@@ -1,22 +1,32 @@
-import React from "react";
-import type { DataClass, ProjectDTO, RunnerInfoDTO } from "../api/schemas";
+import React, { useEffect, useMemo, useState } from "react";
+import type {
+  DataClass,
+  ProjectDTO,
+  RecommendedModelDTO,
+  RunnerDetailDTO,
+  RunnerInfoDTO,
+} from "../api/schemas";
 import type {
   EffortLevel,
   LayoutPreset,
   RunnerHarnessMode,
   ThemeMode,
+  UIExperienceMode,
 } from "../state/workspaceReducer";
 import { BrandLockup } from "./BrandMark";
-import { IconLock, IconSearch, IconTheme } from "./Icons";
+import { HelpTip } from "./HelpTip";
+import { IconAgent, IconLock, IconSearch, IconTheme } from "./Icons";
 
 export interface TopBarProps {
   projects: ProjectDTO[];
   activeProject: ProjectDTO | null;
   runners: RunnerInfoDTO[];
+  runnerDetails?: RunnerDetailDTO[];
   selectedRunner: string;
   selectedModel: string;
   selectedMode: RunnerHarnessMode;
   selectedEffort: EffortLevel;
+  uiMode?: UIExperienceMode;
   layoutPreset: LayoutPreset;
   spentUsd: number;
   costCap: number;
@@ -32,6 +42,8 @@ export interface TopBarProps {
     mode?: RunnerHarnessMode,
     effort?: EffortLevel,
   ) => void;
+  onSetUIMode?: (mode: UIExperienceMode) => void;
+  onOpenAgentCenter?: () => void;
   onApplyLayoutPreset: (preset: LayoutPreset) => void;
   onOpenCommandPalette: () => void;
   onCycleTheme: () => void;
@@ -39,33 +51,115 @@ export interface TopBarProps {
   onToggleInspector: () => void;
 }
 
+const CUSTOM_MODEL_SENTINEL = "__custom__";
+
+const FALLBACK_RECOMMENDED_MODELS: Record<string, RecommendedModelDTO[]> = {
+  claudecode: [
+    { id: "opus", label: "Claude Opus (Latest)", tier: "flagship", recommended: true },
+    { id: "sonnet", label: "Claude Sonnet (Latest)", tier: "balanced", recommended: true },
+    { id: "claude-opus-4-6", label: "Claude Opus 4.6", tier: "flagship", recommended: false },
+    { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", tier: "balanced", recommended: false },
+  ],
+  antigravity: [
+    { id: "gemini-4-neon-high", label: "Gemini Neon (High)", tier: "flagship", recommended: true },
+    { id: "gemini-4-neon-xhigh", label: "Gemini Neon (XHigh)", tier: "flagship", recommended: false },
+    { id: "gemini-4-neon-medium", label: "Gemini Neon (Medium)", tier: "balanced", recommended: false },
+    { id: "gemini-4-hydrogen-high", label: "Gemini Hydrogen (High)", tier: "balanced", recommended: true },
+    { id: "gemini-4-hydrogen-medium", label: "Gemini Hydrogen (Medium)", tier: "fast", recommended: false },
+    { id: "gemini-4-hydrogen-low", label: "Gemini Hydrogen (Low)", tier: "fast", recommended: false },
+  ],
+  agy: [
+    { id: "gemini-4-neon-high", label: "Gemini Neon (High)", tier: "flagship", recommended: true },
+    { id: "gemini-4-neon-xhigh", label: "Gemini Neon (XHigh)", tier: "flagship", recommended: false },
+    { id: "gemini-4-neon-medium", label: "Gemini Neon (Medium)", tier: "balanced", recommended: false },
+    { id: "gemini-4-hydrogen-high", label: "Gemini Hydrogen (High)", tier: "balanced", recommended: true },
+    { id: "gemini-4-hydrogen-medium", label: "Gemini Hydrogen (Medium)", tier: "fast", recommended: false },
+    { id: "gemini-4-hydrogen-low", label: "Gemini Hydrogen (Low)", tier: "fast", recommended: false },
+  ],
+  claudeapi: [
+    { id: "claude-opus-4-6", label: "Claude Opus 4.6", tier: "flagship", recommended: true },
+    { id: "claude-sonnet-4-6", label: "Claude Sonnet 4.6", tier: "balanced", recommended: true },
+    { id: "claude-haiku-4-5", label: "Claude Haiku 4.5", tier: "fast", recommended: false },
+  ],
+  ollama: [
+    { id: "llama3.2:latest", label: "Llama 3.2 (Local)", tier: "local", recommended: true },
+    { id: "qwen2.5:14b", label: "Qwen 2.5 14B (Local)", tier: "local", recommended: false },
+    { id: "gemma3:latest", label: "Gemma 3 (Local)", tier: "local", recommended: false },
+  ],
+  openai: [
+    { id: "gpt-4o", label: "GPT-4o", tier: "balanced", recommended: true },
+    { id: "gpt-5", label: "GPT-5", tier: "flagship", recommended: true },
+    { id: "gpt-4.1", label: "GPT-4.1", tier: "balanced", recommended: false },
+    { id: "gpt-4.1-mini", label: "GPT-4.1 Mini", tier: "fast", recommended: false },
+    { id: "o4-mini", label: "o4-mini", tier: "balanced", recommended: false },
+  ],
+  codex: [
+    { id: "o4-mini", label: "o4-mini", tier: "balanced", recommended: true },
+    { id: "gpt-5", label: "GPT-5", tier: "flagship", recommended: true },
+    { id: "codex-mini-latest", label: "Codex Mini", tier: "fast", recommended: false },
+  ],
+};
+
+function privacyClassDescription(dc: DataClass): string {
+  switch (dc) {
+    case "shareable":
+      return "현재 등급 shareable: 익명화 완료 상태입니다. 외부 LLM 실험, 팀 공유, 스킬/플러그인 패키징 및 배포가 모두 허용됩니다.";
+    case "redacted":
+      return "현재 등급 redacted: 민감 정보 자동 마스킹(redaction)을 거친 경우에만 외부 모델 실행과 백업이 허용됩니다.";
+    default:
+      return "현재 등급 local-only: 외부 네트워크 전송이 완전 차단됩니다. 로컬 편집·비교·Loopback Ollama(127.0.0.1)만 허용됩니다.";
+  }
+}
+
 export function defaultModelForRunner(runnerId: string): string {
   switch (runnerId) {
     case "claudecode":
+      return "sonnet";
     case "claudeapi":
       return "claude-sonnet-4-6";
+    case "antigravity":
+    case "agy":
+      return "gemini-4-neon-high";
     case "openai":
       return "gpt-4o";
     case "codex":
       return "o4-mini";
-    case "antigravity":
-    case "agy":
-      return "gemini-2.5-pro";
     case "ollama":
       return "llama3.2:latest";
     default:
-      return "claude-sonnet-4-6";
+      return "sonnet";
   }
+}
+
+function formatCompactModelOption(m: RecommendedModelDTO): string {
+  if (m.id === "opus") return "opus (Latest)";
+  if (m.id === "sonnet") return "sonnet (Latest)";
+  if (m.id.startsWith("gemini-4-")) {
+    return m.id.slice("gemini-4-".length);
+  }
+  return m.id;
+}
+
+interface NormalizedRunnerOption {
+  id: string;
+  name: string;
+  available: boolean;
+  authReady: boolean;
+  loopbackOnly: boolean;
+  defaultModel: string;
+  recommendedModels: RecommendedModelDTO[];
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   projects,
   activeProject,
   runners,
+  runnerDetails = [],
   selectedRunner,
   selectedModel,
   selectedMode,
   selectedEffort,
+  uiMode = "guided",
   layoutPreset,
   spentUsd,
   costCap,
@@ -76,49 +170,131 @@ export const TopBar: React.FC<TopBarProps> = ({
   onSelectProject,
   onOpenCreateProject,
   onSelectRunner,
+  onSetUIMode,
+  onOpenAgentCenter,
   onApplyLayoutPreset,
   onOpenCommandPalette,
   onCycleTheme,
   onToggleExplorer,
   onToggleInspector,
 }) => {
+  const [customModelMode, setCustomModelMode] = useState(false);
+
   const dc: DataClass = activeProject?.dataClass ?? "local-only";
-  const runnerList =
-    runners.length > 0
-      ? runners
-      : [
-          {
-            id: selectedRunner,
-            name: selectedRunner,
-            available: false,
-            version: "",
-            authModes: [],
-            loopbackOnly: selectedRunner === "ollama",
-          },
-        ];
-  const activeRunnerObj = runnerList.find((r) => r.id === selectedRunner);
+
+  const runnerOptions = useMemo<NormalizedRunnerOption[]>(() => {
+    if (runnerDetails.length > 0) {
+      return [...runnerDetails]
+        .sort((a, b) => a.priority - b.priority)
+        .map((d) => ({
+          id: d.id,
+          name: d.name,
+          available: d.available,
+          authReady: d.authReady,
+          loopbackOnly: d.loopbackOnly,
+          defaultModel: d.defaultModel || defaultModelForRunner(d.id),
+          recommendedModels:
+            d.recommendedModels.length > 0
+              ? d.recommendedModels
+              : FALLBACK_RECOMMENDED_MODELS[d.id] ?? [],
+        }));
+    }
+
+    if (runners.length > 0) {
+      return runners.map((r) => ({
+        id: r.id,
+        name: r.name || r.id,
+        available: r.available,
+        authReady: r.available,
+        loopbackOnly: r.loopbackOnly,
+        defaultModel: defaultModelForRunner(r.id),
+        recommendedModels: FALLBACK_RECOMMENDED_MODELS[r.id] ?? [],
+      }));
+    }
+
+    return [
+      {
+        id: selectedRunner,
+        name: selectedRunner,
+        available: false,
+        authReady: false,
+        loopbackOnly: selectedRunner === "ollama",
+        defaultModel: defaultModelForRunner(selectedRunner),
+        recommendedModels: FALLBACK_RECOMMENDED_MODELS[selectedRunner] ?? [],
+      },
+    ];
+  }, [runnerDetails, runners, selectedRunner]);
+
+  const activeRunnerOpt =
+    runnerOptions.find((r) => r.id === selectedRunner) ?? runnerOptions[0];
+
+  const activeModels = useMemo<RecommendedModelDTO[]>(() => {
+    const models =
+      activeRunnerOpt?.recommendedModels ??
+      FALLBACK_RECOMMENDED_MODELS[selectedRunner] ??
+      [];
+    return models;
+  }, [activeRunnerOpt, selectedRunner]);
+
+  const isKnownModel = activeModels.some((m) => m.id === selectedModel);
+  const showCustomInput =
+    customModelMode || (selectedModel.trim().length > 0 && !isKnownModel);
+
+  useEffect(() => {
+    if (isKnownModel) {
+      setCustomModelMode(false);
+    }
+  }, [selectedRunner, isKnownModel]);
+
+  const activeRunnerAvailable = Boolean(activeRunnerOpt?.available);
+  const activeAgentHealthy = Boolean(
+    activeRunnerOpt?.available && activeRunnerOpt?.authReady,
+  );
+  const isAdvanced = uiMode === "advanced";
+  const showCostMeter = isAdvanced || spentUsd > 0 || costCap > 0;
+
+  const userProjects = useMemo(
+    () => projects.filter((p) => !p.name.startsWith("tutorial:")),
+    [projects],
+  );
+  const tutorialProjects = useMemo(
+    () => projects.filter((p) => p.name.startsWith("tutorial:")),
+    [projects],
+  );
 
   return (
     <header className="topbar" role="banner">
       <div className="topbar-left">
-        <BrandLockup size={22} />
+        <BrandLockup size={20} />
         <span className="topbar-sep">/</span>
         <select
           aria-label="Active project"
-          className="select-ghost"
+          className="select-ghost topbar-project-select"
           value={activeProject?.id ?? ""}
           onChange={(e) => {
             if (e.target.value) onSelectProject(e.target.value);
           }}
         >
-          {projects.length === 0 ? (
-            <option value="">No projects yet</option>
-          ) : (
-            projects.map((proj) => (
-              <option key={proj.id} value={proj.id}>
-                {proj.name}
-              </option>
-            ))
+          {(!activeProject || projects.length === 0) && (
+            <option value="">
+              {userProjects.length === 0
+                ? "No projects yet"
+                : "Select project"}
+            </option>
+          )}
+          {userProjects.map((proj) => (
+            <option key={proj.id} value={proj.id}>
+              {proj.name}
+            </option>
+          ))}
+          {tutorialProjects.length > 0 && (
+            <optgroup label="Tutorial Sandboxes">
+              {tutorialProjects.map((proj) => (
+                <option key={proj.id} value={proj.id}>
+                  {proj.name}
+                </option>
+              ))}
+            </optgroup>
           )}
         </select>
 
@@ -128,17 +304,25 @@ export const TopBar: React.FC<TopBarProps> = ({
           onClick={onOpenCreateProject}
           title="Create a new prompt or skill project"
         >
-          <span>+ New Project</span>
+          <span>+ New</span>
         </button>
 
         {activeProject && (
-          <span
-            className="privacy-chip"
-            data-class={dc}
-            title={`Host-derived sensitivity class: ${dc}`}
-          >
-            <IconLock size={11} />
-            <span>{dc}</span>
+          <span className="privacy-chip-group">
+            <span
+              className="privacy-chip"
+              data-class={dc}
+              title={`Host-derived sensitivity class: ${dc}`}
+            >
+              <IconLock size={11} />
+              <span>{dc}</span>
+            </span>
+            <HelpTip
+              title="프로젝트 데이터 보안 등급"
+              body="local-only: 외부 전송 완전 차단(로컬·Ollama만 허용) · redacted: 민감 정보 자동 마스킹 후 외부 실행/백업 허용 · shareable: 익명화 완료 상태(외부 실험·공유·배포 모두 허용)."
+              impact={privacyClassDescription(dc)}
+              align="left"
+            />
           </span>
         )}
 
@@ -157,59 +341,101 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="topbar-center">
         <div className="mode-chip">
           <span
-            className={`dot ${
-              activeRunnerObj?.available ? "dot-pass" : "dot-warn"
-            }`}
+            className={`dot ${activeRunnerAvailable ? "dot-pass" : "dot-warn"}`}
+            aria-label={
+              activeRunnerAvailable ? "Runner available" : "Runner unavailable"
+            }
           />
           <label htmlFor="topbar-runner-select" className="sr-only">
             Runner
           </label>
           <select
             id="topbar-runner-select"
-            className="select-ghost mono"
+            aria-label="Execution runner"
+            className="select-ghost mono topbar-runner-select"
             value={selectedRunner}
             onChange={(e) => {
               const nextRunner = e.target.value;
+              const nextOpt = runnerOptions.find((r) => r.id === nextRunner);
+              const nextModel =
+                nextOpt?.defaultModel || defaultModelForRunner(nextRunner);
+              setCustomModelMode(false);
               onSelectRunner(
                 nextRunner,
-                defaultModelForRunner(nextRunner),
+                nextModel,
                 selectedMode,
                 selectedEffort,
               );
             }}
           >
-            {runnerList.map((r) => (
+            {runnerOptions.map((r) => (
               <option key={r.id} value={r.id}>
                 {r.id}
-                {r.loopbackOnly ? " (loopback)" : ""}
+                {r.loopbackOnly ? " (local)" : ""}
                 {r.available ? "" : " [unavailable]"}
               </option>
             ))}
           </select>
 
-          <label htmlFor="topbar-model-input" className="sr-only">
-            Model identifier
+          <label htmlFor="topbar-model-select" className="sr-only">
+            Model selection
           </label>
-          <input
-            id="topbar-model-input"
-            type="text"
-            className="select-ghost mono"
-            aria-label="Model name"
-            value={selectedModel}
-            onChange={(e) =>
+          <select
+            id="topbar-model-select"
+            aria-label="Model preset"
+            className="select-ghost mono topbar-model-select"
+            value={showCustomInput ? CUSTOM_MODEL_SENTINEL : selectedModel}
+            onChange={(e) => {
+              const val = e.target.value;
+              if (val === CUSTOM_MODEL_SENTINEL) {
+                setCustomModelMode(true);
+                return;
+              }
+              setCustomModelMode(false);
               onSelectRunner(
                 selectedRunner,
-                e.target.value,
+                val,
                 selectedMode,
                 selectedEffort,
-              )
-            }
-            size={Math.max(12, Math.min(24, selectedModel.length + 1))}
-          />
+              );
+            }}
+          >
+            {activeModels.map((m) => (
+              <option key={m.id} value={m.id} title={`${m.id} — ${m.label}`}>
+                {formatCompactModelOption(m)}
+              </option>
+            ))}
+            <option value={CUSTOM_MODEL_SENTINEL}>Custom...</option>
+          </select>
+
+          {showCustomInput && (
+            <>
+              <label htmlFor="topbar-model-input" className="sr-only">
+                Custom model identifier
+              </label>
+              <input
+                id="topbar-model-input"
+                type="text"
+                className="select-ghost select-compact mono topbar-model-select"
+                aria-label="Model name"
+                placeholder="model-id..."
+                value={selectedModel}
+                onChange={(e) =>
+                  onSelectRunner(
+                    selectedRunner,
+                    e.target.value,
+                    selectedMode,
+                    selectedEffort,
+                  )
+                }
+                size={Math.max(10, Math.min(20, selectedModel.length + 1))}
+              />
+            </>
+          )}
 
           <select
             aria-label="Harness isolation mode"
-            className="select-ghost mono"
+            className="select-ghost mono topbar-compact-select"
             value={selectedMode}
             onChange={(e) =>
               onSelectRunner(
@@ -224,10 +450,16 @@ export const TopBar: React.FC<TopBarProps> = ({
             <option value="harness">harness</option>
             <option value="controlled">controlled</option>
           </select>
+          <HelpTip
+            title="실행 모드 (harness / controlled)"
+            body="harness: 실제 Claude Code / Antigravity 환경 그대로 스킬·플러그인을 실행해 실전 동작을 측정합니다. controlled: 하네스 기본 프롬프트를 제거(--bare)하고 내가 쓴 프롬프트 문장 자체의 순수 효과만 격리 측정합니다 (API 키 필요)."
+            impact="실제 에이전트 동작 검증은 harness, 프롬프트 문장 자체의 순수 A/B 비교는 controlled를 사용하세요."
+            align="center"
+          />
 
           <select
             aria-label="Reasoning effort level"
-            className="select-ghost mono"
+            className="select-ghost mono topbar-compact-select"
             value={selectedEffort}
             onChange={(e) =>
               onSelectRunner(
@@ -243,26 +475,74 @@ export const TopBar: React.FC<TopBarProps> = ({
             <option value="medium">medium</option>
             <option value="high">high</option>
           </select>
+          <HelpTip
+            title="추론 깊이 (Effort: low / medium / high)"
+            body="모델의 내부 사고(Reasoning) 깊이를 고정합니다. low는 빠른 응답·낮은 비용, medium은 일상 균형, high는 복잡한 코드·분석에 적합합니다."
+            impact="높은 effort는 응답 지연과 토큰 비용이 늘어나지만 복잡한 규칙 준수율이 올라갑니다. A/B 비교 시 동일하게 고정됩니다."
+            align="center"
+          />
         </div>
+
+        <button
+          type="button"
+          className="btn btn-sm pill"
+          data-testid="topbar-agents-btn"
+          onClick={() => onOpenAgentCenter?.()}
+          title="AI Agent Connection Center 열기 — 로컬 CLI·API 연결 상태 확인 및 테스트"
+        >
+          <IconAgent size={13} />
+          <span
+            className={`dot ${activeAgentHealthy ? "dot-pass" : "dot-warn"}`}
+          />
+          <span>Agents</span>
+        </button>
       </div>
 
       <div className="topbar-right">
-        <select
-          aria-label="Workspace layout preset"
-          className="select-ghost type-micro"
-          value={layoutPreset}
-          onChange={(e) => onApplyLayoutPreset(e.target.value as LayoutPreset)}
-          title="INF-13 Workspace Layout Presets"
-        >
-          <option value="default">Layout: Standard</option>
-          <option value="focus_writing">Focus Writing</option>
-          <option value="diff_analysis">Diff Analysis</option>
-          <option value="timeline_fullscreen">Timeline Fullscreen</option>
-        </select>
-
-        <span className="cost-meter" title="Session spend vs cost cap (N-05)">
-          <strong>${spentUsd.toFixed(3)}</strong> / ${costCap.toFixed(2)}
+        <span className="topbar-inline-group">
+          <button
+            type="button"
+            className="guided-mode-pill"
+            data-mode={uiMode}
+            data-testid="topbar-ui-mode-toggle"
+            aria-pressed={isAdvanced}
+            onClick={() => onSetUIMode?.(isAdvanced ? "guided" : "advanced")}
+            title={
+              isAdvanced
+                ? "현재 고급 모드 — 클릭하여 간편 모드로 전환"
+                : "현재 간편 모드 — 클릭하여 고급 모드로 전환"
+            }
+          >
+            <span>{isAdvanced ? "고급" : "간편"}</span>
+          </button>
+          <HelpTip
+            title="간편 모드 / 고급 모드"
+            body="간편 모드(Guided)는 복잡한 통계 검정·보안 고급 제어 옵션을 숨기고, 매일 쓰는 프롬프트 편집·AI 최적화·빠른 A/B 비교 도구만 깔끔하게 전면에 보여줍니다."
+            impact="고급 모드(Advanced)로 전환하면 레이아웃 프리셋, 블라인드 평가, 상세 보안·통계 제어 패널이 모두 표시됩니다."
+            align="right"
+          />
         </span>
+
+        {isAdvanced && (
+          <select
+            aria-label="Workspace layout preset"
+            className="select-ghost type-micro topbar-layout-select"
+            value={layoutPreset}
+            onChange={(e) => onApplyLayoutPreset(e.target.value as LayoutPreset)}
+            title="INF-13 Workspace Layout Presets"
+          >
+            <option value="default">Layout: Standard</option>
+            <option value="focus_writing">Focus Writing</option>
+            <option value="diff_analysis">Diff Analysis</option>
+            <option value="timeline_fullscreen">Timeline Fullscreen</option>
+          </select>
+        )}
+
+        {showCostMeter && (
+          <span className="cost-meter" title="Session spend vs cost cap (N-05)">
+            <strong>${spentUsd.toFixed(3)}</strong> / ${costCap.toFixed(2)}
+          </span>
+        )}
 
         <button
           type="button"

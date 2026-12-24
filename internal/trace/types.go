@@ -104,6 +104,7 @@ type LoadedMetadata struct {
 	CWD               string   `json:"cwd,omitempty"`
 	Skills            []string `json:"skills"`
 	Plugins           []string `json:"plugins"`
+	BuiltinPlugins    []string `json:"builtinPlugins,omitempty"`
 	Tools             []string `json:"tools"`
 	MCPServers        []string `json:"mcpServers"`
 	MemoryPaths       []string `json:"memoryPaths"`
