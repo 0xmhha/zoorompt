@@ -1,7 +1,10 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { extractAndStripAuthCode } from "../authBootstrap";
+import {
+  extractAndStripAuthCode,
+  parseBootstrapCodeInput,
+} from "../authBootstrap";
 import { BrandMark, VerifiedStamp } from "../components/BrandMark";
 import {
   DeclarativeUICards,
@@ -526,5 +529,18 @@ describe("Frontend Security Guards & Design Parity (RT-03, N-10, F-13, V-20)", (
     ]) {
       expect(railHtml).toContain(label);
     }
+  });
+
+  it("parses raw hex codes, hash fragments, and full Bootstrap URLs cleanly (D-18)", () => {
+    const sampleHex = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+    expect(parseBootstrapCodeInput(sampleHex)).toBe(sampleHex);
+    expect(parseBootstrapCodeInput(`#code=${sampleHex}`)).toBe(sampleHex);
+    expect(parseBootstrapCodeInput(`code=${sampleHex}`)).toBe(sampleHex);
+    expect(
+      parseBootstrapCodeInput(`http://127.0.0.1:54321/#code=${sampleHex}`),
+    ).toBe(sampleHex);
+    expect(parseBootstrapCodeInput("")).toBeNull();
+    expect(parseBootstrapCodeInput("http://127.0.0.1:54321/")).toBeNull();
+    expect(parseBootstrapCodeInput("not-a-hex-code")).toBeNull();
   });
 });

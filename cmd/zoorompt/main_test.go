@@ -1136,3 +1136,40 @@ func TestCLI_DoctorExcludesBrokenCmuxShim(t *testing.T) {
 		t.Fatalf("expected broken cmux-cli-shims wrapper to resolve empty, got %q", got)
 	}
 }
+
+func TestCLI_OpenMintsFreshBootstrapURLFromRunningServer(t *testing.T) {
+	ctx := context.Background()
+	dataDir := filepath.Join(t.TempDir(), "open-data")
+	rt, err := NewAppRuntime(ctx, RuntimeOptions{
+		DataDir:     dataDir,
+		Concurrency: 1,
+		StartProxy:  false,
+		Keychain:    secrets.NewMemoryKeychain(),
+	})
+	if err != nil {
+		t.Fatalf("NewAppRuntime: %v", err)
+	}
+	defer func() { _ = rt.Close(ctx) }()
+
+	addr, _, err := rt.Server.Start(ctx)
+	if err != nil {
+		t.Fatalf("Server.Start: %v", err)
+	}
+
+	var out, errBuf bytes.Buffer
+	code := run([]string{"open", "--data-dir", dataDir, "--no-browser", "--json"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("zoorompt open failed (code=%d): stderr=%s out=%s", code, errBuf.String(), out.String())
+	}
+	var res struct {
+		BootstrapURL     string `json:"bootstrapUrl"`
+		Code             string `json:"code"`
+		ExpiresInSeconds int    `json:"expiresInSeconds"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("unmarshal open output: %v (raw=%s)", err, out.String())
+	}
+	if !strings.HasPrefix(res.BootstrapURL, "http://"+addr+"/#code=") || len(res.Code) < 32 {
+		t.Fatalf("unexpected open result: %+v", res)
+	}
+}

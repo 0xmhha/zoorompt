@@ -65,6 +65,13 @@ func cspNonceFromContext(ctx context.Context) string {
 	return ""
 }
 
+func authKindFromContext(ctx context.Context) authKind {
+	if v, ok := ctx.Value(ctxKeyAuthKind).(authKind); ok {
+		return v
+	}
+	return authNone
+}
+
 // generateCSPNonce creates a fresh cryptographic 128-bit base64 nonce for per-request CSP style-src (N-03, N-10).
 func generateCSPNonce() string {
 	var buf [16]byte

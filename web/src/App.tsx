@@ -35,6 +35,10 @@ import type {
 import { ZooromptWSClient, buildLocalWSUrl } from "./api/ws";
 import { BottomTelemetryStrip } from "./components/BottomTelemetryStrip";
 import { BrandLockup } from "./components/BrandMark";
+import {
+  extractAndStripAuthCode,
+  parseBootstrapCodeInput,
+} from "./authBootstrap";
 import { CommandPalette } from "./components/CommandPalette";
 import {
   ConfirmConsentModal,
@@ -178,9 +182,12 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
   const [preloadedScenarioId, setPreloadedScenarioId] = useState<string | null>(
     null,
   );
+  const [manualCodeInput, setManualCodeInput] = useState("");
 
   const wsClientRef = useRef<ZooromptWSClient | null>(null);
-  const authCodeConsumedRef = useRef(false);
+  const initialAuthCodeRef = useRef<string | null>(initialAuthCode);
+  const bootstrapSeqRef = useRef(0);
+  const inFlightCodeExchangeRef = useRef<Promise<void> | null>(null);
   const authorized = isWorkspaceAuthorized(bootState);
 
   // Sync theme override attribute on <html>
@@ -292,7 +299,11 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
   // Boot & Auth State Machine (D-18, RT-01)
   const startBootstrap = useCallback(
     async (codeToExchange: string | null) => {
+      const seq = ++bootstrapSeqRef.current;
+      const isCurrent = () => seq === bootstrapSeqRef.current;
+
       const connectWebSocket = (ticket: string) => {
+        if (!isCurrent()) return;
         wsClientRef.current?.close();
         const client = new ZooromptWSClient({
           wsUrl: buildLocalWSUrl(window.location),
@@ -301,6 +312,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
             return res.wsTicket;
           },
           onStateChange: (wsState) => {
+            if (!isCurrent()) return;
             dispatch({ type: "SET_WS_STATE", wsState });
             if (wsState === "reconnecting") {
               bootDispatch({
@@ -310,9 +322,11 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
             }
           },
           onResyncRequired: () => {
+            if (!isCurrent()) return;
             void refreshSystemState();
           },
           onEvent: (event) => {
+            if (!isCurrent()) return;
             if (event.type === "auth_ok") {
               bootDispatch({
                 type: "WS_AUTH_OK",
@@ -329,7 +343,21 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
       try {
         if (codeToExchange) {
           bootDispatch({ type: "START_EXCHANGE" });
-          const exchanged = await apiClient.exchangeAuthCode(codeToExchange);
+          const exchangePromise = apiClient.exchangeAuthCode(codeToExchange);
+          const settled = exchangePromise.then(
+            () => undefined,
+            () => undefined,
+          );
+          inFlightCodeExchangeRef.current = settled;
+          let exchanged;
+          try {
+            exchanged = await exchangePromise;
+          } finally {
+            if (inFlightCodeExchangeRef.current === settled) {
+              inFlightCodeExchangeRef.current = null;
+            }
+          }
+          if (!isCurrent()) return;
           dispatch({
             type: "SET_CAPABILITIES",
             capabilities: exchanged.capabilities,
@@ -342,11 +370,18 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
           });
           connectWebSocket(exchanged.wsTicket);
         } else {
+          // If an earlier mount (e.g., React StrictMode) is still exchanging the single-use #code,
+          // wait for it to finish setting the HttpOnly cookie before attempting cookie resume.
+          if (inFlightCodeExchangeRef.current) {
+            await inFlightCodeExchangeRef.current;
+            if (!isCurrent()) return;
+          }
           bootDispatch({ type: "RESUME_EXISTING_COOKIE" });
           const [ticketRes, healthRes] = await Promise.all([
             apiClient.issueWSTicket(),
             apiClient.getHealth(),
           ]);
+          if (!isCurrent()) return;
           dispatch({
             type: "SET_CAPABILITIES",
             capabilities: healthRes.capabilities,
@@ -361,6 +396,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
           connectWebSocket(ticketRes.wsTicket);
         }
       } catch (err) {
+        if (!isCurrent()) return;
         if (err instanceof ApiError) {
           bootDispatch({
             type: "AUTH_FAILED",
@@ -382,14 +418,26 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
   );
 
   useEffect(() => {
-    if (authCodeConsumedRef.current) return;
-    authCodeConsumedRef.current = true;
-    void startBootstrap(initialAuthCode);
+    // Consume initialAuthCode at most once (single-use D-18), while allowing StrictMode remounts
+    // to resume via the already-set HttpOnly cookie once the initial exchange completes.
+    const code = initialAuthCodeRef.current;
+    initialAuthCodeRef.current = null;
+    void startBootstrap(code);
+
+    const onHashChange = () => {
+      const freshCode = extractAndStripAuthCode(window.location, window.history);
+      if (freshCode) {
+        void startBootstrap(freshCode);
+      }
+    };
+    window.addEventListener("hashchange", onHashChange);
     return () => {
+      bootstrapSeqRef.current += 1;
+      window.removeEventListener("hashchange", onHashChange);
       wsClientRef.current?.close();
       wsClientRef.current = null;
     };
-  }, [initialAuthCode, startBootstrap]);
+  }, [startBootstrap]);
 
   // Initial system hydration ONLY after bootState reaches ready (D-18)
   const hydratedOnceRef = useRef(false);
@@ -694,19 +742,69 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
                 {bootState.message}
               </p>
               <p className="type-micro muted">
-                Launch <span className="mono">zoorompt serve</span> from your
-                terminal to open a fresh single-use{" "}
-                <span className="mono">#code</span> browser session (D-18).
+                Each <span className="mono">#code</span> link is single-use (30s
+                TTL, D-18) and only authenticates the browser that opens it
+                first — copying the URL into another browser requires a fresh
+                code. Press <span className="mono">Enter</span> in the{" "}
+                <span className="mono">zoorompt serve</span> terminal to print a
+                fresh copyable link without auto-opening, or run{" "}
+                <span className="mono">zoorompt open --no-browser</span> (or{" "}
+                <span className="mono">
+                  zoorompt open --browser &quot;Google Chrome&quot;
+                </span>
+                ), then paste the fresh link below.
               </p>
-              <div className="row-inline">
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => void startBootstrap(null)}
-                >
-                  <span>Retry Local Session</span>
-                </button>
-              </div>
+              <form
+                className="stack-xs"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const parsed = parseBootstrapCodeInput(manualCodeInput);
+                  setManualCodeInput("");
+                  if (parsed) {
+                    void startBootstrap(parsed);
+                  } else {
+                    bootDispatch({
+                      type: "AUTH_FAILED",
+                      code: "AUTH_CODE_INVALID",
+                      message:
+                        "Paste a valid single-use #code or full Bootstrap URL from zoorompt serve / zoorompt open.",
+                      recoverable: true,
+                    });
+                  }
+                }}
+              >
+                <input
+                  type="password"
+                  className="input mono"
+                  autoComplete="off"
+                  placeholder="Paste Bootstrap URL or single-use #code..."
+                  aria-label="Single-use bootstrap code or URL"
+                  value={manualCodeInput}
+                  onChange={(e) => setManualCodeInput(e.target.value)}
+                />
+                <div className="row-inline">
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={manualCodeInput.trim().length === 0}
+                  >
+                    <span>Authenticate with Code</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      const fromHash = extractAndStripAuthCode(
+                        window.location,
+                        window.history,
+                      );
+                      void startBootstrap(fromHash);
+                    }}
+                  >
+                    <span>Retry Cookie Session</span>
+                  </button>
+                </div>
+              </form>
             </>
           ) : (
             <>
