@@ -619,6 +619,7 @@ export const PluginExtensionPointSchema = z.enum([
   "storage",
   "redactor",
   "tutorialPack",
+  "theme",
 ]);
 export type PluginExtensionPoint = z.infer<typeof PluginExtensionPointSchema>;
 
@@ -2283,6 +2284,47 @@ export const ProjectPlaybookDTOSchema = z
   })
   .strict();
 export type ProjectPlaybookDTO = z.infer<typeof ProjectPlaybookDTOSchema>;
+
+// ============================================================================
+// 14. Pluggable Theme System DTOs (F-50)
+// ============================================================================
+
+export const ThemePackDTOSchema = z
+  .object({
+    id: z.string().min(1),
+    source: z.enum(["builtin", "plugin"]),
+    pluginInstallId: z.string().nullable(),
+    pluginId: z.string().nullable(),
+    name: z.string().min(1),
+    description: z.string(),
+    author: z.string(),
+    version: z.string(),
+    appearance: z.enum(["both", "light", "dark"]),
+    previewSwatches: z.array(z.string()),
+    lightTokens: z.record(z.string(), z.string()),
+    darkTokens: z.record(z.string(), z.string()),
+  })
+  .strict();
+export type ThemePackDTO = z.infer<typeof ThemePackDTOSchema>;
+
+export const ThemeListResponseDTOSchema = z
+  .object({
+    activeThemeId: z.string().min(1),
+    themes: z.array(ThemePackDTOSchema),
+    warnings: z.array(z.string()),
+  })
+  .strict();
+export type ThemeListResponseDTO = z.infer<typeof ThemeListResponseDTOSchema>;
+
+export const ActiveThemeConfigDTOSchema = z
+  .object({
+    activeThemeId: z.string().min(1),
+    updatedAt: z.string(),
+    theme: ThemePackDTOSchema.optional(),
+  })
+  .strict();
+export type ActiveThemeConfigDTO = z.infer<typeof ActiveThemeConfigDTOSchema>;
+
 export type SystemAndPluginsFixture = z.infer<typeof SystemAndPluginsFixtureSchema>;
 
 export const WSClientMessagesFixtureSchema = z.array(WSClientMessageSchema);

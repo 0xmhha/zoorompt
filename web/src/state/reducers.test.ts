@@ -30,9 +30,11 @@ import {
 } from "./demoFixtures";
 import {
   createInitialWorkspaceState,
+  isUtilityNav,
   resolveInitialNav,
   workspaceReducer,
 } from "./workspaceReducer";
+import { BUILTIN_FALLBACK_THEME, DEFAULT_THEME_ID } from "../utils/themeEngine";
 
 describe("Bootstrap #code Extraction & Stripping (D-18, RT-01)", () => {
   it("extracts #code and immediately strips fragment via history.replaceState before any network call", () => {
@@ -131,6 +133,12 @@ describe("Workspace State Machine, State-Aware Entry, Live WS & INF Primitives",
     expect(s.syncedDiff).toBeNull();
     expect(s.activeTimeline).toBeNull();
     expect(s.activeContextLedger).toBeNull();
+    expect(s.inspectorOpen).toBe(false);
+    expect(s.userPinnedExplorer).toBe(false);
+    expect(s.userPinnedInspector).toBe(false);
+    expect(s.themes).toEqual([]);
+    expect(s.activeThemeId).toBe(DEFAULT_THEME_ID);
+    expect(s.themeWarnings).toEqual([]);
   });
 
   it("implements state-aware entry: <=1 version opens editor, >=2 versions or >=1 experiment opens timeline", () => {
@@ -163,10 +171,16 @@ describe("Workspace State Machine, State-Aware Entry, Live WS & INF Primitives",
   it("toggles collapsible rail, explorer, inspector, applies INF-13 layout presets, and cycles themes", () => {
     let s = createInitialWorkspaceState();
     expect(s.railCollapsed).toBe(true);
+    expect(s.explorerOpen).toBe(true);
+    expect(s.inspectorOpen).toBe(false);
     s = workspaceReducer(s, { type: "TOGGLE_RAIL" });
     expect(s.railCollapsed).toBe(false);
     s = workspaceReducer(s, { type: "TOGGLE_EXPLORER" });
     expect(s.explorerOpen).toBe(false);
+    expect(s.userPinnedExplorer).toBe(true);
+    s = workspaceReducer(s, { type: "TOGGLE_INSPECTOR" });
+    expect(s.inspectorOpen).toBe(true);
+    expect(s.userPinnedInspector).toBe(true);
     s = workspaceReducer(s, { type: "TOGGLE_INSPECTOR" });
     expect(s.inspectorOpen).toBe(false);
 
@@ -430,6 +444,141 @@ describe("Workspace State Machine, State-Aware Entry, Live WS & INF Primitives",
     );
     expect(structure.every((u) => u.scope === "structure")).toBe(true);
     expect(structure).toHaveLength(2);
+  });
+
+  it("manages pluggable theme state via SET_THEMES and SET_ACTIVE_THEME_ID (F-50)", () => {
+    let s = createInitialWorkspaceState();
+    expect(s.activeThemeId).toBe(DEFAULT_THEME_ID);
+    expect(s.themes).toEqual([]);
+    expect(s.themeWarnings).toEqual([]);
+
+    const customTheme = {
+      ...BUILTIN_FALLBACK_THEME,
+      id: "builtin:midnight-ink",
+      name: "Midnight Ink",
+      lightTokens: { "--bg-canvas": "#f5f7ff" },
+      darkTokens: { "--bg-canvas": "#111625" },
+    };
+
+    s = workspaceReducer(s, {
+      type: "SET_THEMES",
+      themes: [BUILTIN_FALLBACK_THEME, customTheme],
+      activeThemeId: customTheme.id,
+      warnings: ["plugin theme skipped due to contrast"],
+    });
+    expect(s.themes).toHaveLength(2);
+    expect(s.activeThemeId).toBe("builtin:midnight-ink");
+    expect(s.themeWarnings).toEqual(["plugin theme skipped due to contrast"]);
+
+    s = workspaceReducer(s, {
+      type: "SET_ACTIVE_THEME_ID",
+      activeThemeId: DEFAULT_THEME_ID,
+    });
+    expect(s.activeThemeId).toBe(DEFAULT_THEME_ID);
+  });
+
+  it("auto-collapses sidebars on utility navs, opens inspector on real telemetry, and respects manual pins (Wave 4A)", () => {
+    expect(isUtilityNav("plugins")).toBe(true);
+    expect(isUtilityNav("tutorials")).toBe(true);
+    expect(isUtilityNav("settings")).toBe(true);
+    expect(isUtilityNav("publish")).toBe(true);
+    expect(isUtilityNav("plugin_panel")).toBe(true);
+    expect(isUtilityNav("editor")).toBe(false);
+    expect(isUtilityNav("playground")).toBe(false);
+    expect(isUtilityNav("timeline")).toBe(false);
+    expect(isUtilityNav("playbook")).toBe(false);
+
+    // Hydrate with projects but no telemetry -> explorer opens, inspector stays collapsed
+    let s = createInitialWorkspaceState();
+    s = workspaceReducer(s, {
+      type: "HYDRATE_PROJECT_CONTEXT",
+      projects: DEMO_PROJECTS,
+      activeProjectId: DEMO_PROJECTS[0].id,
+      versions: [DEMO_VERSIONS[0]],
+      experiments: [],
+    });
+    expect(s.explorerOpen).toBe(true);
+    expect(s.inspectorOpen).toBe(false);
+
+    // Navigating to utility views auto-collapses both explorer and inspector
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "settings" });
+    expect(s.explorerOpen).toBe(false);
+    expect(s.inspectorOpen).toBe(false);
+
+    // Navigating back to editor restores explorer (projects exist) while inspector remains collapsed (no telemetry)
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "editor" });
+    expect(s.explorerOpen).toBe(true);
+    expect(s.inspectorOpen).toBe(false);
+
+    // Receiving non-null context ledger on a non-utility view auto-opens inspector
+    s = workspaceReducer(s, {
+      type: "SET_ACTIVE_CONTEXT_LEDGER",
+      contextLedger: {
+        runId: "01JF9Z0005RNA0000000000001",
+        contextCaptureStatus: "full",
+        turns: [],
+      },
+    });
+    expect(s.inspectorOpen).toBe(true);
+
+    // Switching to plugins (utility nav) auto-collapses both again
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "plugins" });
+    expect(s.explorerOpen).toBe(false);
+    expect(s.inspectorOpen).toBe(false);
+
+    // Returning to timeline auto-restores both explorer and inspector because telemetry exists
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "timeline" });
+    expect(s.explorerOpen).toBe(true);
+    expect(s.inspectorOpen).toBe(true);
+
+    // Manual TOGGLE_EXPLORER / TOGGLE_INSPECTOR pins override subsequent auto-collapse
+    s = workspaceReducer(s, { type: "TOGGLE_EXPLORER" }); // pinned closed
+    expect(s.explorerOpen).toBe(false);
+    expect(s.userPinnedExplorer).toBe(true);
+    s = workspaceReducer(s, { type: "TOGGLE_INSPECTOR" }); // pinned closed
+    expect(s.inspectorOpen).toBe(false);
+    expect(s.userPinnedInspector).toBe(true);
+
+    // Navigating to settings and back to editor respects both pins
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "settings" });
+    expect(s.explorerOpen).toBe(false);
+    expect(s.inspectorOpen).toBe(false);
+
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "editor" });
+    expect(s.explorerOpen).toBe(false);
+    expect(s.inspectorOpen).toBe(false);
+
+    // Even populating timeline respects userPinnedInspector=true
+    s = workspaceReducer(s, {
+      type: "SET_ACTIVE_TIMELINE",
+      timeline: {
+        runId: "01JF9Z0005RNA0000000000001",
+        status: "passed",
+        steps: [],
+      },
+    });
+    expect(s.inspectorOpen).toBe(false);
+
+    // Pinning explorer & inspector OPEN keeps them open even on utility nav
+    s = workspaceReducer(s, { type: "TOGGLE_EXPLORER" });
+    s = workspaceReducer(s, { type: "TOGGLE_INSPECTOR" });
+    expect(s.explorerOpen).toBe(true);
+    expect(s.inspectorOpen).toBe(true);
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "tutorials" });
+    expect(s.explorerOpen).toBe(true);
+    expect(s.inspectorOpen).toBe(true);
+
+    // Hydrating with 0 projects collapses explorer when unpinned
+    let emptyState = createInitialWorkspaceState();
+    emptyState = workspaceReducer(emptyState, {
+      type: "HYDRATE_PROJECT_CONTEXT",
+      projects: [],
+      activeProjectId: null,
+      versions: [],
+      experiments: [],
+    });
+    expect(emptyState.explorerOpen).toBe(false);
+    expect(emptyState.inspectorOpen).toBe(false);
   });
 });
 

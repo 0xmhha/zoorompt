@@ -83,7 +83,7 @@ const LIFECYCLE_ITEMS: {
 ];
 
 /**
- * Unified Collapsible Left Navigation Rail (56px <-> 212px, DESIGN.md §4).
+ * Unified Collapsible Left Navigation Rail (64px <-> 212px, DESIGN.md §4).
  * Core workbench destinations (⌘1-⌘7) + Remix IDE / VS Code-style dynamic
  * Active Plugins section + bottom Settings (⌘,) & ⌘\ collapse toggle.
  */
@@ -110,17 +110,20 @@ export const UnifiedNavRail: React.FC<UnifiedNavRailProps> = ({
         <div className="nav-group">
           {LIFECYCLE_ITEMS.map(({ id, label, shortcut, tooltip, Icon }) => {
             const isActive = activeNav === id;
+            const displayLabel =
+              id === "playground" && collapsed ? "A/B Lab" : label;
             return (
               <button
                 key={id}
                 type="button"
                 className={`nav-item${isActive ? " active" : ""}`}
+                data-zone={id}
                 aria-current={isActive ? "page" : undefined}
                 title={tooltip}
                 onClick={() => onSelectNav(id)}
               >
                 <Icon size={17} />
-                <span className="nav-label">{label}</span>
+                <span className="nav-label">{displayLabel}</span>
                 <span className="nav-shortcut">{shortcut}</span>
               </button>
             );
@@ -191,6 +194,7 @@ export const UnifiedNavRail: React.FC<UnifiedNavRailProps> = ({
         <button
           type="button"
           className={`nav-item${activeNav === "settings" ? " active" : ""}`}
+          data-zone="settings"
           aria-current={activeNav === "settings" ? "page" : undefined}
           title="Settings & Security (⌘,)"
           onClick={() => onSelectNav("settings")}

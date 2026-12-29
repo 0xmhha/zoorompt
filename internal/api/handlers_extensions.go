@@ -1128,6 +1128,28 @@ func (s *Server) handleInvokePlugin(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, res)
 
+	case "theme/getTokens":
+		tInv := s.themeInvoker()
+		if tInv == nil {
+			writeError(w, r, http.StatusInternalServerError, CodeInternalError, "theme plugin invoker is not configured", nil)
+			return
+		}
+		res, err := tInv.InvokeThemeGetTokens(r.Context(), installID)
+		if err != nil {
+			if errors.Is(err, plugins.ErrInvalidThemeTokens) {
+				writeError(w, r, http.StatusBadRequest, CodeValidationError, err.Error(), nil)
+				return
+			}
+			mapDomainError(w, r, err)
+			return
+		}
+		sanitized, err := plugins.SanitizeThemeTokens(res)
+		if err != nil {
+			writeError(w, r, http.StatusBadRequest, CodeValidationError, err.Error(), nil)
+			return
+		}
+		writeJSON(w, http.StatusOK, sanitized)
+
 	default:
 		writeError(w, r, http.StatusBadRequest, CodeValidationError, "unsupported plugin invoke method", map[string]any{
 			"method": req.Method,

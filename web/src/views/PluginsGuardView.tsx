@@ -8,7 +8,7 @@ import type {
   RuleEvidenceSummaryDTO,
 } from "../api/schemas";
 import { HelpTip } from "../components/HelpTip";
-import { PluginIcon } from "../components/Icons";
+import { IconPalette, IconPlugins, PluginIcon } from "../components/Icons";
 
 export type PluginInvokeMethod =
   | "linter/check"
@@ -21,7 +21,8 @@ export type PluginInvokeMethod =
   | "lens/analyse"
   | "storage/pull"
   | "storage/list"
-  | "redactor/redact";
+  | "redactor/redact"
+  | "theme/getTokens";
 
 export interface PluginsGuardViewProps {
   installed: InstalledPluginDTO[];
@@ -63,9 +64,25 @@ export interface PluginsGuardViewProps {
   }) => Promise<void>;
   onScanCatalogPlugin?: (pluginId: string) => Promise<void>;
   onOpenPluginPanel?: (installId: string) => void;
+  initialCategory?: string;
+  activeThemeId?: string;
+  onApplyThemePlugin?: (installId: string) => void;
 }
 
 const COMMIT_SHA_RE = /^[0-9a-f]{40}$/;
+
+const CANONICAL_CATEGORIES = [
+  "Appearance",
+  "Editor Assistant",
+  "Knowledge",
+  "Evaluation",
+  "Security & Data",
+] as const;
+
+function formatCategoryLabel(catName: string): string {
+  if (catName === "Appearance") return "Appearance (테마)";
+  return catName;
+}
 
 const ALL_INVOKE_METHODS: PluginInvokeMethod[] = [
   "linter/check",
@@ -79,6 +96,7 @@ const ALL_INVOKE_METHODS: PluginInvokeMethod[] = [
   "storage/pull",
   "storage/list",
   "redactor/redact",
+  "theme/getTokens",
 ];
 
 function defaultParamsForMethod(method: PluginInvokeMethod): string {
@@ -119,6 +137,7 @@ function defaultParamsForMethod(method: PluginInvokeMethod): string {
     case "snippet/list":
     case "storage/list":
     case "guidePack/export":
+    case "theme/getTokens":
       return "{}";
     default:
       return "{}";
@@ -140,6 +159,9 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
   onLinkRuleEvidence,
   onScanCatalogPlugin,
   onOpenPluginPanel,
+  initialCategory,
+  activeThemeId,
+  onApplyThemePlugin,
 }) => {
   const [sourcePath, setSourcePath] = useState("examples/plugins/linter-python");
   const [commitSha, setCommitSha] = useState("");
@@ -150,7 +172,15 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
   );
   const [installBusy, setInstallBusy] = useState(false);
   const [transitionBusyId, setTransitionBusyId] = useState<string | null>(null);
-  const [selectedCategory, setSelectedCategory] = useState<string>("all");
+  const [selectedCategory, setSelectedCategory] = useState<string>(
+    initialCategory || "all",
+  );
+
+  useEffect(() => {
+    if (initialCategory) {
+      setSelectedCategory(initialCategory);
+    }
+  }, [initialCategory]);
 
   const [checkPermissions, setCheckPermissions] = useState(false);
   const [checkNoNetwork, setCheckNoNetwork] = useState(false);
@@ -194,19 +224,29 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
     return map;
   }, [installed]);
 
-  // Distinct categories for catalog filter chips
+  // Ordered categories for catalog filter tabs (always includes Appearance & canonical tabs)
   const catalogCategories = useMemo(() => {
-    const cats = new Set<string>();
+    const ordered: string[] = [...CANONICAL_CATEGORIES];
+    const seen = new Set<string>(ordered);
     for (const item of catalog) {
-      if (item.ui?.category) {
-        cats.add(item.ui.category);
+      const cat = item.ui?.category;
+      if (cat && !seen.has(cat)) {
+        seen.add(cat);
+        ordered.push(cat);
       }
     }
-    return Array.from(cats);
+    return ordered;
   }, [catalog]);
 
   const filteredCatalog = useMemo(() => {
     if (selectedCategory === "all") return catalog;
+    if (selectedCategory === "Appearance") {
+      return catalog.filter(
+        (c) =>
+          c.ui?.category === "Appearance" ||
+          c.extensionPoints.includes("theme"),
+      );
+    }
     return catalog.filter((c) => c.ui?.category === selectedCategory);
   }, [catalog, selectedCategory]);
 
@@ -330,6 +370,9 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
       {/* Header */}
       <div className="stage-header">
         <div className="stage-header-group">
+          <span className="zone-header-badge" data-zone="plugins">
+            <IconPlugins size={14} />
+          </span>
           <h2 className="type-heading">Plugins &amp; 3-Layer Security Guard</h2>
           <HelpTip
             title="zoorompt 플러그인 & 3-Layer 보안 가드"
@@ -387,6 +430,9 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
                 const isApproved = plg.status === "approved";
                 const isRevoked = plg.status === "revoked";
                 const isBusy = transitionBusyId === plg.installId;
+                const isThemePlugin = plg.extensionPoints.includes("theme");
+                const isAppliedTheme =
+                  isThemePlugin && activeThemeId === `plugin:${plg.installId}`;
 
                 return (
                   <article
@@ -401,13 +447,29 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
                         </span>
                         <strong className="type-heading">{plg.name}</strong>
                         <span className="badge-mono">v{plg.version}</span>
-                        <span className="badge-mono">{plg.trustTier}</span>
                         {plg.ui?.category && (
                           <span className="badge-mono">{plg.ui.category}</span>
                         )}
+                        <span className="badge-mono">{plg.trustTier}</span>
                       </div>
 
                       <div className="row-inline">
+                        {isApproved && isThemePlugin && onApplyThemePlugin && (
+                          <button
+                            type="button"
+                            className={`btn btn-sm${isAppliedTheme ? " btn-secondary" : " btn-primary"}`}
+                            aria-pressed={isAppliedTheme}
+                            disabled={isAppliedTheme}
+                            onClick={() => onApplyThemePlugin(plg.installId)}
+                          >
+                            <span>
+                              {isAppliedTheme
+                                ? "현재 적용 중 ✓"
+                                : "이 테마 적용"}
+                            </span>
+                          </button>
+                        )}
+
                         {!isRevoked && (
                           <button
                             type="button"
@@ -444,7 +506,7 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
                         {isApproved && onOpenPluginPanel && (
                           <button
                             type="button"
-                            className="btn btn-sm btn-primary"
+                            className={`btn btn-sm${isThemePlugin ? " btn-secondary" : " btn-primary"}`}
                             onClick={() => onOpenPluginPanel(plg.installId)}
                           >
                             <span>패널 열기 →</span>
@@ -476,15 +538,16 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
 
                     <div className="row-between">
                       <div className="row-inline">
-                        {plg.ui?.whereUsed && plg.ui.whereUsed.length > 0 ? (
-                          plg.ui.whereUsed.map((loc) => (
-                            <span key={loc} className="badge-mono">
-                              {loc}
-                            </span>
-                          ))
+                        {isThemePlugin ? (
+                          <span className="badge-mono">
+                            <IconPalette size={12} /> 테마 플러그인 ·
+                            네트워크/파일 권한 없음
+                          </span>
                         ) : (
-                          <span className="mono type-micro muted">
-                            {plg.extensionPoints.join(", ")}
+                          <span className="type-micro muted">
+                            {plg.ui?.whereUsed && plg.ui.whereUsed.length > 0
+                              ? plg.ui.whereUsed.join(" · ")
+                              : plg.extensionPoints.join(", ")}
                           </span>
                         )}
                       </div>
@@ -500,12 +563,12 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
           )}
         </section>
 
-        {/* 3. Bundled Catalog Section (9 Reference Plugins — 1-Click Scan & Install) */}
+        {/* 3. Bundled Catalog Section (1-Click Scan & Install) */}
         <section className="stack-sm" aria-label="기본 제공 플러그인 카탈로그">
           <div className="row-between">
             <div className="row-inline">
               <h3 className="type-heading">
-                기본 제공 플러그인 카탈로그 ({catalog.length} · F-41)
+                기본 제공 플러그인 카탈로그 ({catalog.length})
               </h3>
               <span className="type-micro muted">
                 경로 입력 없이 원클릭 보안 스캔 후 설치
@@ -528,7 +591,7 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
                     className={`filter-chip${selectedCategory === catName ? " active" : ""}`}
                     onClick={() => setSelectedCategory(catName)}
                   >
-                    {catName}
+                    {formatCategoryLabel(catName)}
                   </button>
                 ))}
               </div>
@@ -540,11 +603,23 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
               <span className="mono">/api/plugins/catalog</span>에서 반환된
               카탈로그 항목이 없습니다.
             </p>
+          ) : filteredCatalog.length === 0 ? (
+            <div className="empty-state-box">
+              <p className="prose muted">
+                선택한 카테고리({formatCategoryLabel(selectedCategory)})에
+                해당하는 플러그인이 없습니다.
+              </p>
+            </div>
           ) : (
             <div className="plugin-catalog-grid stack-sm">
               {filteredCatalog.map((cat) => {
                 const existing = installedByPluginId.get(cat.id);
                 const isScanningThis = scanningCatalogId === cat.id;
+                const isThemeEntry = cat.extensionPoints.includes("theme");
+                const isAppliedTheme =
+                  isThemeEntry &&
+                  existing !== undefined &&
+                  activeThemeId === `plugin:${existing.installId}`;
 
                 return (
                   <article
@@ -555,13 +630,20 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
                     <div className="row-between">
                       <div className="row-inline minw-0">
                         <span className="plugin-card-icon">
-                          <PluginIcon icon={cat.ui?.sidebarIcon} size={19} />
+                          <PluginIcon
+                            icon={
+                              cat.ui?.sidebarIcon ??
+                              (isThemeEntry ? "palette" : undefined)
+                            }
+                            size={19}
+                          />
                         </span>
                         <strong className="type-heading">{cat.name}</strong>
                         <span className="badge-mono">v{cat.version}</span>
-                        {cat.ui?.category && (
-                          <span className="badge-mono">{cat.ui.category}</span>
-                        )}
+                        <span className="badge-mono">
+                          {cat.ui?.category ??
+                            (isThemeEntry ? "Appearance" : cat.extensionPoints[0])}
+                        </span>
                         <span className="badge-mono">{cat.trustTier}</span>
                       </div>
 
@@ -570,10 +652,29 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
                           <>
                             <span className="badge-mono pass">설치됨 ✓</span>
                             {existing.status === "approved" &&
+                              isThemeEntry &&
+                              onApplyThemePlugin && (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm btn-secondary"
+                                  aria-pressed={isAppliedTheme}
+                                  disabled={isAppliedTheme}
+                                  onClick={() =>
+                                    onApplyThemePlugin(existing.installId)
+                                  }
+                                >
+                                  <span>
+                                    {isAppliedTheme
+                                      ? "현재 적용 중 ✓"
+                                      : "이 테마 적용"}
+                                  </span>
+                                </button>
+                              )}
+                            {existing.status === "approved" &&
                               onOpenPluginPanel && (
                                 <button
                                   type="button"
-                                  className="btn btn-sm btn-primary"
+                                  className="btn btn-sm btn-secondary"
                                   onClick={() =>
                                     onOpenPluginPanel(existing.installId)
                                   }
@@ -585,7 +686,7 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
                         ) : (
                           <button
                             type="button"
-                            className="btn btn-sm btn-primary"
+                            className="btn btn-sm btn-secondary"
                             disabled={scanBusy}
                             onClick={() => void handleScanCatalogEntry(cat)}
                           >
@@ -600,22 +701,25 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
                     </div>
 
                     <p className="prose">
-                      {cat.ui?.summary ?? cat.description}
+                      {isThemeEntry
+                        ? cat.description || cat.ui?.summary
+                        : cat.ui?.summary ?? cat.description}
                     </p>
 
                     <div className="row-between">
                       <div className="row-inline">
-                        {cat.ui?.whereUsed && cat.ui.whereUsed.length > 0
-                          ? cat.ui.whereUsed.map((loc) => (
-                              <span key={loc} className="badge-mono">
-                                {loc}
-                              </span>
-                            ))
-                          : cat.extensionPoints.map((ep) => (
-                              <span key={ep} className="badge-mono">
-                                {ep}
-                              </span>
-                            ))}
+                        {isThemeEntry ? (
+                          <span className="badge-mono">
+                            <IconPalette size={12} /> 테마 플러그인 ·
+                            네트워크/파일 권한 없음
+                          </span>
+                        ) : (
+                          <span className="type-micro muted">
+                            {cat.ui?.whereUsed && cat.ui.whereUsed.length > 0
+                              ? cat.ui.whereUsed.join(" · ")
+                              : cat.extensionPoints.join(", ")}
+                          </span>
+                        )}
                       </div>
                       <span className="mono type-micro muted">
                         commit {cat.commitSha.slice(0, 10)}
@@ -785,7 +889,7 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
         {/* 5. Collapsible: Manual Custom Local Folder / Git URL Scanner */}
         <details className="plugin-dev-details ui-card">
           <summary className="type-heading">
-            커스텀 로컬 폴더 / Git URL 직접 스캔 (Install Guard F-49)
+            커스텀 로컬 폴더 / Git URL 직접 스캔 (Install Guard)
           </summary>
           <div className="stack-sm mt-6">
             <p className="type-micro secondary">
@@ -824,10 +928,10 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
           </div>
         </details>
 
-        {/* 6. Collapsible: Developer Raw JSON-RPC Test Runner (F-29) */}
+        {/* 6. Collapsible: Developer Raw JSON-RPC Test Runner */}
         <details className="plugin-dev-details ui-card">
           <summary className="type-heading">
-            개발자용 Raw JSON-RPC 테스트 (11 Methods · F-29)
+            개발자용 Raw JSON-RPC 테스트 ({ALL_INVOKE_METHODS.length} Methods)
           </summary>
           <div className="stack-sm mt-6">
             {approvedPlugins.length === 0 ? (
@@ -894,10 +998,10 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
           </div>
         </details>
 
-        {/* 7. Collapsible: Rule Evidence Ledger & Linker (F-34, Q-04, ADR-002) */}
+        {/* 7. Collapsible: Rule Evidence Ledger & Linker */}
         <details className="plugin-dev-details ui-card">
           <summary className="type-heading">
-            규칙 근거 원장 &amp; 실험 연결 (Rule Evidence Ledger · F-34)
+            규칙 근거 원장 &amp; 실험 연결 (Rule Evidence Ledger)
           </summary>
           <div className="stack-sm mt-6">
             <div className="row-between">

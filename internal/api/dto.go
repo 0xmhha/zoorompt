@@ -772,6 +772,41 @@ type CatalogPluginDTO struct {
 	UI              *plugins.PluginUIContribution `json:"ui,omitempty"`
 }
 
+// ============================================================================
+// 11. Pluggable Theme System DTOs (F-50)
+// ============================================================================
+
+type ThemePackDTO struct {
+	ID              string            `json:"id"`
+	Source          string            `json:"source"` // "builtin" | "plugin"
+	PluginInstallID *string           `json:"pluginInstallId"`
+	PluginID        *string           `json:"pluginId"`
+	Name            string            `json:"name"`
+	Description     string            `json:"description"`
+	Author          string            `json:"author"`
+	Version         string            `json:"version"`
+	Appearance      string            `json:"appearance"` // "both" | "light" | "dark"
+	PreviewSwatches []string          `json:"previewSwatches"`
+	LightTokens     map[string]string `json:"lightTokens"`
+	DarkTokens      map[string]string `json:"darkTokens"`
+}
+
+type ThemeListResponseDTO struct {
+	ActiveThemeID string         `json:"activeThemeId"`
+	Themes        []ThemePackDTO `json:"themes"`
+	Warnings      []string       `json:"warnings"`
+}
+
+type ActiveThemeConfigDTO struct {
+	ActiveThemeID string        `json:"activeThemeId"`
+	UpdatedAt     string        `json:"updatedAt"`
+	Theme         *ThemePackDTO `json:"theme,omitempty"`
+}
+
+type SetActiveThemeRequest struct {
+	ActiveThemeID string `json:"activeThemeId"`
+}
+
 type ReleaseDTO struct {
 	ID          string `json:"id"`
 	ProjectID   string `json:"projectId"`

@@ -8,12 +8,14 @@ import type {
   RunTimelineDTO,
   SecretStatusItem,
   SyncedDiffBundleDTO,
+  ThemePackDTO,
   TraceStepDTO,
   UICardDTO,
   VersionDTO,
   WSEventEnvelope,
 } from "../api/schemas";
 import type { WSConnectionState } from "../api/ws";
+import { DEFAULT_THEME_ID } from "../utils/themeEngine";
 
 export type NavDestination =
   | "editor"
@@ -91,8 +93,13 @@ export interface WorkspaceState {
   railCollapsed: boolean;
   explorerOpen: boolean;
   inspectorOpen: boolean;
+  userPinnedExplorer: boolean;
+  userPinnedInspector: boolean;
   inspectorTab: InspectorTab;
   theme: ThemeMode;
+  themes: ThemePackDTO[];
+  activeThemeId: string;
+  themeWarnings: string[];
   commandPaletteOpen: boolean;
   blindVoteOpen: boolean;
 
@@ -159,6 +166,27 @@ export function computeKeylessOfflineMode(
   };
 }
 
+export function isUtilityNav(nav: NavDestination): boolean {
+  return (
+    nav === "plugins" ||
+    nav === "tutorials" ||
+    nav === "settings" ||
+    nav === "publish" ||
+    nav === "plugin_panel"
+  );
+}
+
+function hasInspectorTelemetry(
+  contextLedger: RunContextLedgerDTO | null,
+  timeline: RunTimelineDTO | null,
+  diagnostics: DiagnosticDTO[],
+  uiCards: UICardDTO[],
+): boolean {
+  return Boolean(
+    contextLedger || timeline || diagnostics.length > 0 || uiCards.length > 0,
+  );
+}
+
 /**
  * State-Aware Entry (PRODUCT.md & 06-lld §2.3):
  * - Project with <= 1 version and 0 experiments opens Editor (⌘1).
@@ -194,9 +222,14 @@ export function createInitialWorkspaceState(): WorkspaceState {
     layoutPreset: "default",
     railCollapsed: true,
     explorerOpen: true,
-    inspectorOpen: true,
+    inspectorOpen: false,
+    userPinnedExplorer: false,
+    userPinnedInspector: false,
     inspectorTab: "context",
     theme: "auto",
+    themes: [],
+    activeThemeId: DEFAULT_THEME_ID,
+    themeWarnings: [],
     commandPaletteOpen: false,
     blindVoteOpen: false,
 
@@ -276,6 +309,13 @@ export type WorkspaceAction =
   | { type: "SET_INSPECTOR_TAB"; tab: InspectorTab }
   | { type: "SET_THEME"; theme: ThemeMode }
   | { type: "CYCLE_THEME" }
+  | {
+      type: "SET_THEMES";
+      themes: ThemePackDTO[];
+      activeThemeId?: string;
+      warnings?: string[];
+    }
+  | { type: "SET_ACTIVE_THEME_ID"; activeThemeId: string }
   | { type: "SET_COMMAND_PALETTE"; open: boolean }
   | { type: "SET_BLIND_VOTE_OPEN"; open: boolean }
   | {
@@ -320,6 +360,23 @@ export function workspaceReducer(
         "SKILL.md";
       const totalSpent = action.experiments.reduce((sum, e) => sum + e.spentUsd, 0);
       const activeCap = action.experiments[0]?.costCap ?? 0;
+      const nextTimeline = action.timeline !== undefined ? action.timeline : null;
+      const nextContextLedger =
+        action.contextLedger !== undefined ? action.contextLedger : null;
+      const nextDiagnostics = action.diagnostics ?? [];
+      const nextUICards = action.uiCards ?? [];
+      const nextExplorerOpen = state.userPinnedExplorer
+        ? state.explorerOpen
+        : !isUtilityNav(nextNav) && action.projects.length > 0;
+      const nextInspectorOpen = state.userPinnedInspector
+        ? state.inspectorOpen
+        : !isUtilityNav(nextNav) &&
+          hasInspectorTelemetry(
+            nextContextLedger,
+            nextTimeline,
+            nextDiagnostics,
+            nextUICards,
+          );
 
       return {
         ...state,
@@ -335,14 +392,15 @@ export function workspaceReducer(
         spentUsd: Number(totalSpent.toFixed(4)),
         costCap: activeCap,
         nav: nextNav,
+        explorerOpen: nextExplorerOpen,
+        inspectorOpen: nextInspectorOpen,
         syncedDiff: action.syncedDiff !== undefined ? action.syncedDiff : null,
-        activeTimeline: action.timeline !== undefined ? action.timeline : null,
-        activeContextLedger:
-          action.contextLedger !== undefined ? action.contextLedger : null,
+        activeTimeline: nextTimeline,
+        activeContextLedger: nextContextLedger,
         selectedStep: null,
         selectedChangeUnitSeq: null,
-        diagnostics: action.diagnostics ?? [],
-        uiCards: action.uiCards ?? [],
+        diagnostics: nextDiagnostics,
+        uiCards: nextUICards,
       };
     }
 
@@ -513,19 +571,52 @@ export function workspaceReducer(
       return { ...state, syncedDiff: action.syncedDiff };
 
     case "SET_ACTIVE_TIMELINE":
-      return { ...state, activeTimeline: action.timeline };
+      return {
+        ...state,
+        activeTimeline: action.timeline,
+        inspectorOpen:
+          action.timeline && !isUtilityNav(state.nav) && !state.userPinnedInspector
+            ? true
+            : state.inspectorOpen,
+      };
 
     case "SET_ACTIVE_CONTEXT_LEDGER":
-      return { ...state, activeContextLedger: action.contextLedger };
+      return {
+        ...state,
+        activeContextLedger: action.contextLedger,
+        inspectorOpen:
+          action.contextLedger &&
+          !isUtilityNav(state.nav) &&
+          !state.userPinnedInspector
+            ? true
+            : state.inspectorOpen,
+      };
 
-    case "SET_NAV":
+    case "SET_NAV": {
+      const utility = isUtilityNav(action.nav);
+      const nextExplorerOpen = state.userPinnedExplorer
+        ? state.explorerOpen
+        : !utility && state.projects.length > 0;
+      const nextInspectorOpen = state.userPinnedInspector
+        ? state.inspectorOpen
+        : utility
+          ? false
+          : hasInspectorTelemetry(
+              state.activeContextLedger,
+              state.activeTimeline,
+              state.diagnostics,
+              state.uiCards,
+            );
       return {
         ...state,
         nav: action.nav,
         activePluginInstallId:
           action.nav === "plugin_panel" ? state.activePluginInstallId : null,
         hasUserChosenNav: true,
+        explorerOpen: nextExplorerOpen,
+        inspectorOpen: nextInspectorOpen,
       };
+    }
 
     case "OPEN_PLUGIN_PANEL":
       return {
@@ -533,6 +624,8 @@ export function workspaceReducer(
         nav: "plugin_panel",
         activePluginInstallId: action.installId,
         hasUserChosenNav: true,
+        explorerOpen: state.userPinnedExplorer ? state.explorerOpen : false,
+        inspectorOpen: state.userPinnedInspector ? state.inspectorOpen : false,
       };
 
     case "SET_UI_MODE":
@@ -591,10 +684,20 @@ export function workspaceReducer(
       return { ...state, railCollapsed: action.collapsed };
 
     case "TOGGLE_EXPLORER":
-      return { ...state, explorerOpen: !state.explorerOpen, layoutPreset: "default" };
+      return {
+        ...state,
+        explorerOpen: !state.explorerOpen,
+        userPinnedExplorer: true,
+        layoutPreset: "default",
+      };
 
     case "TOGGLE_INSPECTOR":
-      return { ...state, inspectorOpen: !state.inspectorOpen, layoutPreset: "default" };
+      return {
+        ...state,
+        inspectorOpen: !state.inspectorOpen,
+        userPinnedInspector: true,
+        layoutPreset: "default",
+      };
 
     case "SET_INSPECTOR_TAB":
       return { ...state, inspectorTab: action.tab, inspectorOpen: true };
@@ -607,6 +710,20 @@ export function workspaceReducer(
       const idx = order.indexOf(state.theme);
       return { ...state, theme: order[(idx + 1) % order.length] };
     }
+
+    case "SET_THEMES":
+      return {
+        ...state,
+        themes: action.themes,
+        activeThemeId: action.activeThemeId ?? state.activeThemeId,
+        themeWarnings: action.warnings ?? state.themeWarnings,
+      };
+
+    case "SET_ACTIVE_THEME_ID":
+      return {
+        ...state,
+        activeThemeId: action.activeThemeId,
+      };
 
     case "SET_COMMAND_PALETTE":
       return { ...state, commandPaletteOpen: action.open };
@@ -778,6 +895,10 @@ export function workspaceReducer(
           return {
             ...state,
             lastSeq: nextSeq,
+            inspectorOpen:
+              !isUtilityNav(state.nav) && !state.userPinnedInspector
+                ? true
+                : state.inspectorOpen,
             activeTimeline: {
               runId: ev.payload.runId,
               status:
@@ -830,6 +951,10 @@ export function workspaceReducer(
           return {
             ...state,
             lastSeq: nextSeq,
+            inspectorOpen:
+              !isUtilityNav(state.nav) && !state.userPinnedInspector
+                ? true
+                : state.inspectorOpen,
             activeContextLedger: {
               ...baseLedger,
               turns: nextTurns,

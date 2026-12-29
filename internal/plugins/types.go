@@ -74,6 +74,7 @@ var (
 	ErrFramingViolation          = errors.New("stdio JSON-RPC framing violation")
 	ErrUnknownEvent              = errors.New("unknown plugin event name")
 	ErrGitCloneFailed            = errors.New("commit-pinned git plugin clone failed")
+	ErrInvalidThemeTokens        = errors.New("invalid theme tokens")
 )
 
 // RPCError models a JSON-RPC 2.0 error object with typed error matching via errors.Is.
@@ -591,6 +592,19 @@ type RedactorResult struct {
 	RulesVersion string `json:"rulesVersion"`
 }
 
+// ThemeTokensResult is the JSON-RPC payload returned by theme/getTokens (F-50).
+type ThemeTokensResult struct {
+	ThemeID         string            `json:"themeId"`
+	Name            string            `json:"name"`
+	Description     string            `json:"description"`
+	Author          string            `json:"author,omitempty"`
+	Version         string            `json:"version,omitempty"`
+	Appearance      string            `json:"appearance"` // "both" | "light" | "dark"
+	PreviewSwatches []string          `json:"previewSwatches"`
+	LightTokens     map[string]string `json:"lightTokens"`
+	DarkTokens      map[string]string `json:"darkTokens"`
+}
+
 // --- Event Payloads (F-31, 04-plugin-api.md §4.2) ---
 
 type PromptChangedEventPayload struct {
@@ -695,4 +709,9 @@ type PluginInvoker interface {
 	InvokeStorageList(ctx context.Context, installID string, dataClass store.DataClass) (StorageListResult, error)
 	InvokeRedactor(ctx context.Context, installID string, params RedactorParams) (RedactorResult, error)
 	BroadcastEvent(ctx context.Context, eventName string, dataClass store.DataClass, payload any) ([]EventDispatchResult, error)
+}
+
+// ThemePluginInvoker is the narrow boundary for invoking theme/getTokens on a theme plugin host (F-50).
+type ThemePluginInvoker interface {
+	InvokeThemeGetTokens(ctx context.Context, installID string) (ThemeTokensResult, error)
 }

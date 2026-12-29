@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  ActiveThemeConfigDTOSchema,
   AnalysisDTOSchema,
   AuditEntryDTOSchema,
   AuthExchangeRequestDTOSchema,
@@ -59,11 +60,13 @@ import {
   SyncConfigDTOSchema,
   SyncReportDTOSchema,
   SyncedDiffBundleDTOSchema,
+  ThemeListResponseDTOSchema,
   VerifyReportDTOSchema,
   VersionDTOSchema,
   WSTicketResponseSchema,
   WorkshopDTOSchema,
   makePaginatedSchema,
+  type ActiveThemeConfigDTO,
   type AnalysisDTO,
   type AuthExchangeResponse,
   type BackupConfigDTO,
@@ -112,6 +115,7 @@ import {
   type SyncConfigDTO,
   type SyncReportDTO,
   type SyncedDiffBundleDTO,
+  type ThemeListResponseDTO,
   type VerifyReportDTO,
   type VersionDTO,
   type WSTicketResponse,
@@ -1240,7 +1244,8 @@ export class ZooromptClient {
         | "lens/analyse"
         | "storage/pull"
         | "storage/list"
-        | "redactor/redact";
+        | "redactor/redact"
+        | "theme/getTokens";
       dataClass?: DataClass;
       projectId?: string;
       params?: unknown;
@@ -1625,6 +1630,23 @@ export class ZooromptClient {
       PlaybookNoteDTOSchema,
       { method: "POST", body: input },
     );
+  }
+
+  // ---- Pluggable Theme System (F-50) ----
+
+  listThemes(): Promise<ThemeListResponseDTO> {
+    return this.request("/api/themes", ThemeListResponseDTOSchema);
+  }
+
+  getActiveTheme(): Promise<ActiveThemeConfigDTO> {
+    return this.request("/api/themes/active", ActiveThemeConfigDTOSchema);
+  }
+
+  setActiveTheme(activeThemeId: string): Promise<ActiveThemeConfigDTO> {
+    return this.request("/api/themes/active", ActiveThemeConfigDTOSchema, {
+      method: "PUT",
+      body: { activeThemeId },
+    });
   }
 }
 

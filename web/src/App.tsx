@@ -71,6 +71,11 @@ import {
   type NavDestination,
 } from "./state/workspaceReducer";
 import { applyLSPTextEdits, parsePromptRef } from "./utils/textEdits";
+import {
+  applyThemePackToDocument,
+  BUILTIN_FALLBACK_THEME,
+  DEFAULT_THEME_ID,
+} from "./utils/themeEngine";
 import { BlindVoteModal } from "./views/BlindVoteModal";
 import { EditorPlaygroundView } from "./views/EditorPlaygroundView";
 import { PlaybookView } from "./views/PlaybookView";
@@ -83,6 +88,7 @@ import { PublishView } from "./views/PublishView";
 import {
   SettingsSecurityView,
   type AuditFilterInput,
+  type SettingsTab,
 } from "./views/SettingsSecurityView";
 import { SyncedDiffTimelineView } from "./views/SyncedDiffTimelineView";
 import { TutorialsView } from "./views/TutorialsView";
@@ -198,11 +204,17 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     null,
   );
   const [manualCodeInput, setManualCodeInput] = useState("");
+  const [settingsInitialTab, setSettingsInitialTab] =
+    useState<SettingsTab>("appearance");
+  const [pluginsInitialCategory, setPluginsInitialCategory] =
+    useState<string>("all");
 
   const wsClientRef = useRef<ZooromptWSClient | null>(null);
   const initialAuthCodeRef = useRef<string | null>(initialAuthCode);
   const bootstrapSeqRef = useRef(0);
   const inFlightCodeExchangeRef = useRef<Promise<void> | null>(null);
+  const activeThemeIdRef = useRef<string>(ws.activeThemeId);
+  activeThemeIdRef.current = ws.activeThemeId;
   const authorized = isWorkspaceAuthorized(bootState);
 
   // Sync theme override attribute on <html>
@@ -214,6 +226,30 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
       root.setAttribute("data-theme", ws.theme);
     }
   }, [ws.theme]);
+
+  // Apply active theme pack (built-in or approved theme plugin) via CSP-nonce <style>
+  useEffect(() => {
+    const resolved =
+      ws.themes.find((t) => t.id === ws.activeThemeId) ??
+      (ws.activeThemeId === DEFAULT_THEME_ID ? BUILTIN_FALLBACK_THEME : null);
+    if (resolved) {
+      applyThemePackToDocument(resolved);
+    } else if (ws.themes.length > 0) {
+      applyThemePackToDocument(BUILTIN_FALLBACK_THEME);
+    }
+  }, [ws.themes, ws.activeThemeId]);
+
+  // Auto-dismiss info & pass toasts after 4.5s; keep warn/fail toasts persistent until dismissed
+  useEffect(() => {
+    if (!ws.toastMessage) return;
+    if (ws.toastMessage.kind !== "info" && ws.toastMessage.kind !== "pass") {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      dispatch({ type: "SET_TOAST", toast: null });
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [ws.toastMessage]);
 
   const showToast = useCallback(
     (kind: "info" | "warn" | "fail" | "pass", text: string) => {
@@ -235,6 +271,47 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
       showToast("fail", `${contextLabel}: ${msg}`);
     },
     [showToast],
+  );
+
+  const refreshThemes = useCallback(async () => {
+    try {
+      const res = await apiClient.listThemes();
+      dispatch({
+        type: "SET_THEMES",
+        themes: res.themes.length > 0 ? res.themes : [BUILTIN_FALLBACK_THEME],
+        activeThemeId: res.activeThemeId || DEFAULT_THEME_ID,
+        warnings: res.warnings ?? [],
+      });
+    } catch (err) {
+      console.warn("[zoorompt] refreshThemes failed, falling back:", err);
+      dispatch({
+        type: "SET_THEMES",
+        themes: [BUILTIN_FALLBACK_THEME],
+        activeThemeId: DEFAULT_THEME_ID,
+        warnings: [],
+      });
+    }
+  }, []);
+
+  const handleSelectTheme = useCallback(
+    async (themeId: string) => {
+      const prevThemeId = activeThemeIdRef.current;
+      dispatch({ type: "SET_ACTIVE_THEME_ID", activeThemeId: themeId });
+      try {
+        const res = await apiClient.setActiveTheme(themeId);
+        if (res.activeThemeId && res.activeThemeId !== themeId) {
+          dispatch({
+            type: "SET_ACTIVE_THEME_ID",
+            activeThemeId: res.activeThemeId,
+          });
+        }
+        showToast("pass", "테마가 적용되었습니다");
+      } catch (err) {
+        dispatch({ type: "SET_ACTIVE_THEME_ID", activeThemeId: prevThemeId });
+        handleApiError(err, "테마 적용 실패");
+      }
+    },
+    [showToast, handleApiError],
   );
 
   const autoPickedRunnerRef = useRef(false);
@@ -308,6 +385,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
 
   const refreshSystemState = useCallback(async () => {
     void refreshRunnerDetails();
+    void refreshThemes();
     const [
       healthRes,
       projectsRes,
@@ -407,7 +485,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     } else {
       handleApiError(projectsRes.reason, "Failed to load projects");
     }
-  }, [handleApiError, refreshRunnerDetails]);
+  }, [handleApiError, refreshRunnerDetails, refreshThemes]);
 
   // Boot & Auth State Machine (D-18, RT-01)
   const startBootstrap = useCallback(
@@ -1364,6 +1442,8 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         spentUsd={ws.spentUsd}
         costCap={ws.costCap}
         theme={ws.theme}
+        themes={ws.themes}
+        activeThemeId={ws.activeThemeId}
         offlineMode={effectiveOfflineMode}
         explorerOpen={ws.explorerOpen}
         inspectorOpen={ws.inspectorOpen}
@@ -1389,6 +1469,11 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
           dispatch({ type: "SET_COMMAND_PALETTE", open: true })
         }
         onCycleTheme={() => dispatch({ type: "CYCLE_THEME" })}
+        onSelectTheme={(themeId) => void handleSelectTheme(themeId)}
+        onOpenThemeGallery={() => {
+          setSettingsInitialTab("appearance");
+          dispatch({ type: "SET_NAV", nav: "settings" });
+        }}
         onToggleExplorer={() => dispatch({ type: "TOGGLE_EXPLORER" })}
         onToggleInspector={() => dispatch({ type: "TOGGLE_INSPECTOR" })}
       />
@@ -1911,6 +1996,8 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
               activeFilePath={ws.activeFilePath}
               experiments={ws.experiments}
               activeExperimentId={ws.activeExperimentId}
+              activeThemeId={ws.activeThemeId}
+              onApplyTheme={(themeId) => void handleSelectTheme(themeId)}
               onInvokePlugin={async (installId, method, params) => {
                 try {
                   const out = await apiClient.invokePlugin(installId, {
@@ -1919,7 +2006,9 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
                     projectId: activeProject?.id,
                     params,
                   });
-                  showToast("pass", `플러그인 ${method} 실행 완료.`);
+                  if (method !== "theme/getTokens") {
+                    showToast("pass", `플러그인 ${method} 실행 완료.`);
+                  }
                   return out;
                 } catch (err) {
                   handleApiError(err, `플러그인 실행 (${method}) 실패`);
@@ -1949,6 +2038,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
                   }
                   const list = await apiClient.listPlugins({ limit: 100 });
                   setInstalledPlugins(list.items);
+                  await refreshThemes();
                   if (action === "disable") {
                     dispatch({ type: "SET_NAV", nav: "plugins" });
                   }
@@ -2024,6 +2114,11 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
               projectDataClass={activeProject?.dataClass ?? "local-only"}
               scanReport={scanReport}
               ruleEvidence={ruleEvidence}
+              initialCategory={pluginsInitialCategory}
+              activeThemeId={ws.activeThemeId}
+              onApplyThemePlugin={(installId) =>
+                void handleSelectTheme(`plugin:${installId}`)
+              }
               onScanCatalogPlugin={async (pluginId) => {
                 try {
                   const rep = await apiClient.scanCatalogPlugin(pluginId);
@@ -2068,6 +2163,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
                   });
                   const list = await apiClient.listPlugins({ limit: 100 });
                   setInstalledPlugins(list.items);
+                  await refreshThemes();
                   showToast(
                     "pass",
                     `Installed ${res.plugin.name} locked to tree_sha256 ${treeSha256.slice(0, 12)}.`,
@@ -2087,6 +2183,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
                   }
                   const list = await apiClient.listPlugins({ limit: 100 });
                   setInstalledPlugins(list.items);
+                  await refreshThemes();
                   showToast(
                     "info",
                     `Appended plugin_event(${action}) for ${installId.slice(0, 10)}.`,
@@ -2312,6 +2409,10 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
           {ws.nav === "settings" && (
             <SettingsSecurityView
               theme={ws.theme}
+              themes={ws.themes}
+              activeThemeId={ws.activeThemeId}
+              themeWarnings={ws.themeWarnings}
+              initialTab={settingsInitialTab}
               secretsStatus={secretsStatus}
               runners={runners}
               environments={environments}
@@ -2320,6 +2421,11 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
               backupConfig={backupConfig}
               syncConfig={syncConfig}
               onSetTheme={(theme) => dispatch({ type: "SET_THEME", theme })}
+              onSelectTheme={(themeId) => void handleSelectTheme(themeId)}
+              onOpenThemePlugins={() => {
+                setPluginsInitialCategory("Appearance");
+                dispatch({ type: "SET_NAV", nav: "plugins" });
+              }}
               onSaveSecret={async (provider, value) => {
                 try {
                   await apiClient.setSecret(provider, value);
@@ -2665,7 +2771,10 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         auditCount={ws.auditCount}
         emergencyStopActive={ws.emergencyStopActive}
         onEmergencyStop={handleEmergencyStop}
-        onOpenAudit={() => dispatch({ type: "SET_NAV", nav: "settings" })}
+        onOpenAudit={() => {
+          setSettingsInitialTab("security");
+          dispatch({ type: "SET_NAV", nav: "settings" });
+        }}
       />
 
       {/* Command Palette (⌘K — Live History Search + INF-13 Layout Presets) */}

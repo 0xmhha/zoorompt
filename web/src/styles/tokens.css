@@ -54,7 +54,7 @@
   /* Chrome Proportions (DESIGN.md §4) */
   --topbar-height: 40px;
   --statusbar-height: 26px;
-  --rail-width-collapsed: 56px;
+  --rail-width-collapsed: 64px;
   --rail-width-expanded: 212px;
   --explorer-width: 232px;
   --inspector-width: 328px;
@@ -104,6 +104,16 @@
 
   --state-privacy-bg: #EFEDE8;
   --state-privacy-fg: #141416;
+
+  /* Semantic Nav Zones — 8 Restrained Editorial OKLCH Accents (Light) */
+  --zone-editor: oklch(0.49 0.14 265);
+  --zone-playground: oklch(0.57 0.14 68);
+  --zone-timeline: oklch(0.48 0.12 158);
+  --zone-playbook: oklch(0.50 0.13 300);
+  --zone-plugins: oklch(0.49 0.11 195);
+  --zone-publish: oklch(0.50 0.13 235);
+  --zone-tutorials: oklch(0.51 0.14 15);
+  --zone-settings: oklch(0.46 0.02 260);
 
   /* Context Ledger 9-Segment Desaturated Data Palette (F-47, Light) */
   --seg-harness-system: #64748B;
@@ -175,6 +185,16 @@
     --state-privacy-bg: #1A1A1F;
     --state-privacy-fg: #EDEDEF;
 
+    /* Semantic Nav Zones — 8 Restrained Editorial OKLCH Accents (Dark) */
+    --zone-editor: oklch(0.73 0.12 265);
+    --zone-playground: oklch(0.78 0.13 72);
+    --zone-timeline: oklch(0.73 0.12 155);
+    --zone-playbook: oklch(0.74 0.12 300);
+    --zone-plugins: oklch(0.73 0.11 195);
+    --zone-publish: oklch(0.74 0.12 235);
+    --zone-tutorials: oklch(0.74 0.13 16);
+    --zone-settings: oklch(0.70 0.02 260);
+
     /* Context Ledger 9-Segment Desaturated Data Palette (F-47, Dark) */
     --seg-harness-system: #7C8EA6;
     --seg-author-prompt: #6EA3F2;
@@ -244,6 +264,16 @@ html[data-theme="dark"] {
 
   --state-privacy-bg: #1A1A1F;
   --state-privacy-fg: #EDEDEF;
+
+  /* Semantic Nav Zones — 8 Restrained Editorial OKLCH Accents (Dark) */
+  --zone-editor: oklch(0.73 0.12 265);
+  --zone-playground: oklch(0.78 0.13 72);
+  --zone-timeline: oklch(0.73 0.12 155);
+  --zone-playbook: oklch(0.74 0.12 300);
+  --zone-plugins: oklch(0.73 0.11 195);
+  --zone-publish: oklch(0.74 0.12 235);
+  --zone-tutorials: oklch(0.74 0.13 16);
+  --zone-settings: oklch(0.70 0.02 260);
 
   --seg-harness-system: #7C8EA6;
   --seg-author-prompt: #6EA3F2;

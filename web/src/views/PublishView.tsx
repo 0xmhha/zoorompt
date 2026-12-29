@@ -214,7 +214,12 @@ export const PublishView: React.FC<PublishViewProps> = ({
       <div className="main-stage" data-testid="publish-view">
         <div className="stage-scroll">
           <div className="empty-state-box">
-            <h2 className="type-heading">Publish &amp; Live Client Check</h2>
+            <div className="row-inline">
+              <span className="badge-mono" data-zone="publish">
+                Publish
+              </span>
+              <h2 className="type-heading">Publish &amp; Live Client Check</h2>
+            </div>
             <p className="prose">
               Create a project and save at least one immutable version before
               packaging cross-vendor bundles or publishing a release.
@@ -229,6 +234,9 @@ export const PublishView: React.FC<PublishViewProps> = ({
     <div className="main-stage" data-testid="publish-view">
       <div className="stage-header">
         <div className="stage-header-group">
+          <span className="badge-mono" data-zone="publish">
+            Publish
+          </span>
           <h2 className="type-heading">
             Publish, Cross-Vendor Package &amp; Live Client Check
           </h2>
@@ -240,46 +248,85 @@ export const PublishView: React.FC<PublishViewProps> = ({
       </div>
 
       <div className="stage-scroll stack-md">
-        {/* F-42: Cross-Vendor Local Packager */}
+        {/* 1. Cross-Vendor Local Packager */}
         <section className="stack-sm">
           <h3 className="type-heading">
-            1. Cross-Vendor Local Packager (F-42)
+            1. 로컬 스킬·플러그인 패키징 (Cross-Vendor Packager)
           </h3>
           <p className="prose">
             Generates deterministic vendor-native bundle artifacts into a local
             output directory without network egress and records a local release.
           </p>
           <div className="row-inline">
-            <select
-              aria-label="Vendor bundle target"
-              className="select-control mono"
-              value={target}
-              onChange={(e) =>
-                setTarget(
-                  e.target.value as "claude-plugin" | "codex-skill" | "agy-plugin",
-                )
-              }
-            >
-              <option value="claude-plugin">claude-plugin (.claude-plugin)</option>
-              <option value="codex-skill">codex-skill (SKILL.md bundle)</option>
-              <option value="agy-plugin">agy-plugin (antigravity manifest)</option>
-            </select>
-            <input
-              type="text"
-              className="input-control mono"
-              aria-label="Semantic version"
-              placeholder="1.0.0"
-              value={pkgSemVer}
-              onChange={(e) => setPkgSemVer(e.target.value)}
-            />
-            <input
-              type="text"
-              className="input-control mono"
-              aria-label="Optional local output directory"
-              placeholder="Output dir (optional; defaults to dataDir/exports)"
-              value={pkgOutDir}
-              onChange={(e) => setPkgOutDir(e.target.value)}
-            />
+            <div className="field-group stack-xs minw-0">
+              <label
+                htmlFor="publish-target-format"
+                className="field-label type-micro muted"
+              >
+                패키지 포맷 (Target Format)
+              </label>
+              <select
+                id="publish-target-format"
+                aria-label="Vendor bundle target"
+                className="select-control mono"
+                value={target}
+                onChange={(e) =>
+                  setTarget(
+                    e.target.value as
+                      | "claude-plugin"
+                      | "codex-skill"
+                      | "agy-plugin",
+                  )
+                }
+              >
+                <option value="claude-plugin">
+                  claude-plugin (.claude-plugin)
+                </option>
+                <option value="codex-skill">
+                  codex-skill (SKILL.md bundle)
+                </option>
+                <option value="agy-plugin">
+                  agy-plugin (antigravity manifest)
+                </option>
+              </select>
+            </div>
+
+            <div className="field-group stack-xs minw-0">
+              <label
+                htmlFor="publish-semver"
+                className="field-label type-micro muted"
+              >
+                배포 버전 (SemVer)
+              </label>
+              <input
+                id="publish-semver"
+                type="text"
+                className="input-control mono"
+                aria-label="Semantic version"
+                placeholder="1.0.0"
+                value={pkgSemVer}
+                onChange={(e) => setPkgSemVer(e.target.value)}
+              />
+            </div>
+
+            <div className="field-group stack-xs minw-0">
+              <label
+                htmlFor="publish-out-dir"
+                className="field-label type-micro muted"
+              >
+                출력 디렉터리 (선택)
+              </label>
+              <input
+                id="publish-out-dir"
+                type="text"
+                className="input-control mono"
+                aria-label="Optional local output directory"
+                placeholder="Output dir (optional; defaults to dataDir/exports)"
+                value={pkgOutDir}
+                onChange={(e) => setPkgOutDir(e.target.value)}
+              />
+            </div>
+
             <button
               type="button"
               className="btn btn-primary"
@@ -328,13 +375,13 @@ export const PublishView: React.FC<PublishViewProps> = ({
           )}
         </section>
 
-        {/* F-43: Shareable-Only GitHub PR / Tag / Release */}
+        {/* 2. Shareable-Only GitHub PR / Tag / Release */}
         <section className="hairline-row stack-sm">
           <div className="row-between">
             <h3 className="type-heading">
-              2. GitHub PR / Tag / Release (F-43 · shareable only)
+              2. GitHub PR · 태그 · 릴리스 배포 (shareable 전용)
             </h3>
-            <span className="mono type-micro muted">D-14 egress barrier</span>
+            <span className="mono type-micro muted">보안 송출 게이트 검증됨</span>
           </div>
 
           {!isShareable ? (
@@ -348,7 +395,7 @@ export const PublishView: React.FC<PublishViewProps> = ({
           ) : (
             <div className="banner-notice pass">
               Verified <span className="mono">shareable</span> provenance. Ready
-              for author-approved GitHub publish with C-2 Verified Release Stamp.
+              for author-approved GitHub publish with Verified Release Stamp.
             </div>
           )}
 
@@ -356,77 +403,141 @@ export const PublishView: React.FC<PublishViewProps> = ({
             className="stack-sm"
             onSubmit={(e) => void handlePublishGitHubSubmit(e)}
           >
-            <div className="row-inline">
-              <input
-                type="text"
-                className="input-control mono"
-                aria-label="GitHub repository owner/repo"
-                placeholder="owner/repo (e.g. myorg/prompt-skills)"
-                value={ownerRepo}
-                onChange={(e) => setOwnerRepo(e.target.value)}
-              />
-              <select
-                aria-label="GitHub publish mode"
-                className="select-control mono"
-                value={ghMode}
-                onChange={(e) =>
-                  setGhMode(e.target.value as "pr" | "tag" | "release")
-                }
-              >
-                <option value="pr">Pull Request (pr)</option>
-                <option value="tag">Signed Git Tag (tag)</option>
-                <option value="release">GitHub Release (release)</option>
-              </select>
+            <div className="split-2">
+              <div className="field-group stack-xs minw-0">
+                <label
+                  htmlFor="publish-gh-repo"
+                  className="field-label type-micro muted"
+                >
+                  GitHub 저장소 (owner/repo)
+                </label>
+                <input
+                  id="publish-gh-repo"
+                  type="text"
+                  className="input-control mono"
+                  aria-label="GitHub repository owner/repo"
+                  placeholder="owner/repo (e.g. myorg/prompt-skills)"
+                  value={ownerRepo}
+                  onChange={(e) => setOwnerRepo(e.target.value)}
+                />
+              </div>
+
+              <div className="field-group stack-xs minw-0">
+                <label
+                  htmlFor="publish-gh-mode"
+                  className="field-label type-micro muted"
+                >
+                  배포 방식 (Release Mode)
+                </label>
+                <select
+                  id="publish-gh-mode"
+                  aria-label="GitHub publish mode"
+                  className="select-control mono"
+                  value={ghMode}
+                  onChange={(e) =>
+                    setGhMode(e.target.value as "pr" | "tag" | "release")
+                  }
+                >
+                  <option value="pr">Pull Request (pr)</option>
+                  <option value="tag">Signed Git Tag (tag)</option>
+                  <option value="release">GitHub Release (release)</option>
+                </select>
+              </div>
             </div>
 
             <div className="row-inline">
               {ghMode === "pr" ? (
                 <>
-                  <input
-                    type="text"
-                    className="input-control mono"
-                    aria-label="PR branch"
-                    placeholder="branch (e.g. release/v1.0.0)"
-                    value={ghBranch}
-                    onChange={(e) => setGhBranch(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    className="input-control mono"
-                    aria-label="Base branch"
-                    placeholder="baseBranch (default: main)"
-                    value={ghBaseBranch}
-                    onChange={(e) => setGhBaseBranch(e.target.value)}
-                  />
+                  <div className="field-group stack-xs minw-0">
+                    <label
+                      htmlFor="publish-gh-ref"
+                      className="field-label type-micro muted"
+                    >
+                      브랜치 / 태그 이름 (Ref)
+                    </label>
+                    <input
+                      id="publish-gh-ref"
+                      type="text"
+                      className="input-control mono"
+                      aria-label="PR branch"
+                      placeholder="branch (e.g. release/v1.0.0)"
+                      value={ghBranch}
+                      onChange={(e) => setGhBranch(e.target.value)}
+                    />
+                  </div>
+                  <div className="field-group stack-xs minw-0">
+                    <label
+                      htmlFor="publish-gh-base"
+                      className="field-label type-micro muted"
+                    >
+                      대상 브랜치 (Base Branch)
+                    </label>
+                    <input
+                      id="publish-gh-base"
+                      type="text"
+                      className="input-control mono"
+                      aria-label="Base branch"
+                      placeholder="baseBranch (default: main)"
+                      value={ghBaseBranch}
+                      onChange={(e) => setGhBaseBranch(e.target.value)}
+                    />
+                  </div>
                 </>
               ) : (
                 <>
-                  <input
-                    type="text"
-                    className="input-control mono"
-                    aria-label="Tag name"
-                    placeholder="tagName (e.g. v1.0.0)"
-                    value={ghTagName}
-                    onChange={(e) => setGhTagName(e.target.value)}
-                  />
-                  <input
-                    type="text"
-                    className="input-control mono"
-                    aria-label="Commit SHA"
-                    placeholder="40-hex commitSha"
-                    value={ghCommitSha}
-                    onChange={(e) => setGhCommitSha(e.target.value)}
-                  />
+                  <div className="field-group stack-xs minw-0">
+                    <label
+                      htmlFor="publish-gh-ref"
+                      className="field-label type-micro muted"
+                    >
+                      브랜치 / 태그 이름 (Ref)
+                    </label>
+                    <input
+                      id="publish-gh-ref"
+                      type="text"
+                      className="input-control mono"
+                      aria-label="Tag name"
+                      placeholder="tagName (e.g. v1.0.0)"
+                      value={ghTagName}
+                      onChange={(e) => setGhTagName(e.target.value)}
+                    />
+                  </div>
+                  <div className="field-group stack-xs minw-0">
+                    <label
+                      htmlFor="publish-gh-commit"
+                      className="field-label type-micro muted"
+                    >
+                      대상 커밋 SHA (Commit SHA)
+                    </label>
+                    <input
+                      id="publish-gh-commit"
+                      type="text"
+                      className="input-control mono"
+                      aria-label="Commit SHA"
+                      placeholder="40-hex commitSha"
+                      value={ghCommitSha}
+                      onChange={(e) => setGhCommitSha(e.target.value)}
+                    />
+                  </div>
                 </>
               )}
-              <input
-                type="text"
-                className="input-control"
-                aria-label="PR or Release title"
-                placeholder="Title (optional)"
-                value={ghTitle}
-                onChange={(e) => setGhTitle(e.target.value)}
-              />
+              <div className="field-group stack-xs minw-0">
+                <label
+                  htmlFor="publish-gh-title"
+                  className="field-label type-micro muted"
+                >
+                  PR / 릴리스 제목 (선택)
+                </label>
+                <input
+                  id="publish-gh-title"
+                  type="text"
+                  className="input-control"
+                  aria-label="PR or Release title"
+                  placeholder="Title (optional)"
+                  value={ghTitle}
+                  onChange={(e) => setGhTitle(e.target.value)}
+                />
+              </div>
             </div>
 
             {experiments.length > 0 && (
@@ -437,9 +548,15 @@ export const PublishView: React.FC<PublishViewProps> = ({
                 <div className="row-inline">
                   {experiments.map((ex) => {
                     const checked = citedExpIds.includes(ex.id);
+                    const checkboxId = `publish-cite-exp-${ex.id}`;
                     return (
-                      <label key={ex.id} className="row-inline type-micro mono">
+                      <label
+                        key={ex.id}
+                        htmlFor={checkboxId}
+                        className="row-inline type-micro mono"
+                      >
                         <input
+                          id={checkboxId}
                           type="checkbox"
                           checked={checked}
                           onChange={(e) =>
@@ -470,10 +587,10 @@ export const PublishView: React.FC<PublishViewProps> = ({
           </form>
         </section>
 
-        {/* F-44: Live Client Read-Only Check, Plan Preview & Opt-In Install */}
+        {/* 3. Live Client Read-Only Check, Plan Preview & Opt-In Install */}
         <section className="hairline-row stack-sm">
           <h3 className="type-heading">
-            3. Live Client Read-Only Check, Plan Preview &amp; Opt-In Install (F-44)
+            3. 로컬 AI 클라이언트 점검 및 선택 설치 (Live Client Install)
           </h3>
           <p className="prose">
             Inspects live agent client directories read-only without touching
@@ -482,28 +599,48 @@ export const PublishView: React.FC<PublishViewProps> = ({
           </p>
 
           <div className="row-inline">
-            <select
-              aria-label="Target live client"
-              className="select-control mono"
-              value={liveClient}
-              onChange={(e) => {
-                setLiveClient(e.target.value as "claude" | "codex" | "agy");
-                setLiveStatus(null);
-                setLivePlan(null);
-              }}
-            >
-              <option value="claude">Claude Code CLI (claude)</option>
-              <option value="codex">Codex CLI (codex)</option>
-              <option value="agy">Antigravity Client (agy)</option>
-            </select>
-            <input
-              type="text"
-              className="input-control mono"
-              aria-label="Live client target directory"
-              placeholder="Target dir (e.g. ~/.claude/plugins/my-skill)"
-              value={liveTargetDir}
-              onChange={(e) => setLiveTargetDir(e.target.value)}
-            />
+            <div className="field-group stack-xs minw-0">
+              <label
+                htmlFor="publish-live-client"
+                className="field-label type-micro muted"
+              >
+                대상 AI 클라이언트
+              </label>
+              <select
+                id="publish-live-client"
+                aria-label="Target live client"
+                className="select-control mono"
+                value={liveClient}
+                onChange={(e) => {
+                  setLiveClient(e.target.value as "claude" | "codex" | "agy");
+                  setLiveStatus(null);
+                  setLivePlan(null);
+                }}
+              >
+                <option value="claude">Claude Code CLI (claude)</option>
+                <option value="codex">Codex CLI (codex)</option>
+                <option value="agy">Antigravity Client (agy)</option>
+              </select>
+            </div>
+
+            <div className="field-group stack-xs minw-0">
+              <label
+                htmlFor="publish-live-target-dir"
+                className="field-label type-micro muted"
+              >
+                설치 대상 경로 (Target Dir)
+              </label>
+              <input
+                id="publish-live-target-dir"
+                type="text"
+                className="input-control mono"
+                aria-label="Live client target directory"
+                placeholder="Target dir (e.g. ~/.claude/plugins/my-skill)"
+                value={liveTargetDir}
+                onChange={(e) => setLiveTargetDir(e.target.value)}
+              />
+            </div>
+
             <button
               type="button"
               className="btn btn-sm"
@@ -551,30 +688,60 @@ export const PublishView: React.FC<PublishViewProps> = ({
 
           {/* Step 3b: Plan Preview before Opt-In Install */}
           <div className="row-inline">
-            <input
-              type="text"
-              className="input-control mono"
-              aria-label="Packaged bundle directory"
-              placeholder="packageDir (from Build Local Bundle)"
-              value={livePackageDir}
-              onChange={(e) => setLivePackageDir(e.target.value)}
-            />
-            <input
-              type="text"
-              className="input-control mono"
-              aria-label="Optional backup directory"
-              placeholder="backupDir (optional)"
-              value={liveBackupDir}
-              onChange={(e) => setLiveBackupDir(e.target.value)}
-            />
-            <input
-              type="text"
-              className="input-control mono"
-              aria-label="Release ID"
-              placeholder="releaseId (auto-filled after package)"
-              value={resolvedReleaseId}
-              onChange={(e) => setLiveReleaseId(e.target.value)}
-            />
+            <div className="field-group stack-xs minw-0">
+              <label
+                htmlFor="publish-live-package-dir"
+                className="field-label type-micro muted"
+              >
+                패키지 번들 경로 (Package Dir)
+              </label>
+              <input
+                id="publish-live-package-dir"
+                type="text"
+                className="input-control mono"
+                aria-label="Packaged bundle directory"
+                placeholder="packageDir (from Build Local Bundle)"
+                value={livePackageDir}
+                onChange={(e) => setLivePackageDir(e.target.value)}
+              />
+            </div>
+
+            <div className="field-group stack-xs minw-0">
+              <label
+                htmlFor="publish-live-backup-dir"
+                className="field-label type-micro muted"
+              >
+                백업 경로 (선택)
+              </label>
+              <input
+                id="publish-live-backup-dir"
+                type="text"
+                className="input-control mono"
+                aria-label="Optional backup directory"
+                placeholder="backupDir (optional)"
+                value={liveBackupDir}
+                onChange={(e) => setLiveBackupDir(e.target.value)}
+              />
+            </div>
+
+            <div className="field-group stack-xs minw-0">
+              <label
+                htmlFor="publish-live-release-id"
+                className="field-label type-micro muted"
+              >
+                릴리스 ID (Release ID)
+              </label>
+              <input
+                id="publish-live-release-id"
+                type="text"
+                className="input-control mono"
+                aria-label="Release ID"
+                placeholder="releaseId (auto-filled after package)"
+                value={resolvedReleaseId}
+                onChange={(e) => setLiveReleaseId(e.target.value)}
+              />
+            </div>
+
             <button
               type="button"
               className="btn btn-sm"
@@ -601,8 +768,12 @@ export const PublishView: React.FC<PublishViewProps> = ({
                 {`# Install Command\n${livePlan.installCommand}\n\n# Undo Command (recorded in deployment_smoke_test)\n${livePlan.undoCommand}`}
               </pre>
               <div className="row-inline">
-                <label className="row-inline type-micro">
+                <label
+                  htmlFor="publish-confirm-live-cmd"
+                  className="row-inline type-micro"
+                >
                   <input
+                    id="publish-confirm-live-cmd"
                     type="checkbox"
                     checked={confirmLiveCmd}
                     onChange={(e) => setConfirmLiveCmd(e.target.checked)}

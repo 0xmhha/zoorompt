@@ -31,6 +31,7 @@ var (
 		"storage":      {},
 		"redactor":     {},
 		"tutorialPack": {},
+		"theme":        {},
 	}
 
 	validEventNames = map[string]struct{}{
@@ -458,6 +459,55 @@ func ScanPluginSource(sourceDir, gitURL, homeDir string) (ScanReport, error) {
 			Line:     0,
 			Message:  "storage plugins MUST NOT list plaintext local-only in dataClasses (D-10b, D-10e)",
 		})
+	}
+
+	// 5. theme plugins are strictly zero-privilege pure token providers (F-50, RT-10).
+	if hasExt["theme"] {
+		if manifest.Permissions.Network.Allowed {
+			report.Findings = append(report.Findings, ScanFinding{
+				Severity: "block",
+				Rule:     "theme_forbids_network",
+				File:     "zoorompt-plugin.json",
+				Line:     0,
+				Message:  "theme plugins MUST declare network.allowed=false (F-50, RT-10)",
+			})
+		}
+		if manifest.Permissions.LLMCalls.Allowed {
+			report.Findings = append(report.Findings, ScanFinding{
+				Severity: "block",
+				Rule:     "theme_forbids_llm",
+				File:     "zoorompt-plugin.json",
+				Line:     0,
+				Message:  "theme plugins MUST declare llmCalls.allowed=false (F-50, RT-10)",
+			})
+		}
+		if len(manifest.Permissions.Files.Read) > 0 || len(manifest.Permissions.Files.Write) > 0 {
+			report.Findings = append(report.Findings, ScanFinding{
+				Severity: "block",
+				Rule:     "theme_forbids_files",
+				File:     "zoorompt-plugin.json",
+				Line:     0,
+				Message:  "theme plugins MUST declare empty files.read and files.write (F-50, RT-10)",
+			})
+		}
+		if len(manifest.Permissions.Events) > 0 {
+			report.Findings = append(report.Findings, ScanFinding{
+				Severity: "block",
+				Rule:     "theme_forbids_events",
+				File:     "zoorompt-plugin.json",
+				Line:     0,
+				Message:  "theme plugins MUST NOT subscribe to workbench events (F-50, RT-10)",
+			})
+		}
+		if hasClass[string(store.ClassLocalOnly)] {
+			report.Findings = append(report.Findings, ScanFinding{
+				Severity: "block",
+				Rule:     "theme_forbids_local_only",
+				File:     "zoorompt-plugin.json",
+				Line:     0,
+				Message:  "theme plugins MUST NOT list local-only in dataClasses (F-50, RT-10)",
+			})
+		}
 	}
 
 	// --- Entrypoint & runtimeCheck validation (B-08, RT-08) ---

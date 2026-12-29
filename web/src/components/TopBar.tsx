@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
   DataClass,
   ProjectDTO,
   RecommendedModelDTO,
   RunnerDetailDTO,
   RunnerInfoDTO,
+  ThemePackDTO,
 } from "../api/schemas";
 import type {
   EffortLevel,
@@ -15,7 +16,14 @@ import type {
 } from "../state/workspaceReducer";
 import { BrandLockup } from "./BrandMark";
 import { HelpTip } from "./HelpTip";
-import { IconAgent, IconLock, IconSearch, IconTheme } from "./Icons";
+import {
+  IconAgent,
+  IconLock,
+  IconPalette,
+  IconSearch,
+  IconTheme,
+  ThemeSwatches,
+} from "./Icons";
 
 export interface TopBarProps {
   projects: ProjectDTO[];
@@ -31,6 +39,8 @@ export interface TopBarProps {
   spentUsd: number;
   costCap: number;
   theme: ThemeMode;
+  themes?: ThemePackDTO[];
+  activeThemeId?: string;
   offlineMode: boolean;
   explorerOpen: boolean;
   inspectorOpen: boolean;
@@ -47,6 +57,8 @@ export interface TopBarProps {
   onApplyLayoutPreset: (preset: LayoutPreset) => void;
   onOpenCommandPalette: () => void;
   onCycleTheme: () => void;
+  onSelectTheme?: (themeId: string) => void;
+  onOpenThemeGallery?: () => void;
   onToggleExplorer: () => void;
   onToggleInspector: () => void;
 }
@@ -164,6 +176,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   spentUsd,
   costCap,
   theme,
+  themes = [],
+  activeThemeId = "builtin:archival-stone",
   offlineMode,
   explorerOpen,
   inspectorOpen,
@@ -175,10 +189,55 @@ export const TopBar: React.FC<TopBarProps> = ({
   onApplyLayoutPreset,
   onOpenCommandPalette,
   onCycleTheme,
+  onSelectTheme,
+  onOpenThemeGallery,
   onToggleExplorer,
   onToggleInspector,
 }) => {
   const [customModelMode, setCustomModelMode] = useState(false);
+  const [themeMenuOpen, setThemeMenuOpen] = useState(false);
+  const themePickerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!themeMenuOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setThemeMenuOpen(false);
+      }
+    };
+    const handleMouseDown = (e: MouseEvent) => {
+      if (
+        themePickerRef.current &&
+        e.target instanceof Node &&
+        !themePickerRef.current.contains(e.target)
+      ) {
+        setThemeMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("mousedown", handleMouseDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("mousedown", handleMouseDown);
+    };
+  }, [themeMenuOpen]);
+
+  const builtinThemes = useMemo(
+    () => themes.filter((t) => t.source === "builtin"),
+    [themes],
+  );
+  const pluginThemes = useMemo(
+    () => themes.filter((t) => t.source === "plugin"),
+    [themes],
+  );
+  const activeTheme = useMemo(
+    () => themes.find((t) => t.id === activeThemeId) ?? themes[0] ?? null,
+    [themes, activeThemeId],
+  );
+  const activePreviewSwatches =
+    activeTheme && activeTheme.previewSwatches.length > 0
+      ? activeTheme.previewSwatches.slice(0, 3)
+      : ["#F7F6F3", "#FFFFFF", "#141416"];
 
   const dc: DataClass = activeProject?.dataClass ?? "local-only";
 
@@ -584,6 +643,146 @@ export const TopBar: React.FC<TopBarProps> = ({
           <IconTheme size={14} />
           <span className="mono type-micro">{theme}</span>
         </button>
+
+        <div className="theme-picker-wrap" ref={themePickerRef}>
+          <button
+            type="button"
+            className={`icon-btn theme-picker-btn${themeMenuOpen ? " active" : ""}`}
+            aria-label="테마 선택 (Theme Picker)"
+            aria-expanded={themeMenuOpen}
+            aria-haspopup="menu"
+            data-testid="topbar-theme-picker-btn"
+            title={
+              activeTheme
+                ? `테마 선택 — 현재: ${activeTheme.name}`
+                : "테마 선택 (Theme Picker)"
+            }
+            onClick={() => setThemeMenuOpen((prev) => !prev)}
+          >
+            <IconPalette size={14} />
+            <ThemeSwatches
+              swatches={activePreviewSwatches}
+              size={9}
+              label={
+                activeTheme
+                  ? `${activeTheme.name} 색상 팔레트`
+                  : "현재 테마 색상 팔레트"
+              }
+            />
+          </button>
+
+          {themeMenuOpen && (
+            <div
+              className="theme-popover"
+              role="menu"
+              aria-label="워크벤치 테마 선택"
+              data-testid="topbar-theme-popover"
+            >
+              <div className="theme-popover-section">
+                <div className="theme-popover-section-title">
+                  기본 테마 (Built-in Themes)
+                </div>
+                {builtinThemes.length > 0 ? (
+                  builtinThemes.map((t) => {
+                    const isSelected = t.id === activeThemeId;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isSelected}
+                        className={`theme-popover-item${isSelected ? " active" : ""}`}
+                        onClick={() => {
+                          onSelectTheme?.(t.id);
+                          setThemeMenuOpen(false);
+                        }}
+                      >
+                        <span className="theme-popover-item-name">
+                          <span>{t.name}</span>
+                          {isSelected && (
+                            <span
+                              className="theme-popover-check"
+                              aria-label="활성 테마"
+                            >
+                              ✓
+                            </span>
+                          )}
+                        </span>
+                        <ThemeSwatches
+                          swatches={t.previewSwatches}
+                          size={11}
+                          label={`${t.name} 색상 스와치`}
+                        />
+                      </button>
+                    );
+                  })
+                ) : (
+                  <p className="theme-popover-hint type-micro muted">
+                    기본 테마 목록을 불러오는 중입니다.
+                  </p>
+                )}
+              </div>
+
+              <div className="theme-popover-section">
+                <div className="theme-popover-section-title">
+                  설치된 테마 플러그인 (Installed Theme Plugins)
+                </div>
+                {pluginThemes.length > 0 ? (
+                  pluginThemes.map((t) => {
+                    const isSelected = t.id === activeThemeId;
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={isSelected}
+                        className={`theme-popover-item${isSelected ? " active" : ""}`}
+                        onClick={() => {
+                          onSelectTheme?.(t.id);
+                          setThemeMenuOpen(false);
+                        }}
+                      >
+                        <span className="theme-popover-item-name">
+                          <span>{t.name}</span>
+                          {isSelected && (
+                            <span
+                              className="theme-popover-check"
+                              aria-label="활성 테마"
+                            >
+                              ✓
+                            </span>
+                          )}
+                        </span>
+                        <ThemeSwatches
+                          swatches={t.previewSwatches}
+                          size={11}
+                          label={`${t.name} 색상 스와치`}
+                        />
+                      </button>
+                    );
+                  })
+                ) : (
+                  <p className="theme-popover-hint type-micro muted">
+                    플러그인 카탈로그에서 테마 추가 가능
+                  </p>
+                )}
+              </div>
+
+              <div className="theme-popover-footer">
+                <button
+                  type="button"
+                  className="theme-popover-gallery-btn"
+                  onClick={() => {
+                    setThemeMenuOpen(false);
+                    onOpenThemeGallery?.();
+                  }}
+                >
+                  <span>외관 &amp; 테마 설정 열기 →</span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </header>
   );

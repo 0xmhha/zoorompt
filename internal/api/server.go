@@ -139,6 +139,7 @@ type Server struct {
 	cfgMu     sync.RWMutex
 	backupCfg *BackupConfigDTO
 	syncCfg   *SyncConfigDTO
+	themeCfg  *persistedThemeConfig
 }
 
 // NewServer constructs a configured local API server (call Start to bind 127.0.0.1:0).
@@ -523,6 +524,14 @@ func (s *Server) loadPersistedConfigs() {
 			s.cfgMu.Unlock()
 		}
 	}
+	if raw, err := os.ReadFile(filepath.Join(s.deps.DataDir, "theme_config.json")); err == nil {
+		var cfg persistedThemeConfig
+		if json.Unmarshal(raw, &cfg) == nil && strings.TrimSpace(cfg.ActiveThemeID) != "" {
+			s.cfgMu.Lock()
+			s.themeCfg = &cfg
+			s.cfgMu.Unlock()
+		}
+	}
 }
 
 func (s *Server) loadBackupConfig() BackupConfigDTO {
@@ -717,6 +726,11 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/plugins/{installId}/reenable", s.handleReenablePlugin)
 	mux.HandleFunc("POST /api/plugins/{installId}/revoke", s.handleRevokePlugin)
 	mux.HandleFunc("POST /api/plugins/{installId}/invoke", s.handleInvokePlugin)
+
+	// --- Pluggable Theme System (F-50) ---
+	mux.HandleFunc("GET /api/themes", s.handleListThemes)
+	mux.HandleFunc("GET /api/themes/active", s.handleGetActiveTheme)
+	mux.HandleFunc("PUT /api/themes/active", s.handleSetActiveTheme)
 
 	mux.HandleFunc("GET /api/projects/{projectId}/releases", s.handleListReleases)
 	mux.HandleFunc("POST /api/publish/package", s.handlePublishPackage)

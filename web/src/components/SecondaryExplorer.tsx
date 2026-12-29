@@ -270,7 +270,9 @@ export const SecondaryExplorer: React.FC<SecondaryExplorerProps> = ({
             {/* Sentence & Change-Unit History Search (F-24) */}
             <section className="explorer-section">
               <div className="explorer-section-head">
-                <span>Sentence History (F-24)</span>
+                <span title="Sentence & Word Change History">
+                  문장·단어 변경 이력
+                </span>
                 <span className="mono">{historyItems.length}</span>
               </div>
               <form
