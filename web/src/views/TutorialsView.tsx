@@ -14,18 +14,21 @@ import {
   defaultHighlightStyle,
   syntaxHighlighting,
 } from "@codemirror/language";
+import type { ZooromptClient } from "../api/client";
 import type {
   DataClass,
   StepCheckResultDTO,
   WorkshopDTO,
   WorkshopStepDTO,
 } from "../api/schemas";
+import { AcademyHubPanel } from "../components/AcademyHubPanel";
 import { HelpTip } from "../components/HelpTip";
-import { IconHelp, IconSparkles } from "../components/Icons";
+import { IconAcademy, IconHelp, IconSparkles } from "../components/Icons";
 import type { NavDestination } from "../state/workspaceReducer";
 import { getCodeMirrorCSPExtensions } from "../utils/cspNonce";
 
 export interface TutorialsViewProps {
+  client?: ZooromptClient;
   workshops: WorkshopDTO[];
   projectDataClass: DataClass;
   activeExperimentId: string | null;
@@ -538,6 +541,7 @@ export function renderSafeMarkdown(content: string): React.ReactNode {
 }
 
 export const TutorialsView: React.FC<TutorialsViewProps> = ({
+  client,
   workshops,
   projectDataClass,
   activeExperimentId,
@@ -546,6 +550,9 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
   onCheckStep,
   onExportExperimentStep,
 }) => {
+  const [tutorialsMode, setTutorialsMode] = useState<"workshops" | "academy">(
+    "workshops",
+  );
   const sortedWorkshops = useMemo(
     () => sortWorkshopsAscending(workshops),
     [workshops],
@@ -669,7 +676,7 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
   // Mount real CodeMirror 6 editor with CSP style nonce (N-03) and preloaded starter prompt
   useEffect(() => {
     const container = editorHostRef.current;
-    if (!container || !currentStep) return;
+    if (tutorialsMode !== "workshops" || !container || !currentStep) return;
 
     const state = EditorState.create({
       doc: currentStep.starterPrompt,
@@ -698,6 +705,7 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
       editorViewRef.current = null;
     };
   }, [
+    tutorialsMode,
     activeWorkshop?.workshopId,
     currentStep?.stepId,
     currentStep?.starterPrompt,
@@ -707,7 +715,14 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
   // Mount real CodeMirror 6 MergeView for Verified Answer Diff with CSP style nonce (N-03)
   useEffect(() => {
     const container = mergeHostRef.current;
-    if (!container || !showAnswerDiff || !currentStep) return;
+    if (
+      tutorialsMode !== "workshops" ||
+      !container ||
+      !showAnswerDiff ||
+      !currentStep
+    ) {
+      return;
+    }
 
     const commonExtensions = [
       ...getCodeMirrorCSPExtensions(),
@@ -737,7 +752,7 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
       mv.destroy();
       mergeViewRef.current = null;
     };
-  }, [showAnswerDiff, starterDraft, currentStep]);
+  }, [tutorialsMode, showAnswerDiff, starterDraft, currentStep]);
 
   const getEffectiveStepStatus = (
     workshopId: string,
@@ -843,6 +858,38 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
             <span>{tourOpen ? "화면 투어 닫기" : "6단계 화면 투어"}</span>
           </button>
         </div>
+      </div>
+
+      {/* Top-Level Tutorials Mode Tabs (Workshops vs F-57 AI Client Academies) */}
+      <div
+        className="tutorials-mode-tabs"
+        role="tablist"
+        aria-label="Tutorials 학습 모드 전환"
+        data-testid="tutorials-mode-tabs"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tutorialsMode === "workshops"}
+          className={`filter-chip${tutorialsMode === "workshops" ? " active" : ""}`}
+          onClick={() => setTutorialsMode("workshops")}
+          data-testid="tutorials-tab-workshops"
+        >
+          <span>인터랙티브 워크숍 (Workshops)</span>
+          <span className="badge-mono">{sortedWorkshops.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tutorialsMode === "academy"}
+          className={`filter-chip${tutorialsMode === "academy" ? " active" : ""}`}
+          onClick={() => setTutorialsMode("academy")}
+          data-testid="tutorials-tab-academy"
+        >
+          <IconAcademy size={14} />
+          <span>AI Client Academies (Anthropic · OpenAI · Google)</span>
+          <span className="badge-mono pass">3사 공식 · 9개 모듈</span>
+        </button>
       </div>
 
       {/* Guided Onboarding UI Tour Overlay (F-46) */}
@@ -964,6 +1011,14 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
           </section>
         )}
 
+        {/* AI Client Academy Hub (F-57) */}
+        {tutorialsMode === "academy" ? (
+          <AcademyHubPanel
+            client={client}
+            renderLessonMarkdown={renderSafeMarkdown}
+          />
+        ) : (
+          <>
         {/* Built-in & Imported Workshop Visual Selector Cards */}
         <section className="stack-sm">
           <div className="row-between">
@@ -1469,40 +1524,53 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
           </div>
         </section>
 
-        {/* Collapsible Education Hub Horizon Preview: AI Client Academies & Prompt Level Test */}
+        {/* Collapsible Education Hub: Live AI Client Academies & Prompt Level Test (F-58) Preview */}
         <details
           className="details-disclosure card-subtle academy-roadmap-box"
           data-testid="academy-roadmap-box"
         >
           <summary className="details-summary">
             <span className="row-inline">
+              <IconAcademy size={15} />
               <strong>
-                Education Hub 확장 프리뷰 · AI Client Academies &amp; Prompt Level Test
+                Education Hub · AI Client Academies (LIVE) &amp; Prompt Level Test (F-58)
               </strong>
             </span>
-            <span className="badge-mono">Roadmap Preview</span>
+            <span className="badge-mono pass">Academies Live</span>
           </summary>
           <div className="details-body split-2">
             <article className="glossary-card">
               <div className="row-between">
-                <span className="badge-mono">Official Tracks</span>
+                <span className="badge-mono pass">LIVE · $0 Keyless</span>
                 <span className="type-micro mono muted">
-                  Anthropic · OpenAI · Google
+                  Anthropic · OpenAI · Google (9 Modules)
                 </span>
               </div>
               <strong className="type-heading">
-                AI Client Academies (Anthropic · OpenAI · Google 공식 아카데미 실습 연동)
+                AI Client Academies (Anthropic · OpenAI · Google 공식 아카데미 실습)
               </strong>
               <p className="type-micro secondary">
-                각 벤더의 공식 프롬프트 엔지니어링·에이전트 스킬 아카데미 커리큘럼을
-                zoorompt 격리 실습 슬롯과 연동해, 이론 문서를 읽는 데 그치지 않고
-                실제 모델 러너와 결정론적 채점기로 직접 손으로 풀며 체득합니다.
+                Anthropic, OpenAI, Google 3사의 공식 프롬프트 엔지니어링·에이전트
+                스킬 아카데미 9개 모듈을 API 키 없이 $0 로컬 결정론적 채점기로
+                직접 풀며 체득합니다. 모든 모듈에는 F-16 공식 출처 링크와 SHA-256
+                인용 해시가 고정되어 있습니다.
               </p>
+              <div className="row-inline">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => setTutorialsMode("academy")}
+                  data-testid="roadmap-open-academy-btn"
+                >
+                  <IconAcademy size={13} />
+                  <span>AI Client Academies 열기 →</span>
+                </button>
+              </div>
             </article>
 
             <article className="glossary-card">
               <div className="row-between">
-                <span className="badge-mono">Skill Challenge</span>
+                <span className="badge-mono">F-58 Preview</span>
                 <span className="type-micro mono muted">
                   Tiered Evaluation
                 </span>
@@ -1513,11 +1581,14 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
               <p className="type-micro secondary">
                 주어진 엣지 케이스 세트·출력 스키마·토큰 예산·보안 제약 조건을
                 모두 통과하는 프롬프트와 SKILL.md를 제한 조건 내에 설계하고,
-                다회차 통과율 및 정적 진단을 기반으로 레벨을 검증합니다.
+                다회차 통과율 및 정적 진단을 기반으로 레벨을 검증하는 다음
+                마일스톤입니다.
               </p>
             </article>
           </div>
         </details>
+          </>
+        )}
       </div>
     </div>
   );

@@ -732,6 +732,24 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/themes/active", s.handleGetActiveTheme)
 	mux.HandleFunc("PUT /api/themes/active", s.handleSetActiveTheme)
 
+	// --- Structural Placement & Positional Impact Debugger (F-51) ---
+	mux.HandleFunc("POST /api/projects/{projectId}/placement/analyze-blocks", s.handleAnalyzePlacementBlocks)
+	mux.HandleFunc("POST /api/projects/{projectId}/placement/preview-variants", s.handlePreviewPlacementVariants)
+	mux.HandleFunc("POST /api/projects/{projectId}/placement/sweeps", s.handleRunPlacementSweep)
+	mux.HandleFunc("GET /api/projects/{projectId}/placement/sweeps", s.handleListPlacementSweeps)
+	mux.HandleFunc("GET /api/placement/sweeps/{sweepId}", s.handleGetPlacementSweep)
+
+	// --- Privacy Config & Opt-In Community Contributions (F-53, F-54) ---
+	mux.HandleFunc("GET /api/privacy/config", s.handleGetPrivacyConfig)
+	mux.HandleFunc("PUT /api/privacy/config", s.handlePutPrivacyConfig)
+	mux.HandleFunc("POST /api/contributions/preview", s.handlePreviewContribution)
+	mux.HandleFunc("POST /api/contributions/submit", s.handleSubmitContribution)
+	mux.HandleFunc("GET /api/contributions/receipts", s.handleListContributionReceipts)
+
+	// --- AI Client Academy Hub (F-57) ---
+	mux.HandleFunc("GET /api/academy/tracks", s.handleListAcademyTracks)
+	mux.HandleFunc("POST /api/academy/modules/{moduleId}/steps/{stepId}/check", s.handleCheckAcademyStep)
+
 	mux.HandleFunc("GET /api/projects/{projectId}/releases", s.handleListReleases)
 	mux.HandleFunc("POST /api/publish/package", s.handlePublishPackage)
 	mux.HandleFunc("POST /api/publish/github", s.handlePublishGitHub)

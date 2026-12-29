@@ -57,6 +57,9 @@
         "API_KEY_REQUIRED_FOR_CONTROLLED",
         "COST_CAP_PAUSED",
         "CONSENT_REQUIRED",
+        "CONTRIBUTION_DISABLED",
+        "LEXICAL_DRIFT_DETECTED",
+        "INVALID_REQUEST",
         "RATE_LIMIT_EXCEEDED",
         "INTERNAL_ERROR"
       ],
@@ -2776,6 +2779,579 @@
         "liveClientPlan": { "$ref": "#/$defs/LiveClientPlanDTO" },
         "backupRun": { "$ref": "#/$defs/BackupRunResponseDTO" }
       }
+    },
+    "PromptBlockDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "blockId",
+        "file",
+        "index",
+        "blockKind",
+        "role",
+        "roleConfidence",
+        "startLine",
+        "endLine",
+        "tokenEstimate",
+        "startOffsetRatio",
+        "endOffsetRatio",
+        "zone",
+        "normHash",
+        "text",
+        "movable"
+      ],
+      "properties": {
+        "blockId": { "type": "string", "minLength": 1 },
+        "file": { "type": "string" },
+        "index": { "type": "integer", "minimum": 0 },
+        "blockKind": { "$ref": "#/$defs/ChangeUnitBlockKind" },
+        "role": {
+          "type": "string",
+          "enum": [
+            "header_role",
+            "constraints",
+            "examples",
+            "context",
+            "output_contract",
+            "safety_rules",
+            "unclassified"
+          ]
+        },
+        "roleConfidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "startLine": { "type": "integer", "minimum": 1 },
+        "endLine": { "type": "integer", "minimum": 1 },
+        "tokenEstimate": { "type": "integer", "minimum": 0 },
+        "startOffsetRatio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "endOffsetRatio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "zone": {
+          "type": "string",
+          "enum": ["primacy", "middle", "recency"]
+        },
+        "normHash": { "$ref": "#/$defs/SHA256Hex" },
+        "heading": { "type": "string" },
+        "text": { "type": "string" },
+        "movable": { "type": "boolean" }
+      },
+      "description": "Addressable structural prompt block produced by diff.AnalyzePromptBlocks (F-51)."
+    },
+    "PromptASTDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "totalLines", "totalTokens", "blocks"],
+      "properties": {
+        "file": { "type": "string" },
+        "totalLines": { "type": "integer", "minimum": 0 },
+        "totalTokens": { "type": "integer", "minimum": 0 },
+        "frontmatter": { "type": "string" },
+        "blocks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PromptBlockDTO" }
+        }
+      },
+      "description": "Deterministic block-level structural AST of a prompt or SKILL.md document (F-51)."
+    },
+    "PlacementVariantDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "position",
+        "zone",
+        "tokenOffsetRatio",
+        "targetIndex",
+        "content",
+        "zeroLexicalDrift",
+        "substantiveChanges",
+        "reorderUnits"
+      ],
+      "properties": {
+        "position": {
+          "type": "string",
+          "enum": ["top", "middle", "bottom", "inline"]
+        },
+        "zone": {
+          "type": "string",
+          "enum": ["primacy", "middle", "recency"]
+        },
+        "tokenOffsetRatio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "targetIndex": { "type": "integer", "minimum": 0 },
+        "content": { "type": "string" },
+        "zeroLexicalDrift": { "type": "boolean" },
+        "substantiveChanges": { "type": "integer", "minimum": 0 },
+        "reorderUnits": { "type": "integer", "minimum": 0 }
+      },
+      "description": "Controlled zero-lexical-drift relocation variant for a single target prompt block (F-51)."
+    },
+    "PlacementArmMetricsDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "position",
+        "tokenOffsetRatio",
+        "zone",
+        "runsCompleted",
+        "runsPassed",
+        "passRate",
+        "ciLow",
+        "ciHigh",
+        "avgLatencyMs",
+        "avgTokensIn"
+      ],
+      "properties": {
+        "position": {
+          "type": "string",
+          "enum": ["top", "middle", "bottom", "inline"]
+        },
+        "experimentId": { "type": "string" },
+        "versionId": { "type": "string" },
+        "tokenOffsetRatio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "zone": {
+          "type": "string",
+          "enum": ["primacy", "middle", "recency"]
+        },
+        "runsCompleted": { "type": "integer", "minimum": 0 },
+        "runsPassed": { "type": "integer", "minimum": 0 },
+        "passRate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "ciLow": { "type": "number", "minimum": 0, "maximum": 1 },
+        "ciHigh": { "type": "number", "minimum": 0, "maximum": 1 },
+        "avgLatencyMs": { "type": "number", "minimum": 0 },
+        "avgTokensIn": { "type": "integer", "minimum": 0 },
+        "firstDivergenceStep": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "description": "Aggregated pass rate and Wilson 95% confidence interval metrics for one placement arm (F-51)."
+    },
+    "PlacementHeatmapCellDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["position", "offsetDecile", "graderId", "adherenceRate"],
+      "properties": {
+        "position": {
+          "type": "string",
+          "enum": ["top", "middle", "bottom", "inline"]
+        },
+        "offsetDecile": { "type": "integer", "minimum": 0, "maximum": 9 },
+        "graderId": { "type": "string", "minLength": 1 },
+        "adherenceRate": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "description": "Single adherence rate cell for (position, offsetDecile, graderId) in a placement heatmap (F-51)."
+    },
+    "PlacementImpactReportDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sweepId",
+        "projectId",
+        "baseVersionId",
+        "filePath",
+        "targetBlockId",
+        "targetRole",
+        "targetExcerpt",
+        "arms",
+        "positionSensitivityScore",
+        "lostInTheMiddleDelta",
+        "positionSensitive",
+        "recommendedPosition",
+        "heatmapCells"
+      ],
+      "properties": {
+        "sweepId": { "$ref": "#/$defs/ULID" },
+        "projectId": { "$ref": "#/$defs/ULID" },
+        "baseVersionId": { "$ref": "#/$defs/SHA256Hex" },
+        "filePath": { "type": "string" },
+        "targetBlockId": { "type": "string", "minLength": 1 },
+        "targetRole": {
+          "type": "string",
+          "enum": [
+            "header_role",
+            "constraints",
+            "examples",
+            "context",
+            "output_contract",
+            "safety_rules",
+            "unclassified"
+          ]
+        },
+        "targetExcerpt": { "type": "string" },
+        "arms": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PlacementArmMetricsDTO" }
+        },
+        "positionSensitivityScore": { "type": "number", "minimum": 0, "maximum": 1 },
+        "lostInTheMiddleDelta": { "type": "number", "minimum": -1, "maximum": 1 },
+        "positionSensitive": { "type": "boolean" },
+        "recommendedPosition": {
+          "type": "string",
+          "enum": ["", "top", "middle", "bottom", "inline"]
+        },
+        "heatmapCells": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PlacementHeatmapCellDTO" }
+        }
+      },
+      "description": "Positional sensitivity score, Lost-in-the-Middle delta, and adherence heatmap report (F-51)."
+    },
+    "PlacementSweepDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sweepId",
+        "projectId",
+        "baseVersionId",
+        "filePath",
+        "targetBlockId",
+        "targetRole",
+        "status",
+        "executionMode",
+        "variantVersions",
+        "report",
+        "createdAt"
+      ],
+      "properties": {
+        "sweepId": { "$ref": "#/$defs/ULID" },
+        "projectId": { "$ref": "#/$defs/ULID" },
+        "baseVersionId": { "$ref": "#/$defs/SHA256Hex" },
+        "filePath": { "type": "string" },
+        "targetBlockId": { "type": "string", "minLength": 1 },
+        "targetRole": {
+          "type": "string",
+          "enum": [
+            "header_role",
+            "constraints",
+            "examples",
+            "context",
+            "output_contract",
+            "safety_rules",
+            "unclassified"
+          ]
+        },
+        "status": { "type": "string", "minLength": 1 },
+        "executionMode": {
+          "type": "string",
+          "enum": ["structural_estimate", "recorded_metrics"]
+        },
+        "variantVersions": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/SHA256Hex" }
+        },
+        "report": { "$ref": "#/$defs/PlacementImpactReportDTO" },
+        "createdAt": { "$ref": "#/$defs/RFC3339Timestamp" }
+      },
+      "description": "Canonical persisted positional sensitivity sweep DTO (F-51)."
+    },
+    "PlacementSweepListResponseDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PlacementSweepDTO" }
+        }
+      },
+      "description": "GET /api/projects/{projectId}/placement/sweeps list response (F-51)."
+    },
+    "PrivacyConfigDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "optInContributionEnabled",
+        "communityFeedEnabled",
+        "hideSponsorshipLinks",
+        "sponsorshipUrl",
+        "updatedAt"
+      ],
+      "properties": {
+        "optInContributionEnabled": { "type": "boolean" },
+        "communityFeedEnabled": { "type": "boolean" },
+        "hideSponsorshipLinks": { "type": "boolean" },
+        "sponsorshipUrl": { "type": "string", "format": "uri" },
+        "updatedAt": { "type": "string" }
+      },
+      "description": "GET/PUT /api/privacy/config payload controlling opt-in contributions (F-53, D-24) and enterprise sponsorship hiding (F-54)."
+    },
+    "ContributionPreviewDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sourceKind",
+        "sourceId",
+        "dataClass",
+        "redacted",
+        "payloadJson",
+        "payloadSha256",
+        "byteSize",
+        "secretScanPassed"
+      ],
+      "properties": {
+        "sourceKind": {
+          "type": "string",
+          "enum": ["experiment", "placement_sweep", "feedback", "rule_evidence"]
+        },
+        "sourceId": { "type": "string", "minLength": 1 },
+        "dataClass": {
+          "type": "string",
+          "enum": ["shareable", "redacted"]
+        },
+        "redacted": { "type": "boolean" },
+        "redactorVersion": { "type": "string" },
+        "payloadJson": { "type": "string" },
+        "payloadSha256": { "$ref": "#/$defs/SHA256Hex" },
+        "byteSize": { "type": "integer", "minimum": 0 },
+        "secretScanPassed": { "type": "boolean" }
+      },
+      "description": "POST /api/contributions/preview anonymized, secret-scanned payload preview bound to SHA-256 consent (F-53, D-24, RT-11)."
+    },
+    "ContributionReceiptDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "sourceKind",
+        "sourceId",
+        "dataClass",
+        "redactorVersion",
+        "payloadSha256",
+        "consentConfirmedAt",
+        "destination",
+        "remoteReceiptId",
+        "summaryJson",
+        "createdAt"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/ULID" },
+        "sourceKind": {
+          "type": "string",
+          "enum": ["experiment", "placement_sweep", "feedback", "rule_evidence"]
+        },
+        "sourceId": { "type": "string", "minLength": 1 },
+        "dataClass": {
+          "type": "string",
+          "enum": ["shareable", "redacted"]
+        },
+        "redactorVersion": { "type": "string" },
+        "payloadSha256": { "$ref": "#/$defs/SHA256Hex" },
+        "consentConfirmedAt": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "destination": { "type": "string", "minLength": 1 },
+        "remoteReceiptId": { "type": "string" },
+        "summaryJson": { "type": "string" },
+        "createdAt": { "$ref": "#/$defs/RFC3339Timestamp" }
+      },
+      "description": "Immutable append-only contribution receipt persisted in contribution_receipts (F-53, D-24)."
+    },
+    "ContributionReceiptListResponseDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ContributionReceiptDTO" }
+        }
+      },
+      "description": "GET /api/contributions/receipts list response (F-53)."
+    },
+    "AcademyAssertionDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "description"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "must_contain",
+            "must_not_contain",
+            "must_match_regex",
+            "max_tokens",
+            "min_sections"
+          ]
+        },
+        "pattern": { "type": "string" },
+        "maxValue": { "type": "integer", "minimum": 0 },
+        "description": { "type": "string" }
+      },
+      "description": "Deterministic $0 local grading assertion for an AI Client Academy lab step (F-57)."
+    },
+    "AcademyStepDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stepId",
+        "title",
+        "lessonMarkdown",
+        "starterPrompt",
+        "referencePrompt",
+        "taskInstruction",
+        "targetRunner",
+        "targetModel",
+        "keylessReady",
+        "assertions",
+        "hints"
+      ],
+      "properties": {
+        "stepId": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "lessonMarkdown": { "type": "string" },
+        "starterPrompt": { "type": "string" },
+        "referencePrompt": { "type": "string" },
+        "taskInstruction": { "type": "string" },
+        "targetRunner": { "type": "string", "minLength": 1 },
+        "targetModel": { "type": "string", "minLength": 1 },
+        "keylessReady": { "type": "boolean" },
+        "assertions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AcademyAssertionDTO" }
+        },
+        "hints": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "description": "Single hands-on lab step inside an official AI provider Academy module (F-57)."
+    },
+    "AcademyModuleDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "moduleId",
+        "providerTrack",
+        "order",
+        "title",
+        "subtitle",
+        "difficulty",
+        "estimatedMins",
+        "sourceTitle",
+        "sourceUrl",
+        "citationSha256",
+        "keyTakeaways",
+        "steps"
+      ],
+      "properties": {
+        "moduleId": { "type": "string", "minLength": 1 },
+        "providerTrack": {
+          "type": "string",
+          "enum": ["anthropic", "openai", "google"]
+        },
+        "order": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "subtitle": { "type": "string" },
+        "difficulty": {
+          "type": "string",
+          "enum": ["beginner", "intermediate", "advanced"]
+        },
+        "estimatedMins": { "type": "integer", "minimum": 1 },
+        "sourceTitle": { "type": "string", "minLength": 1 },
+        "sourceUrl": { "type": "string", "format": "uri" },
+        "citationSha256": { "$ref": "#/$defs/SHA256Hex" },
+        "keyTakeaways": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "steps": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AcademyStepDTO" }
+        }
+      },
+      "description": "Curated official AI Client Academy module backed by verified HTTPS citation hash (F-16, F-57)."
+    },
+    "AcademyTrackSummaryDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "providerTrack",
+        "displayName",
+        "academyName",
+        "officialUrl",
+        "description",
+        "completedSteps",
+        "totalSteps",
+        "modules"
+      ],
+      "properties": {
+        "providerTrack": {
+          "type": "string",
+          "enum": ["anthropic", "openai", "google"]
+        },
+        "displayName": { "type": "string", "minLength": 1 },
+        "academyName": { "type": "string", "minLength": 1 },
+        "officialUrl": { "type": "string", "format": "uri" },
+        "description": { "type": "string" },
+        "completedSteps": { "type": "integer", "minimum": 0 },
+        "totalSteps": { "type": "integer", "minimum": 0 },
+        "modules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AcademyModuleDTO" }
+        }
+      },
+      "description": "Provider track summary aggregating modules and learner completion progress (F-57)."
+    },
+    "AcademyTracksResponseDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tracks",
+        "completedSteps",
+        "totalModules",
+        "totalSteps",
+        "completedCount"
+      ],
+      "properties": {
+        "tracks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AcademyTrackSummaryDTO" }
+        },
+        "completedSteps": {
+          "type": "object",
+          "additionalProperties": { "type": "boolean" }
+        },
+        "totalModules": { "type": "integer", "minimum": 0 },
+        "totalSteps": { "type": "integer", "minimum": 0 },
+        "completedCount": { "type": "integer", "minimum": 0 }
+      },
+      "description": "GET /api/academy/tracks response containing official tracks and append-only completion progress (F-57)."
+    },
+    "AcademyCheckDetailDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["assertionId", "description", "passed", "feedback"],
+      "properties": {
+        "assertionId": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "passed": { "type": "boolean" },
+        "feedback": { "type": "string" }
+      },
+      "description": "Deterministic check outcome for one AcademyAssertion (F-57)."
+    },
+    "AcademyCheckResultDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "moduleId",
+        "stepId",
+        "providerTrack",
+        "passed",
+        "score",
+        "tokenCount",
+        "evidenceHash",
+        "checks"
+      ],
+      "properties": {
+        "moduleId": { "type": "string", "minLength": 1 },
+        "stepId": { "type": "string", "minLength": 1 },
+        "providerTrack": {
+          "type": "string",
+          "enum": ["anthropic", "openai", "google"]
+        },
+        "passed": { "type": "boolean" },
+        "score": { "type": "number", "minimum": 0, "maximum": 100 },
+        "tokenCount": { "type": "integer", "minimum": 0 },
+        "evidenceHash": { "$ref": "#/$defs/SHA256Hex" },
+        "checks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AcademyCheckDetailDTO" }
+        },
+        "progressId": { "$ref": "#/$defs/ULID" }
+      },
+      "description": "POST /api/academy/modules/{moduleId}/steps/{stepId}/check deterministic evaluation result (F-57)."
     }
   }
 }

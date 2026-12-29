@@ -1,5 +1,7 @@
 import { z } from "zod";
 import {
+  AcademyCheckResultDTOSchema,
+  AcademyTracksResponseDTOSchema,
   ActiveThemeConfigDTOSchema,
   AnalysisDTOSchema,
   AuditEntryDTOSchema,
@@ -14,6 +16,9 @@ import {
   ChangeUnitDTOSchema,
   ClaimDTOSchema,
   ClaimEventDTOSchema,
+  ContributionPreviewDTOSchema,
+  ContributionReceiptDTOSchema,
+  ContributionReceiptListResponseDTOSchema,
   DeploymentSmokeTestDTOSchema,
   DivergenceReportDTOSchema,
   EnvironmentDTOSchema,
@@ -32,11 +37,16 @@ import {
   LiveClientPlanDTOSchema,
   LiveClientStatusDTOSchema,
   PackageReportDTOSchema,
+  PlacementSweepDTOSchema,
+  PlacementSweepListResponseDTOSchema,
   PlaygroundRunResponseDTOSchema,
   PlaybookNoteDTOSchema,
   PluginScanReportDTOSchema,
+  PreviewPlacementVariantsResponseDTOSchema,
+  PrivacyConfigDTOSchema,
   ProjectDTOSchema,
   ProjectPlaybookDTOSchema,
+  PromptASTDTOSchema,
   PromptChangedResponseDTOSchema,
   QuickCompareResponseDTOSchema,
   ReleaseDTOSchema,
@@ -66,6 +76,8 @@ import {
   WSTicketResponseSchema,
   WorkshopDTOSchema,
   makePaginatedSchema,
+  type AcademyCheckResultDTO,
+  type AcademyTracksResponseDTO,
   type ActiveThemeConfigDTO,
   type AnalysisDTO,
   type AuthExchangeResponse,
@@ -75,6 +87,9 @@ import {
   type BlindVoteRequestDTO,
   type CaseDTO,
   type ClaimEventDTO,
+  type ContributionPreviewDTO,
+  type ContributionReceiptDTO,
+  type ContributionReceiptListResponseDTO,
   type DataClass,
   type DeploymentSmokeTestDTO,
   type DivergenceReportDTO,
@@ -91,12 +106,17 @@ import {
   type LiveClientStatusDTO,
   type OptimizeVersionResponseDTO,
   type PackageReportDTO,
+  type PlacementSweepDTO,
+  type PlacementSweepListResponseDTO,
   type PlaybookNoteCategory,
   type PlaybookNoteDTO,
   type PlaygroundRunResponseDTO,
   type PluginScanReportDTO,
+  type PreviewPlacementVariantsResponseDTO,
+  type PrivacyConfigDTO,
   type ProjectDTO,
   type ProjectPlaybookDTO,
+  type PromptASTDTO,
   type PromptChangedResponseDTO,
   type QuickCompareResponseDTO,
   type ReleaseRecordDTO,
@@ -1647,6 +1667,151 @@ export class ZooromptClient {
       method: "PUT",
       body: { activeThemeId },
     });
+  }
+
+  // ---- Structural Placement & Positional Impact Debugger (F-51) ----
+
+  analyzePlacementBlocks(
+    projectId: string,
+    body: { versionId?: string; filePath?: string; text?: string },
+  ): Promise<PromptASTDTO> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/placement/analyze-blocks`,
+      PromptASTDTOSchema,
+      { method: "POST", body },
+    );
+  }
+
+  previewPlacementVariants(
+    projectId: string,
+    body: {
+      versionId?: string;
+      filePath?: string;
+      text?: string;
+      targetBlockId: string;
+    },
+  ): Promise<PreviewPlacementVariantsResponseDTO> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/placement/preview-variants`,
+      PreviewPlacementVariantsResponseDTOSchema,
+      { method: "POST", body },
+    );
+  }
+
+  runPlacementSweep(
+    projectId: string,
+    body: {
+      versionId: string;
+      filePath: string;
+      targetBlockId: string;
+      positions?: string[];
+      executionMode?: string;
+    },
+  ): Promise<PlacementSweepDTO> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/placement/sweeps`,
+      PlacementSweepDTOSchema,
+      { method: "POST", body },
+    );
+  }
+
+  listPlacementSweeps(
+    projectId: string,
+  ): Promise<PlacementSweepListResponseDTO> {
+    return this.request(
+      `/api/projects/${encodeURIComponent(projectId)}/placement/sweeps`,
+      PlacementSweepListResponseDTOSchema,
+    );
+  }
+
+  getPlacementSweep(sweepId: string): Promise<PlacementSweepDTO> {
+    return this.request(
+      `/api/placement/sweeps/${encodeURIComponent(sweepId)}`,
+      PlacementSweepDTOSchema,
+    );
+  }
+
+  // ---- Privacy Config & Opt-In Contributions (F-53, F-54) ----
+
+  getPrivacyConfig(): Promise<PrivacyConfigDTO> {
+    return this.request("/api/privacy/config", PrivacyConfigDTOSchema);
+  }
+
+  updatePrivacyConfig(body: {
+    optInContributionEnabled?: boolean;
+    communityFeedEnabled?: boolean;
+    hideSponsorshipLinks?: boolean;
+  }): Promise<PrivacyConfigDTO> {
+    return this.request("/api/privacy/config", PrivacyConfigDTOSchema, {
+      method: "PUT",
+      body,
+    });
+  }
+
+  previewContribution(body: {
+    sourceKind: "experiment" | "placement_sweep" | "feedback" | "rule_evidence";
+    sourceId: string;
+    projectId?: string;
+    feedbackNote?: string;
+    category?: string;
+  }): Promise<ContributionPreviewDTO> {
+    return this.request(
+      "/api/contributions/preview",
+      ContributionPreviewDTOSchema,
+      { method: "POST", body },
+    );
+  }
+
+  submitContribution(body: {
+    sourceKind: "experiment" | "placement_sweep" | "feedback" | "rule_evidence";
+    sourceId: string;
+    projectId?: string;
+    feedbackNote?: string;
+    category?: string;
+    authorConfirmedConsent: boolean;
+    consentPayloadSha256: string;
+  }): Promise<ContributionReceiptDTO> {
+    return this.request(
+      "/api/contributions/submit",
+      ContributionReceiptDTOSchema,
+      { method: "POST", body },
+    );
+  }
+
+  listContributionReceipts(
+    limit?: number,
+  ): Promise<ContributionReceiptListResponseDTO> {
+    const qs = new URLSearchParams();
+    if (limit !== undefined) qs.set("limit", String(limit));
+    return this.request(
+      withQuery("/api/contributions/receipts", qs),
+      ContributionReceiptListResponseDTOSchema,
+    );
+  }
+
+  // ---- AI Client Academy Hub (F-57) ----
+
+  listAcademyTracks(
+    provider?: "anthropic" | "openai" | "google",
+  ): Promise<AcademyTracksResponseDTO> {
+    const qs = new URLSearchParams();
+    if (provider) qs.set("provider", provider);
+    return this.request(
+      withQuery("/api/academy/tracks", qs),
+      AcademyTracksResponseDTOSchema,
+    );
+  }
+
+  checkAcademyStep(
+    moduleId: string,
+    stepId: string,
+    body: { prompt: string; runId?: string },
+  ): Promise<AcademyCheckResultDTO> {
+    return this.request(
+      `/api/academy/modules/${encodeURIComponent(moduleId)}/steps/${encodeURIComponent(stepId)}/check`,
+      AcademyCheckResultDTOSchema,
+      { method: "POST", body },
+    );
   }
 }
 

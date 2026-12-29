@@ -1398,6 +1398,19 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     dispatch({ type: "SET_EXPERIMENTS", experiments: res.items });
   };
 
+  const refreshProjectVersions = async (projectId: string) => {
+    try {
+      const [versRes, expsRes] = await Promise.all([
+        apiClient.listVersions(projectId, { limit: 100 }),
+        apiClient.listExperiments(projectId, { limit: 100 }),
+      ]);
+      dispatch({ type: "SET_VERSIONS", versions: versRes.items });
+      dispatch({ type: "SET_EXPERIMENTS", experiments: expsRes.items });
+    } catch (err) {
+      handleApiError(err, "Failed to refresh versions after placement sweep");
+    }
+  };
+
   const selectedRunnerDetail =
     runnerDetails.find((r) => r.id === ws.selectedRunner) ?? null;
   const hasReadyOAuthOrLocalRunner =
@@ -1875,6 +1888,15 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
 
           {ws.nav === "timeline" && (
             <SyncedDiffTimelineView
+              client={apiClient}
+              projectId={activeProject?.id ?? null}
+              activeVersionId={ws.activeVersionId}
+              activeFilePath={ws.activeFilePath}
+              onSweepVersionsCreated={() => {
+                if (activeProject) {
+                  void refreshProjectVersions(activeProject.id);
+                }
+              }}
               projectDataClass={activeProject?.dataClass ?? "local-only"}
               effectiveDataClass={
                 experimentDetail?.effectiveClass ??
@@ -2340,6 +2362,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
 
           {ws.nav === "tutorials" && (
             <TutorialsView
+              client={apiClient}
               workshops={workshops}
               projectDataClass={activeProject?.dataClass ?? "local-only"}
               activeExperimentId={ws.activeExperimentId}
@@ -2408,6 +2431,10 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
 
           {ws.nav === "settings" && (
             <SettingsSecurityView
+              client={apiClient}
+              activeProjectId={activeProject?.id ?? null}
+              activeProjectDataClass={activeProject?.dataClass ?? "local-only"}
+              activeExperimentId={ws.activeExperimentId}
               theme={ws.theme}
               themes={ws.themes}
               activeThemeId={ws.activeThemeId}

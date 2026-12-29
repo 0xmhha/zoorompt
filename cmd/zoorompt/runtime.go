@@ -247,11 +247,20 @@ func NewAppRuntime(ctx context.Context, opts RuntimeOptions) (*AppRuntime, error
 	router := newDirectModelRouter(reg)
 	router.secrets = sec
 
+	driveBroker, dbErr := backup.NewDriveBroker(gate, sec, backup.DriveBrokerConfig{})
+	if dbErr != nil {
+		if proxy != nil {
+			_ = proxy.Close(ctx)
+		}
+		return nil, fmt.Errorf("init google drive broker: %w", dbErr)
+	}
+
 	pluginHost := plugins.NewHost(plugins.HostConfig{
 		DataDir:          opts.DataDir,
 		Store:            st,
 		Gate:             gate,
 		LLM:              pluginLLMAdapter{router: router},
+		DriveBroker:      driveBroker,
 		DisableOSSandbox: opts.DisableOSSandbox,
 	})
 	// Wire fail-closed local redactor plugin adapter into the single egress gate (D-12, QA1-M01, SEC-02).

@@ -1026,8 +1026,8 @@ func TestDefaultBundledCatalogAndAll9ReferencePlugins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListCatalog(%s) failed: %v", catalogPath, err)
 	}
-	if len(entries) != 12 {
-		t.Fatalf("expected 12 reference plugins in catalog.json (9 core + 3 themes), got %d", len(entries))
+	if len(entries) != 13 {
+		t.Fatalf("expected 13 reference plugins in catalog.json (9 core + 3 themes + 1 gdrive storage), got %d", len(entries))
 	}
 
 	seenExt := map[string]bool{}

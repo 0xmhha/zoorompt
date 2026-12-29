@@ -2,6 +2,9 @@ package egress
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -26,6 +29,9 @@ const (
 	DestExportTutorial      DestinationKind = "export:tutorial_step"
 	DestPlugin              DestinationKind = "plugin"
 	DestCaptureProxy        DestinationKind = "capture_proxy"
+	DestContribution        DestinationKind = "contribution"
+	DestCommunityFeed       DestinationKind = "community_feed"
+	DestAttestation         DestinationKind = "attestation"
 )
 
 // Purpose enumerates the outbound action purpose/channel.
@@ -43,6 +49,9 @@ const (
 	PurposePluginEvent  Purpose = "plugin_event"
 	PurposePluginLLM    Purpose = "plugin_llm"
 	PurposeProxyForward Purpose = "proxy_forward"
+	PurposeContribute   Purpose = "contribute"
+	PurposeFetchFeed    Purpose = "fetch_feed"
+	PurposeAttest       Purpose = "attest"
 )
 
 // Decision is the four-valued egress policy outcome from docs/specs/06-security-matrix-and-redteam.md §1.
@@ -63,9 +72,12 @@ const (
 	CodeRedactionFailed       = "REDACTION_FAILED"
 	CodeConsentRequired       = "CONSENT_REQUIRED"
 	CodeSecretDetected        = "SECRET_DETECTED"
-	CodeLoopbackBypassDenied  = "LOOPBACK_BYPASS_DENIED"
-	CodePluginLLMOutsideReq   = "PLUGIN_LLM_OUTSIDE_REQUEST"
-	CodeCaptureProxyForbidden = "CAPTURE_PROXY_FORBIDDEN"
+	CodeLoopbackBypassDenied            = "LOOPBACK_BYPASS_DENIED"
+	CodePluginLLMOutsideReq             = "PLUGIN_LLM_OUTSIDE_REQUEST"
+	CodeCaptureProxyForbidden           = "CAPTURE_PROXY_FORBIDDEN"
+	CodeContributionDisabled            = "CONTRIBUTION_DISABLED"
+	CodeCommunityFeedDisabled           = "COMMUNITY_FEED_DISABLED"
+	CodePlaintextForbiddenInAttestation = "PLAINTEXT_FORBIDDEN_IN_ATTESTATION"
 )
 
 var (
@@ -79,9 +91,17 @@ var (
 	ErrConsentRequired = errors.New("explicit author confirmation required")
 	// ErrSecretDetected is returned when INF-15 detects a live credential pattern in outbound plaintext.
 	ErrSecretDetected = errors.New("potential live secret detected in outbound payload (INF-15)")
+	// ErrContributionDisabled is returned when opt-in contribution or attestation is disabled (default: OFF, D-24).
+	ErrContributionDisabled = errors.New("opt-in contribution is disabled (default: OFF, D-24)")
+	// ErrCommunityFeedDisabled is returned when opt-in community recommendation feed is disabled (default: OFF).
+	ErrCommunityFeedDisabled = errors.New("opt-in community feed is disabled (default: OFF)")
+	// ErrConsentPayloadMismatch is returned when outbound payload SHA-256 differs from the consented preview (RT-11).
+	ErrConsentPayloadMismatch = errors.New("outbound payload SHA-256 does not match consented preview (RT-11)")
+	// ErrPlaintextForbiddenInAttestation is returned when attestation receives a non-hash-only payload (F-56, D-26).
+	ErrPlaintextForbiddenInAttestation = errors.New("attestation destination accepts hash-only commitments (F-56, D-26)")
 )
 
-// Request carries the full security context evaluated against the 24-row egress truth table.
+// Request carries the full security context evaluated against the 27-row egress truth table.
 type Request struct {
 	Actor       string
 	Target      string
@@ -90,17 +110,23 @@ type Request struct {
 	Purpose     Purpose
 	DataClass   store.DataClass
 
-	// Context flags corresponding directly to the 24 rows of 06-security-matrix-and-redteam.md §1.
-	SameProvider                 bool
-	SameAuthMode                 bool
-	TriggeredByEvent             bool
-	LoopbackBypassAttempt        bool
-	CloudRLSAllEnabled           bool
+	// Context flags corresponding directly to the 27 rows of 06-security-matrix-and-redteam.md §1.
+	SameProvider                  bool
+	SameAuthMode                  bool
+	TriggeredByEvent              bool
+	LoopbackBypassAttempt         bool
+	CloudRLSAllEnabled            bool
 	PluginHasNetworkOrSyncedWrite bool
-	PluginLocalOnlyGranted       bool
-	PluginOutsideActiveRequest   bool
-	CaptureSecretValid           bool
-	CaptureHostAllowlisted       bool
+	PluginLocalOnlyGranted        bool
+	PluginOutsideActiveRequest    bool
+	CaptureSecretValid            bool
+	CaptureHostAllowlisted        bool
+
+	// Opt-in community / attestation flags (Rows 25-27; all strictly false by default).
+	ContributionOptInEnabled    bool
+	CommunityFeedOptInEnabled   bool
+	ConsentPayloadSHA256        string
+	AttestationHashOnlyVerified bool
 
 	// Runtime enforcement flags.
 	AuthorConfirmedConsent bool
@@ -118,7 +144,7 @@ type EvalResult struct {
 	Reason   string
 }
 
-// Evaluate deterministically maps Request onto the 24-row security truth table
+// Evaluate deterministically maps Request onto the 27-row security truth table
 // in docs/specs/06-security-matrix-and-redteam.md §1. Unknown inputs fail closed (DENY).
 func Evaluate(req Request) EvalResult {
 	switch req.DataClass {
@@ -368,6 +394,49 @@ func Evaluate(req Request) EvalResult {
 		}
 		return EvalResult{Row: 24, Decision: DecisionAllow, Code: CodeOK, Rule: "N-01,D-18", Reason: "allowlisted capture proxy forwarding permitted"}
 
+	case DestContribution:
+		if req.Purpose != PurposeContribute {
+			return denyUnknown(req)
+		}
+		// Row 25: opt-in community contribution (default OFF, F-53, D-24, RT-11).
+		if !req.ContributionOptInEnabled {
+			return EvalResult{Row: 25, Decision: DecisionDeny, Code: CodeContributionDisabled, Rule: "F-53,D-24,N-01", Reason: "opt-in user contribution is disabled by default"}
+		}
+		switch req.DataClass {
+		case store.ClassLocalOnly:
+			return EvalResult{Row: 25, Decision: DecisionDeny, Code: CodeEgressDenied, Rule: "F-53,D-10c,D-24,N-01", Reason: "local-only data is unconditionally forbidden from community contribution"}
+		case store.ClassRedacted:
+			return EvalResult{Row: 25, Decision: DecisionRedactOrFailClosed, Code: CodeOK, Rule: "F-53,D-12,D-24", Reason: "redacted contribution requires fail-closed local redaction and explicit author consent"}
+		default:
+			return EvalResult{Row: 25, Decision: DecisionAllowConsent, Code: CodeConsentRequired, Rule: "F-53,D-24", Reason: "shareable contribution requires explicit per-submission preview and consent"}
+		}
+
+	case DestCommunityFeed:
+		if req.Purpose != PurposeFetchFeed {
+			return denyUnknown(req)
+		}
+		// Row 26: read-only opt-in community recommendation feed (default OFF, F-55, N-01, N-02).
+		if !req.CommunityFeedOptInEnabled {
+			return EvalResult{Row: 26, Decision: DecisionDeny, Code: CodeCommunityFeedDisabled, Rule: "F-55,N-01", Reason: "opt-in community feed is disabled by default"}
+		}
+		return EvalResult{Row: 26, Decision: DecisionAllowConsent, Code: CodeConsentRequired, Rule: "F-55,N-01,N-02", Reason: "read-only community recommendation feed requires explicit opt-in consent"}
+
+	case DestAttestation:
+		if req.Purpose != PurposeAttest {
+			return denyUnknown(req)
+		}
+		// Row 27: hash-only opt-in attestation (default OFF, F-56, D-24, D-26).
+		if !req.ContributionOptInEnabled {
+			return EvalResult{Row: 27, Decision: DecisionDeny, Code: CodeContributionDisabled, Rule: "F-56,D-24,D-26", Reason: "opt-in attestation is disabled by default"}
+		}
+		if req.DataClass == store.ClassLocalOnly {
+			return EvalResult{Row: 27, Decision: DecisionDeny, Code: CodeEgressDenied, Rule: "F-56,D-10c,D-26", Reason: "local-only data cannot leave device for attestation"}
+		}
+		if !req.AttestationHashOnlyVerified {
+			return EvalResult{Row: 27, Decision: DecisionDeny, Code: CodePlaintextForbiddenInAttestation, Rule: "F-56,D-26", Reason: "attestation payload must be verified hash-only commitment"}
+		}
+		return EvalResult{Row: 27, Decision: DecisionAllowConsent, Code: CodeConsentRequired, Rule: "F-56,D-26", Reason: "hash-only attestation requires explicit author consent"}
+
 	default:
 		return denyUnknown(req)
 	}
@@ -434,10 +503,18 @@ func (g *Gate) Prepare(ctx context.Context, req Request, payload []byte) (Prepar
 	case DecisionDeny:
 		auditID, auditSeq := g.recordAudit(ctx, req, "deny:"+ev.Code)
 		g.emitAlert(ev.Code, fmt.Sprintf("egress denied (%s): %s", ev.Code, ev.Reason), auditSeq)
-		if ev.Code == CodeShareableOnlyRequired {
+		switch ev.Code {
+		case CodeShareableOnlyRequired:
 			return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w: %s", ErrShareableOnlyRequired, ev.Reason)
+		case CodeContributionDisabled:
+			return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w: %s", ErrContributionDisabled, ev.Reason)
+		case CodeCommunityFeedDisabled:
+			return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w: %s", ErrCommunityFeedDisabled, ev.Reason)
+		case CodePlaintextForbiddenInAttestation:
+			return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w: %s", ErrPlaintextForbiddenInAttestation, ev.Reason)
+		default:
+			return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w (%s): %s", ErrEgressDenied, ev.Code, ev.Reason)
 		}
-		return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w (%s): %s", ErrEgressDenied, ev.Code, ev.Reason)
 
 	case DecisionAllowConsent:
 		if !req.AuthorConfirmedConsent {
@@ -462,7 +539,7 @@ func (g *Gate) Prepare(ctx context.Context, req Request, payload []byte) (Prepar
 		redacted = true
 
 	case DecisionAllow:
-		// Permitted; proceed to INF-15 secret scan.
+		// Permitted; proceed to consent binding & INF-15 secret scan.
 
 	default:
 		auditID, auditSeq := g.recordAudit(ctx, req, "deny:unknown_decision")
@@ -470,8 +547,31 @@ func (g *Gate) Prepare(ctx context.Context, req Request, payload []byte) (Prepar
 		return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w: unexpected decision %q", ErrEgressDenied, ev.Decision)
 	}
 
+	// Row 25 (F-53, D-24, RT-11): DestContribution ALWAYS requires explicit per-submission
+	// author confirmation, including on redacted payloads after local D-12 redaction succeeds.
+	if req.DestKind == DestContribution && !req.AuthorConfirmedConsent {
+		auditID, auditSeq := g.recordAudit(ctx, req, "deny:"+CodeConsentRequired)
+		g.emitAlert(CodeConsentRequired, fmt.Sprintf("explicit author confirmation required (%s): %s", CodeConsentRequired, ev.Reason), auditSeq)
+		return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w: %s", ErrConsentRequired, ev.Reason)
+	}
+
+	// RT-11 bait-and-switch defense: when ConsentPayloadSHA256 is supplied, verify that the
+	// final outbound payload (after any D-12 redaction) matches the exact consented preview digest.
+	if req.ConsentPayloadSHA256 != "" {
+		expectedDigest := strings.ToLower(strings.TrimSpace(req.ConsentPayloadSHA256))
+		sum := sha256.Sum256(out)
+		actualDigest := hex.EncodeToString(sum[:])
+		if subtle.ConstantTimeCompare([]byte(actualDigest), []byte(expectedDigest)) != 1 {
+			auditID, auditSeq := g.recordAudit(ctx, req, "deny:"+CodeConsentRequired+":payload_mismatch")
+			g.emitAlert(CodeConsentRequired, "outbound payload SHA-256 does not match consented preview (RT-11)", auditSeq)
+			return PreparedTransfer{Eval: ev, AuditID: auditID, AuditSeq: auditSeq}, fmt.Errorf("%w: final outbound payload digest differs from consented preview", ErrConsentPayloadMismatch)
+		}
+	}
+
 	// INF-15: deterministic pre-flight scan for live credential patterns on non-encrypted payloads.
-	if !req.IsEncryptedArchive && !req.SkipSecretScan && len(out) > 0 {
+	// DestContribution ALWAYS enforces INF-15 on the final outbound payload.
+	mustScan := req.DestKind == DestContribution || (!req.IsEncryptedArchive && !req.SkipSecretScan)
+	if mustScan && len(out) > 0 {
 		if findings := ScanSecrets(out); len(findings) > 0 {
 			ruleIDs := uniqueRuleIDs(findings)
 			auditID, auditSeq := g.recordAudit(ctx, req, "deny:"+CodeSecretDetected+":"+strings.Join(ruleIDs, ","))
@@ -481,7 +581,9 @@ func (g *Gate) Prepare(ctx context.Context, req Request, payload []byte) (Prepar
 	}
 
 	outcome := "allow"
-	if redacted {
+	if redacted && req.DestKind == DestContribution {
+		outcome = "allow_redacted_consent"
+	} else if redacted {
 		outcome = "allow_redacted"
 	} else if ev.Decision == DecisionAllowConsent {
 		outcome = "allow_consent"

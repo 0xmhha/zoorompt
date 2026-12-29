@@ -1,10 +1,16 @@
 import React, { useEffect, useState } from "react";
+import { ApiError, type ZooromptClient } from "../api/client";
 import type {
   AuditEntryDTO,
   BackupConfigDTO,
   BackupRunResponseDTO,
+  ContributionPreviewDTO,
+  ContributionReceiptDTO,
+  ContributionSourceKind,
+  DataClass,
   DoctorCheckDTO,
   EnvironmentDTO,
+  PrivacyConfigDTO,
   RestoreResultDTO,
   RunnerInfoDTO,
   SecretStatusItem,
@@ -32,6 +38,10 @@ export interface AuditFilterInput {
 }
 
 export interface SettingsSecurityViewProps {
+  client?: ZooromptClient;
+  activeProjectId?: string | null;
+  activeProjectDataClass?: DataClass;
+  activeExperimentId?: string | null;
   theme: ThemeMode;
   themes?: ThemePackDTO[];
   activeThemeId?: string;
@@ -90,7 +100,35 @@ const DEFAULT_SECRET_PROVIDERS = [
   "cloud_s3_secret_key",
 ];
 
-const OPTIN_FEEDBACK_STORAGE_KEY = "zoorompt_optin_feedback_pref";
+const DEFAULT_PRIVACY_CONFIG: PrivacyConfigDTO = {
+  optInContributionEnabled: false,
+  communityFeedEnabled: false,
+  hideSponsorshipLinks: false,
+  sponsorshipUrl: "https://buymeacoffee.com/zoorompt",
+  updatedAt: "",
+};
+
+const CONTRIBUTION_SOURCE_KINDS: ReadonlyArray<{
+  value: Extract<
+    ContributionSourceKind,
+    "feedback" | "experiment" | "placement_sweep"
+  >;
+  label: string;
+}> = [
+  { value: "feedback", label: "제품 피드백 (feedback)" },
+  { value: "experiment", label: "실험 결과 요약 (experiment)" },
+  { value: "placement_sweep", label: "배치 스윕 요약 (placement_sweep)" },
+];
+
+const CONTRIBUTION_CATEGORIES: ReadonlyArray<{
+  value: "ux" | "feature" | "bug" | "benchmark";
+  label: string;
+}> = [
+  { value: "ux", label: "UX 개선 (ux)" },
+  { value: "feature", label: "기능 제안 (feature)" },
+  { value: "bug", label: "버그 제보 (bug)" },
+  { value: "benchmark", label: "익명 벤치마크 (benchmark)" },
+];
 
 const SETTINGS_TABS: ReadonlyArray<{ id: SettingsTab; label: string }> = [
   { id: "appearance", label: "외관 & 테마 (Appearance)" },
@@ -105,13 +143,17 @@ const COLOR_SCHEME_OPTIONS: ReadonlyArray<{ mode: ThemeMode; label: string }> = 
   { mode: "dark", label: "Dark" },
 ];
 
-function readOptInFeedbackPreference(): boolean {
-  try {
-    if (typeof localStorage === "undefined") return false;
-    return localStorage.getItem(OPTIN_FEEDBACK_STORAGE_KEY) === "true";
-  } catch {
-    return false;
+function formatContributionError(err: unknown): {
+  code: string;
+  message: string;
+} {
+  if (err instanceof ApiError) {
+    return { code: err.code, message: err.message };
   }
+  return {
+    code: "CONTRIBUTION_ERROR",
+    message: err instanceof Error ? err.message : "Unexpected error",
+  };
 }
 
 /**
@@ -121,6 +163,10 @@ function readOptInFeedbackPreference(): boolean {
  * N-10: Zero inline style attributes; CSP-safe SVG swatches only.
  */
 export const SettingsSecurityView: React.FC<SettingsSecurityViewProps> = ({
+  client,
+  activeProjectId = null,
+  activeProjectDataClass = "local-only",
+  activeExperimentId = null,
   theme,
   themes,
   activeThemeId = DEFAULT_THEME_ID,
@@ -154,22 +200,222 @@ export const SettingsSecurityView: React.FC<SettingsSecurityViewProps> = ({
     setActiveTab(initialTab);
   }, [initialTab]);
 
-  // Opt-In Feedback & Benchmark Contribution preference — strictly default OFF (false), local-only pref
-  const [optInFeedbackPref, setOptInFeedbackPref] = useState<boolean>(() =>
-    readOptInFeedbackPreference(),
+  // F-53 / F-54: Live Privacy Config & Opt-In Contribution Gate (strictly default: false)
+  const [privacyConfig, setPrivacyConfig] = useState<PrivacyConfigDTO>(
+    DEFAULT_PRIVACY_CONFIG,
   );
+  const [privacyLoading, setPrivacyLoading] = useState(false);
+  const [privacySaving, setPrivacySaving] = useState(false);
+  const [privacyError, setPrivacyError] = useState<{
+    code: string;
+    message: string;
+  } | null>(null);
 
-  const handleToggleOptInFeedback = (checked: boolean) => {
-    setOptInFeedbackPref(checked);
-    try {
-      if (typeof localStorage !== "undefined") {
-        localStorage.setItem(
-          OPTIN_FEEDBACK_STORAGE_KEY,
-          checked ? "true" : "false",
-        );
+  const [contributionReceipts, setContributionReceipts] = useState<
+    ContributionReceiptDTO[]
+  >([]);
+  const [contribSourceKind, setContribSourceKind] = useState<
+    "feedback" | "experiment" | "placement_sweep"
+  >("feedback");
+  const [contribSourceId, setContribSourceId] = useState<string>(
+    activeExperimentId ?? "",
+  );
+  const [contribCategory, setContribCategory] = useState<
+    "ux" | "feature" | "bug" | "benchmark"
+  >("ux");
+  const [contribFeedbackNote, setContribFeedbackNote] = useState("");
+  const [contribPreview, setContribPreview] =
+    useState<ContributionPreviewDTO | null>(null);
+  const [contribPreviewBusy, setContribPreviewBusy] = useState(false);
+  const [contribPreviewError, setContribPreviewError] = useState<{
+    code: string;
+    message: string;
+  } | null>(null);
+  const [contribConfirmChecked, setContribConfirmChecked] = useState(false);
+  const [contribSubmitBusy, setContribSubmitBusy] = useState(false);
+  const [contribSubmitError, setContribSubmitError] = useState<{
+    code: string;
+    message: string;
+  } | null>(null);
+  const [contribSubmittedReceipt, setContribSubmittedReceipt] =
+    useState<ContributionReceiptDTO | null>(null);
+
+  // Keep experiment sourceId synced when switching to experiment kind
+  useEffect(() => {
+    if (contribSourceKind === "experiment" && !contribSourceId && activeExperimentId) {
+      setContribSourceId(activeExperimentId);
+    }
+  }, [contribSourceKind, contribSourceId, activeExperimentId]);
+
+  // Load live privacy config & append-only receipts on mount and when opening Tab 4 (support)
+  useEffect(() => {
+    if (!client) {
+      setPrivacyConfig(DEFAULT_PRIVACY_CONFIG);
+      setContributionReceipts([]);
+      return;
+    }
+    let cancelled = false;
+    setPrivacyLoading(true);
+    setPrivacyError(null);
+
+    void Promise.allSettled([
+      client.getPrivacyConfig(),
+      client.listContributionReceipts(20),
+    ]).then(([cfgRes, recRes]) => {
+      if (cancelled) return;
+      setPrivacyLoading(false);
+      if (cfgRes.status === "fulfilled") {
+        setPrivacyConfig(cfgRes.value);
+      } else {
+        setPrivacyError(formatContributionError(cfgRes.reason));
       }
-    } catch {
-      // Ignore restricted storage environments.
+      if (recRes.status === "fulfilled") {
+        setContributionReceipts(recRes.value.items);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [client, activeTab]);
+
+  const invalidateContributionPreview = () => {
+    setContribPreview(null);
+    setContribConfirmChecked(false);
+    setContribPreviewError(null);
+    setContribSubmitError(null);
+  };
+
+  const handleToggleOptInContribution = async (next: boolean) => {
+    setPrivacyError(null);
+    if (!client) {
+      setPrivacyConfig((prev) => ({
+        ...prev,
+        optInContributionEnabled: next,
+      }));
+      return;
+    }
+    setPrivacySaving(true);
+    try {
+      const updated = await client.updatePrivacyConfig({
+        optInContributionEnabled: next,
+      });
+      setPrivacyConfig(updated);
+    } catch (err) {
+      setPrivacyError(formatContributionError(err));
+    } finally {
+      setPrivacySaving(false);
+    }
+  };
+
+  const handleToggleHideSponsorship = async (next: boolean) => {
+    setPrivacyError(null);
+    if (!client) {
+      setPrivacyConfig((prev) => ({
+        ...prev,
+        hideSponsorshipLinks: next,
+      }));
+      return;
+    }
+    setPrivacySaving(true);
+    try {
+      const updated = await client.updatePrivacyConfig({
+        hideSponsorshipLinks: next,
+      });
+      setPrivacyConfig(updated);
+    } catch (err) {
+      setPrivacyError(formatContributionError(err));
+    } finally {
+      setPrivacySaving(false);
+    }
+  };
+
+  const resolveEffectiveSourceId = (): string => {
+    if (contribSourceKind === "feedback") {
+      return "general";
+    }
+    if (contribSourceKind === "experiment") {
+      return contribSourceId.trim() || activeExperimentId || "";
+    }
+    return contribSourceId.trim();
+  };
+
+  const handlePreviewContribution = async () => {
+    if (!client) {
+      setContribPreviewError({
+        code: "CLIENT_UNAVAILABLE",
+        message: "로컬 API 클라이언트가 연결되어 있지 않습니다.",
+      });
+      return;
+    }
+    const effectiveSourceId = resolveEffectiveSourceId();
+    if (contribSourceKind !== "feedback" && !effectiveSourceId) {
+      setContribPreviewError({
+        code: "VALIDATION_ERROR",
+        message: `${contribSourceKind} 미리보기를 생성하려면 Source ID를 입력해야 합니다.`,
+      });
+      return;
+    }
+
+    setContribPreviewBusy(true);
+    setContribPreviewError(null);
+    setContribSubmitError(null);
+    setContribSubmittedReceipt(null);
+    setContribConfirmChecked(false);
+    setContribPreview(null);
+
+    try {
+      const preview = await client.previewContribution({
+        sourceKind: contribSourceKind,
+        sourceId: effectiveSourceId,
+        projectId: activeProjectId ?? undefined,
+        feedbackNote: contribFeedbackNote.trim() || undefined,
+        category: contribCategory,
+      });
+      setContribPreview(preview);
+    } catch (err) {
+      setContribPreviewError(formatContributionError(err));
+    } finally {
+      setContribPreviewBusy(false);
+    }
+  };
+
+  const handleSubmitContribution = async () => {
+    if (
+      !client ||
+      !contribPreview ||
+      !contribConfirmChecked ||
+      !privacyConfig.optInContributionEnabled
+    ) {
+      return;
+    }
+
+    setContribSubmitBusy(true);
+    setContribSubmitError(null);
+    try {
+      const receipt = await client.submitContribution({
+        sourceKind: contribPreview.sourceKind,
+        sourceId: contribPreview.sourceId,
+        projectId: activeProjectId ?? undefined,
+        feedbackNote: contribFeedbackNote.trim() || undefined,
+        category: contribCategory,
+        authorConfirmedConsent: true,
+        consentPayloadSha256: contribPreview.payloadSha256,
+      });
+      setContribSubmittedReceipt(receipt);
+      setContribPreview(null);
+      setContribConfirmChecked(false);
+      setContribFeedbackNote("");
+      try {
+        const list = await client.listContributionReceipts(20);
+        setContributionReceipts(list.items);
+      } catch {
+        setContributionReceipts((prev) => [receipt, ...prev]);
+      }
+    } catch (err) {
+      setContribSubmitError(formatContributionError(err));
+    } finally {
+      setContribSubmitBusy(false);
     }
   };
 
@@ -1295,7 +1541,7 @@ export const SettingsSecurityView: React.FC<SettingsSecurityViewProps> = ({
               </div>
             </section>
 
-            {/* Opt-In User Feedback & Result Contribution Card (Strictly Default: OFF) */}
+            {/* F-53: Live Opt-In User Feedback & Result Contribution Gate (Strictly Default: OFF) */}
             <section
               className="optin-privacy-card stack-sm"
               data-testid="optin-feedback-card"
@@ -1304,80 +1550,446 @@ export const SettingsSecurityView: React.FC<SettingsSecurityViewProps> = ({
                 <div className="row-inline">
                   <IconFeedback size={18} />
                   <h3 className="type-heading">
-                    사용자 피드백 &amp; 익명 벤치마크 기여 (Opt-In)
+                    사용자 피드백 &amp; 익명 벤치마크 기여 (Opt-In Gate · F-53)
                   </h3>
                 </div>
                 <span className="badge-mono">
-                  {optInFeedbackPref ? "기여 의향 ON (전송 전 미리보기)" : "기본값 OFF"}
+                  {privacyConfig.optInContributionEnabled
+                    ? "Opt-In 활성 (수동 미리보기 필수)"
+                    : "기본값 OFF"}
                 </span>
               </div>
 
               <div className="banner-notice pass">
-                기본값 OFF · 동의 없이는 어떠한 프롬프트나 결과도 외부로
-                전송되지 않습니다
+                기본값 OFF · 백엔드 <span className="mono">/api/privacy/config</span>{" "}
+                기준으로 관리되며, 바이트 단위 미리보기 및 SHA-256 명시적 동의
+                없이는 어떠한 데이터도 기록·전송되지 않습니다.
               </div>
 
-              <p className="prose">
-                향후 익명화된 <span className="mono">shareable</span> 등급
-                벤치마크 결과 공유 및 제품 개선 피드백 기능에 참여할 의향을
-                미리 설정합니다. <span className="mono">local-only</span>{" "}
-                프로젝트는 호스트 이그레스 가드에 의해 항상 차단되며, 향후 실제
-                제출 시에는 매번 전송 직전 전체 바이트 단위 마스킹(redaction)
-                미리보기와 명시적 확인 절차를 거칩니다. 현재는 백그라운드
-                네트워크 전송이 전혀 수행되지 않습니다.
-              </p>
+              {privacyError && (
+                <div className="banner-notice fail" role="alert">
+                  <strong className="mono">{privacyError.code}:</strong>{" "}
+                  {privacyError.message}
+                </div>
+              )}
 
               <label
-                className="row-inline type-micro"
+                className="optin-switch-row"
                 htmlFor="optin-feedback-toggle"
               >
                 <input
                   id="optin-feedback-toggle"
                   type="checkbox"
-                  checked={optInFeedbackPref}
-                  onChange={(e) => handleToggleOptInFeedback(e.target.checked)}
+                  checked={privacyConfig.optInContributionEnabled}
+                  disabled={privacyLoading || privacySaving}
+                  onChange={(e) =>
+                    void handleToggleOptInContribution(e.target.checked)
+                  }
                 />
                 <span>
-                  익명화된 <span className="mono">shareable</span> 벤치마크
-                  기여 및 피드백 제안 받기 (로컬 설정만 저장 · 자동 전송 없음)
+                  익명화된 <span className="mono">shareable</span> /{" "}
+                  <span className="mono">redacted</span> 피드백 및 벤치마크
+                  기여 기능 활성화 (자동 전송 없음 · 매번 SHA-256 수동 동의 필수)
                 </span>
               </label>
+
+              {/* Interactive Byte-Exact Contribution Composer */}
+              <div className="ui-card stack-sm">
+                <div className="row-between">
+                  <strong className="type-heading">
+                    피드백 / 익명 벤치마크 기여 미리보기 (Byte-Exact Preview)
+                  </strong>
+                  <span className="badge-mono">
+                    현재 프로젝트 등급: {activeProjectDataClass}
+                  </span>
+                </div>
+
+                <p className="type-micro secondary">
+                  현재 활성 프로젝트의 데이터 등급은{" "}
+                  <span className="mono">{activeProjectDataClass}</span>입니다.{" "}
+                  <span className="mono">local-only</span> 등급 프로젝트는
+                  백엔드 이그레스 가드(D-10c, D-24)에 의해 무조건 차단됩니다(
+                  <span className="mono">403 EGRESS_DENIED</span>).
+                </p>
+
+                <div className="split-2">
+                  <div className="field-group">
+                    <label
+                      className="field-label"
+                      htmlFor="contribution-source-kind"
+                    >
+                      기여 유형 (sourceKind)
+                    </label>
+                    <select
+                      id="contribution-source-kind"
+                      className="select-control mono"
+                      value={contribSourceKind}
+                      onChange={(e) => {
+                        const nextKind = e.target.value as
+                          | "feedback"
+                          | "experiment"
+                          | "placement_sweep";
+                        setContribSourceKind(nextKind);
+                        if (nextKind === "experiment" && activeExperimentId) {
+                          setContribSourceId(activeExperimentId);
+                        }
+                        invalidateContributionPreview();
+                      }}
+                    >
+                      {CONTRIBUTION_SOURCE_KINDS.map((item) => (
+                        <option key={item.value} value={item.value}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="field-group">
+                    <label
+                      className="field-label"
+                      htmlFor="contribution-category"
+                    >
+                      분류 (category)
+                    </label>
+                    <select
+                      id="contribution-category"
+                      className="select-control mono"
+                      value={contribCategory}
+                      onChange={(e) => {
+                        setContribCategory(
+                          e.target.value as
+                            | "ux"
+                            | "feature"
+                            | "bug"
+                            | "benchmark",
+                        );
+                        invalidateContributionPreview();
+                      }}
+                    >
+                      {CONTRIBUTION_CATEGORIES.map((item) => (
+                        <option key={item.value} value={item.value}>
+                          {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {contribSourceKind !== "feedback" && (
+                  <div className="field-group">
+                    <label
+                      className="field-label"
+                      htmlFor="contribution-source-id"
+                    >
+                      대상 ID (sourceId —{" "}
+                      {contribSourceKind === "experiment"
+                        ? "Experiment ID"
+                        : "Placement Sweep ID"}
+                      )
+                    </label>
+                    <input
+                      id="contribution-source-id"
+                      type="text"
+                      className="input-control mono"
+                      placeholder={
+                        contribSourceKind === "experiment"
+                          ? "활성 실험 ID (ULID)"
+                          : "배치 스윕 ID"
+                      }
+                      value={contribSourceId}
+                      onChange={(e) => {
+                        setContribSourceId(e.target.value);
+                        invalidateContributionPreview();
+                      }}
+                    />
+                  </div>
+                )}
+
+                <div className="field-group">
+                  <label
+                    className="field-label"
+                    htmlFor="contribution-feedback-note"
+                  >
+                    메모 / 피드백 내용 (feedbackNote · 시크릿·API 키 포함 시
+                    자동 차단)
+                  </label>
+                  <textarea
+                    id="contribution-feedback-note"
+                    className="textarea-control"
+                    rows={3}
+                    placeholder="개선 아이디어, 사용성 피드백 또는 익명 벤치마크 참고 메모를 입력하세요. (local-only 프로젝트 및 시크릿 패턴은 403 fail-closed 차단됩니다)"
+                    value={contribFeedbackNote}
+                    onChange={(e) => {
+                      setContribFeedbackNote(e.target.value);
+                      invalidateContributionPreview();
+                    }}
+                  />
+                </div>
+
+                <div className="row-inline">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={contribPreviewBusy || !client}
+                    onClick={() => void handlePreviewContribution()}
+                  >
+                    <span>
+                      {contribPreviewBusy
+                        ? "미리보기 생성 중..."
+                        : "바이트 단위 페이로드 미리보기 (Preview Payload)"}
+                    </span>
+                  </button>
+                  {!client && (
+                    <span className="type-micro muted">
+                      백엔드 API 클라이언트 연결 시 활성화됩니다.
+                    </span>
+                  )}
+                </div>
+
+                {/* Fail-Closed Error Box (403 EGRESS_DENIED / SECRET_DETECTED / REDACTION_FAILED) */}
+                {contribPreviewError && (
+                  <div
+                    className="banner-notice fail"
+                    role="alert"
+                    data-testid="contribution-preview-error"
+                  >
+                    <strong className="mono">{contribPreviewError.code}:</strong>{" "}
+                    {contribPreviewError.message}
+                  </div>
+                )}
+
+                {/* Byte-Exact Preview Box + Explicit SHA-256 Consent Gate */}
+                {contribPreview && (
+                  <div
+                    className="contribution-preview-box stack-sm"
+                    data-testid="contribution-preview-box"
+                  >
+                    <div className="row-between">
+                      <strong className="type-heading">
+                        전송/기록 예정 바이트 페이로드 (Byte-Exact Preview)
+                      </strong>
+                      <span className="badge-mono">
+                        {contribPreview.byteSize.toLocaleString()} bytes
+                      </span>
+                    </div>
+
+                    <div className="kv-grid">
+                      <span className="kv-key">dataClass</span>
+                      <span className="kv-val mono">
+                        {contribPreview.dataClass}
+                      </span>
+                      <span className="kv-key">redacted</span>
+                      <span className="kv-val mono">
+                        {contribPreview.redacted
+                          ? `true${contribPreview.redactorVersion ? ` (${contribPreview.redactorVersion})` : ""}`
+                          : "false"}
+                      </span>
+                      <span className="kv-key">secretScanPassed</span>
+                      <span className="kv-val mono">
+                        {contribPreview.secretScanPassed ? "true" : "false"}
+                      </span>
+                      <span className="kv-key">payloadSha256</span>
+                      <span className="kv-val mono">
+                        {contribPreview.payloadSha256}
+                      </span>
+                    </div>
+
+                    <pre className="contribution-json-pre">
+                      {contribPreview.payloadJson}
+                    </pre>
+
+                    {!privacyConfig.optInContributionEnabled && (
+                      <div className="banner-notice warn">
+                        상단의 Opt-In 스위치가 꺼져 있습니다. 영수증을 기록하려면
+                        먼저 Opt-In 기여 기능을 활성화하세요.
+                      </div>
+                    )}
+
+                    <label
+                      className="optin-switch-row"
+                      htmlFor="contribution-confirm-checkbox"
+                    >
+                      <input
+                        id="contribution-confirm-checkbox"
+                        type="checkbox"
+                        checked={contribConfirmChecked}
+                        onChange={(e) =>
+                          setContribConfirmChecked(e.target.checked)
+                        }
+                      />
+                      <span>
+                        위 JSON 바이트 내용과 SHA-256 해시를 확인했으며, 익명
+                        기여 영수증 기록에 동의합니다
+                      </span>
+                    </label>
+
+                    {contribSubmitError && (
+                      <div className="banner-notice fail" role="alert">
+                        <strong className="mono">
+                          {contribSubmitError.code}:
+                        </strong>{" "}
+                        {contribSubmitError.message}
+                      </div>
+                    )}
+
+                    <div className="row-inline">
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={
+                          !privacyConfig.optInContributionEnabled ||
+                          !contribConfirmChecked ||
+                          !contribPreview ||
+                          contribSubmitBusy
+                        }
+                        onClick={() => void handleSubmitContribution()}
+                      >
+                        <span>
+                          {contribSubmitBusy
+                            ? "영수증 기록 중..."
+                            : "동의 및 기록 (Submit with SHA-256 Consent)"}
+                        </span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {contribSubmittedReceipt && (
+                  <div
+                    className="banner-notice pass"
+                    role="status"
+                    data-testid="contribution-submit-success"
+                  >
+                    기여 영수증이 append-only 로그에 안전하게 기록되었습니다 ·{" "}
+                    <span className="mono">
+                      {contribSubmittedReceipt.remoteReceiptId ||
+                        contribSubmittedReceipt.id}
+                    </span>{" "}
+                    (SHA-256:{" "}
+                    <span className="mono">
+                      {contribSubmittedReceipt.payloadSha256.slice(0, 12)}
+                    </span>
+                    )
+                  </div>
+                )}
+              </div>
+
+              {/* Append-Only Contribution Receipts Table */}
+              <div className="stack-xs">
+                <div className="row-between">
+                  <h4 className="type-heading">
+                    기여 영수증 이력 ({contributionReceipts.length})
+                  </h4>
+                  <span className="mono type-micro muted">
+                    append-only · SHA-256 verified
+                  </span>
+                </div>
+
+                {contributionReceipts.length === 0 ? (
+                  <p className="type-micro muted">
+                    아직 기록된 기여 영수증이 없습니다.
+                  </p>
+                ) : (
+                  <div className="contribution-receipts-wrap">
+                    <table
+                      className="hairline-table contribution-receipts-table"
+                      data-testid="contribution-receipts-table"
+                    >
+                      <thead>
+                        <tr>
+                          <th>Source</th>
+                          <th>Class</th>
+                          <th>Payload SHA-256</th>
+                          <th>Receipt ID</th>
+                          <th>Created At</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {contributionReceipts.map((rec) => (
+                          <tr key={rec.id}>
+                            <td className="mono type-micro">
+                              {rec.sourceKind}
+                            </td>
+                            <td className="mono type-micro">{rec.dataClass}</td>
+                            <td className="mono type-micro">
+                              {rec.payloadSha256.slice(0, 12)}
+                            </td>
+                            <td className="mono type-micro">
+                              {rec.remoteReceiptId || "—"}
+                            </td>
+                            <td className="mono type-micro muted">
+                              {rec.createdAt}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
             </section>
 
-            {/* CoffeeWithMe Creator Support Card (Static External Link, Zero Tracking) */}
-            <section
-              className="support-card stack-sm"
-              data-testid="coffeewithme-support-card"
-            >
-              <div className="row-between">
-                <div className="row-inline">
-                  <IconCoffee size={18} />
-                  <h3 className="type-heading">
-                    zoorompt 오픈소스 개발 응원하기 (CoffeeWithMe)
-                  </h3>
-                </div>
-                <span className="badge-mono">Local-First · Open Source</span>
-              </div>
-
-              <p className="prose">
-                zoorompt는 로컬 우선·무료 오픈소스 프롬프트 엔지니어링
-                워크벤치입니다. 프로젝트의 지속적인 발전과 아카데미/레벨테스트
-                확장을 위해 커피 한 잔으로 후원하실 수 있습니다.
-              </p>
-
-              <div className="row-inline">
-                <a
-                  className="btn btn-secondary"
-                  href="https://buymeacoffee.com/zoorompt"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <span>CoffeeWithMe로 후원하기 ↗</span>
-                </a>
-                <span className="type-micro muted">
-                  외부 새 탭으로 이동합니다 · 추적 스크립트 및 임베드 없음
+            {/* F-54: Enterprise Sponsorship Toggle & CoffeeWithMe Card */}
+            <section className="stack-sm">
+              <label
+                className="enterprise-toggle-row"
+                htmlFor="hide-sponsorship-toggle"
+              >
+                <input
+                  id="hide-sponsorship-toggle"
+                  type="checkbox"
+                  checked={privacyConfig.hideSponsorshipLinks}
+                  disabled={privacyLoading || privacySaving}
+                  onChange={(e) =>
+                    void handleToggleHideSponsorship(e.target.checked)
+                  }
+                />
+                <span>
+                  엔터프라이즈 모드: CoffeeWithMe 후원 배너 숨기기 (
+                  <span className="mono">hideSponsorshipLinks</span>)
                 </span>
-              </div>
+              </label>
+
+              {!privacyConfig.hideSponsorshipLinks && (
+                <section
+                  className="support-card stack-sm"
+                  data-testid="coffeewithme-support-card"
+                >
+                  <div className="row-between">
+                    <div className="row-inline">
+                      <IconCoffee size={18} />
+                      <h3 className="type-heading">
+                        zoorompt 오픈소스 개발 응원하기 (CoffeeWithMe)
+                      </h3>
+                    </div>
+                    <span className="badge-mono">Local-First · Open Source</span>
+                  </div>
+
+                  <p className="prose">
+                    zoorompt는 로컬 우선·무료 오픈소스 프롬프트 엔지니어링
+                    워크벤치입니다. 프로젝트의 지속적인 발전과
+                    아카데미/레벨테스트 확장을 위해 커피 한 잔으로 후원하실 수
+                    있습니다.
+                  </p>
+
+                  <div className="row-inline">
+                    <a
+                      className="btn btn-secondary"
+                      href={
+                        privacyConfig.sponsorshipUrl ||
+                        "https://buymeacoffee.com/zoorompt"
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <span>CoffeeWithMe로 후원하기 ↗</span>
+                    </a>
+                    <span className="type-micro muted">
+                      외부 새 탭으로 이동합니다 · 추적 스크립트 및 임베드 없음
+                    </span>
+                  </div>
+                </section>
+              )}
             </section>
           </div>
         )}

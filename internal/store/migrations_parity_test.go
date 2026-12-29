@@ -72,8 +72,8 @@ func TestSQLiteAndPostgresMigrationParity(t *testing.T) {
 	sqTables := parseCreateTables(sqRaw)
 	pgTables := parseCreateTables(pgRaw)
 
-	const wantTables = 40
-	const wantRLSTables = 39
+	const wantTables = 43
+	const wantRLSTables = 42
 
 	if len(sqTables) != wantTables {
 		t.Fatalf("expected %d SQLite tables, got %d", wantTables, len(sqTables))
@@ -92,7 +92,7 @@ func TestSQLiteAndPostgresMigrationParity(t *testing.T) {
 		}
 	}
 
-	// Verify Postgres enables Row Level Security on all 39 synced tables (all except machine-local audit).
+	// Verify Postgres enables Row Level Security on all 42 synced tables (all except machine-local audit).
 	reRLS := regexp.MustCompile(`(?i)ALTER\s+TABLE\s+"?([a-z_]+)"?\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY;`)
 	rlsSet := make(map[string]bool)
 	for _, m := range reRLS.FindAllStringSubmatch(pgRaw, -1) {
@@ -113,7 +113,7 @@ func TestSQLiteAndPostgresMigrationParity(t *testing.T) {
 		}
 	}
 
-	// Verify SQLite has BEFORE UPDATE immutability trigger on all 40 tables (N-04, D-18).
+	// Verify SQLite has BEFORE UPDATE immutability trigger on all 43 tables (N-04, D-18).
 	reTrg := regexp.MustCompile(`(?i)CREATE\s+TRIGGER\s+IF\s+NOT\s+EXISTS\s+trg_no_update_[a-z_]+\s+BEFORE\s+UPDATE\s+ON\s+"?([a-z_]+)"?`)
 	trgSet := make(map[string]bool)
 	for _, m := range reTrg.FindAllStringSubmatch(sqRaw, -1) {
@@ -154,7 +154,7 @@ func TestSQLiteAndPostgresMigrationParity(t *testing.T) {
 	}
 
 	// Verify Postgres migrations define explicit append-only CREATE POLICY (FOR SELECT + FOR INSERT,
-	// ZERO FOR UPDATE / FOR DELETE / FOR ALL) covering all 39 RLS-enabled tables (F-27, D-07, N-04).
+	// ZERO FOR UPDATE / FOR DELETE / FOR ALL) covering all 42 RLS-enabled tables (F-27, D-07, N-04).
 	pgCode := stripSQLComments(pgRaw)
 	reSelectPolicy := regexp.MustCompile(`(?i)CREATE\s+POLICY\s+zoorompt_owner_select\s+ON\s+%I\s+FOR\s+SELECT\s+TO\s+CURRENT_USER\s+USING\s*\(\s*true\s*\)`)
 	reInsertPolicy := regexp.MustCompile(`(?i)CREATE\s+POLICY\s+zoorompt_owner_insert\s+ON\s+%I\s+FOR\s+INSERT\s+TO\s+CURRENT_USER\s+WITH\s+CHECK\s*\(\s*true\s*\)`)
@@ -170,15 +170,15 @@ func TestSQLiteAndPostgresMigrationParity(t *testing.T) {
 		t.Fatalf("N-04 VIOLATION: forbidden mutating/deleting RLS policy in postgres migrations: %s", m)
 	}
 
-	policyTables := parsePolicyLoopTables(t, migrations.Postgres, "postgres/003_rls_policies.sql")
+	policyTables := parseAllPolicyLoopTables(t, migrations.Postgres, "postgres/*.sql", reSelectPolicy, reInsertPolicy)
 	if len(policyTables) != wantRLSTables {
-		t.Fatalf("expected %d RLS policy tables in 003_rls_policies.sql, got %d", wantRLSTables, len(policyTables))
+		t.Fatalf("expected %d RLS policy tables across postgres/*.sql, got %d", wantRLSTables, len(policyTables))
 	}
 	if policyTables["audit"] {
 		t.Fatalf("machine-local audit table must not have cloud RLS policies")
 	}
 	if !reflect.DeepEqual(policyTables, rlsSet) {
-		t.Fatalf("RLS policy table set in 003_rls_policies.sql does not match ENABLE ROW LEVEL SECURITY table set:\n  policies: %v\n  rls:      %v", policyTables, rlsSet)
+		t.Fatalf("RLS policy table set across postgres/*.sql does not match ENABLE ROW LEVEL SECURITY table set:\n  policies: %v\n  rls:      %v", policyTables, rlsSet)
 	}
 }
 
@@ -194,25 +194,44 @@ func stripSQLComments(sqlText string) string {
 	return sb.String()
 }
 
-func parsePolicyLoopTables(t *testing.T, fsys fs.FS, filePath string) map[string]bool {
+func parseAllPolicyLoopTables(t *testing.T, fsys fs.FS, pattern string, reSelect, reInsert *regexp.Regexp) map[string]bool {
 	t.Helper()
-	raw, err := fs.ReadFile(fsys, filePath)
+	files, err := fs.Glob(fsys, pattern)
 	if err != nil {
-		t.Fatalf("read %s: %v", filePath, err)
+		t.Fatalf("glob %s: %v", pattern, err)
 	}
-	code := stripSQLComments(string(raw))
+	sort.Strings(files)
+
+	reDoBlock := regexp.MustCompile(`(?is)DO\s+\$\$(.*?)\$\$;`)
 	reArr := regexp.MustCompile(`(?is)FOREACH\s+tbl\s+IN\s+ARRAY\s+ARRAY\s*\[(.*?)\]`)
-	m := reArr.FindStringSubmatch(code)
-	if len(m) < 2 {
-		t.Fatalf("%s missing FOREACH tbl IN ARRAY ARRAY[...] policy loop", filePath)
-	}
 	reItem := regexp.MustCompile(`'([a-z_]+)'`)
+
 	out := make(map[string]bool)
-	for _, im := range reItem.FindAllStringSubmatch(m[1], -1) {
-		if out[im[1]] {
-			t.Fatalf("duplicate table %q in %s policy loop", im[1], filePath)
+	for _, filePath := range files {
+		raw, err := fs.ReadFile(fsys, filePath)
+		if err != nil {
+			t.Fatalf("read %s: %v", filePath, err)
 		}
-		out[im[1]] = true
+		code := stripSQLComments(string(raw))
+		for _, bm := range reDoBlock.FindAllStringSubmatch(code, -1) {
+			block := bm[1]
+			if !strings.Contains(strings.ToUpper(block), "CREATE POLICY") {
+				continue
+			}
+			if !reSelect.MatchString(block) || !reInsert.MatchString(block) {
+				t.Fatalf("%s policy DO block missing required SELECT/INSERT owner policies", filePath)
+			}
+			m := reArr.FindStringSubmatch(block)
+			if len(m) < 2 {
+				t.Fatalf("%s policy DO block missing FOREACH tbl IN ARRAY ARRAY[...] loop", filePath)
+			}
+			for _, im := range reItem.FindAllStringSubmatch(m[1], -1) {
+				if out[im[1]] {
+					t.Fatalf("duplicate table %q across postgres RLS policy loops (seen again in %s)", im[1], filePath)
+				}
+				out[im[1]] = true
+			}
+		}
 	}
 	return out
 }

@@ -21,8 +21,8 @@ func TestOpenCreates40TablesAndBlocksAllUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AllTableNames: %v", err)
 	}
-	if len(tables) != 40 {
-		t.Fatalf("expected 40 tables in SQLite, got %d: %v", len(tables), tables)
+	if len(tables) != 43 {
+		t.Fatalf("expected 43 tables in SQLite, got %d: %v", len(tables), tables)
 	}
 
 	// Engine-level append-only immutability check (N-04, D-18).

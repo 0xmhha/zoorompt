@@ -26,6 +26,7 @@ type HostConfig struct {
 	Store             *store.Store
 	Gate              *egress.Gate
 	LLM               LLMCompleter
+	DriveBroker       StorageDriveBroker
 	GitCloner         GitCloner
 	HomeDir           string
 	ProgressSink      ProgressSink
@@ -56,18 +57,22 @@ type crashTracker struct {
 }
 
 type activeTask struct {
-	method             string
-	dataClass          store.DataClass
-	llmPurpose         egress.Purpose
-	runProvider        string
-	runAuthMode        string
-	authorConfirmed    bool
-	triggeredByEvent   bool
-	allowedBlobHashes  map[string]struct{}
-	mu                 sync.Mutex
-	spentUSD           float64
-	llmCallCount       int
-	blobReadCount      int
+	method                    string
+	dataClass                 store.DataClass
+	llmPurpose                egress.Purpose
+	runProvider               string
+	runAuthMode               string
+	authorConfirmed           bool
+	triggeredByEvent          bool
+	allowedBlobHashes         map[string]struct{}
+	storageAllowedArchivePath string
+	storageAllowedDestPath    string
+	storageConsentConfirmed   bool
+	mu                        sync.Mutex
+	spentUSD                  float64
+	llmCallCount              int
+	blobReadCount             int
+	driveBrokerCallCount      int
 }
 
 type pluginProcess struct {
@@ -992,8 +997,19 @@ func (h *Host) InvokeStoragePush(ctx context.Context, installID string, dataClas
 	if dataClass == store.ClassRedacted {
 		execClass = store.ClassRedacted
 	}
+	taskClass := dataClass
+	if !taskClass.Valid() {
+		taskClass = store.ClassLocalOnly
+	}
+	task := &activeTask{
+		method:                    "storage/push",
+		dataClass:                 taskClass,
+		allowedBlobHashes:         map[string]struct{}{},
+		storageAllowedArchivePath: params.ArchivePath,
+		storageConsentConfirmed:   consentConfirmed,
+	}
 	var res StoragePushResult
-	if _, err := h.invokeRPC(ctx, installID, execClass, "storage", "storage/push", params, nil, &res); err != nil {
+	if _, err := h.invokeRPC(ctx, installID, execClass, "storage", "storage/push", params, task, &res); err != nil {
 		return StoragePushResult{}, err
 	}
 	return res, nil
@@ -1004,8 +1020,18 @@ func (h *Host) InvokeStoragePull(ctx context.Context, installID string, dataClas
 	if dataClass == store.ClassRedacted {
 		execClass = store.ClassRedacted
 	}
+	taskClass := dataClass
+	if !taskClass.Valid() {
+		taskClass = store.ClassLocalOnly
+	}
+	task := &activeTask{
+		method:                 "storage/pull",
+		dataClass:              taskClass,
+		allowedBlobHashes:      map[string]struct{}{},
+		storageAllowedDestPath: params.DestPath,
+	}
 	var res StoragePullResult
-	if _, err := h.invokeRPC(ctx, installID, execClass, "storage", "storage/pull", params, nil, &res); err != nil {
+	if _, err := h.invokeRPC(ctx, installID, execClass, "storage", "storage/pull", params, task, &res); err != nil {
 		return StoragePullResult{}, err
 	}
 	return res, nil
@@ -1016,8 +1042,17 @@ func (h *Host) InvokeStorageList(ctx context.Context, installID string, dataClas
 	if dataClass == store.ClassRedacted {
 		execClass = store.ClassRedacted
 	}
+	taskClass := dataClass
+	if !taskClass.Valid() {
+		taskClass = store.ClassLocalOnly
+	}
+	task := &activeTask{
+		method:            "storage/list",
+		dataClass:         taskClass,
+		allowedBlobHashes: map[string]struct{}{},
+	}
 	var res StorageListResult
-	if _, err := h.invokeRPC(ctx, installID, execClass, "storage", "storage/list", map[string]any{}, nil, &res); err != nil {
+	if _, err := h.invokeRPC(ctx, installID, execClass, "storage", "storage/list", map[string]any{}, task, &res); err != nil {
 		return StorageListResult{}, err
 	}
 	if res.Snapshots == nil {
@@ -1895,6 +1930,100 @@ func (h *Host) handleReverseRPC(proc *pluginProcess, req rpcMessage) {
 		}
 
 		reply(llmResp, nil)
+
+	case "host/storageDriveRequest":
+		ctx := context.Background()
+		task := proc.getActiveTask()
+		// 1. Active Task & Capability Checks (F-52, D-23, N-08):
+		//    - Outside any active request -> -32006 (CodeNoActiveRequest) + audit.
+		//    - Non-storage plugin (missing "storage" extensionPoint) -> -32001 (CodePermissionDenied) + audit.
+		//    - Active request is not storage/push, storage/pull, or storage/list -> -32006 + audit.
+		if task == nil {
+			h.appendAudit(ctx, "plugin:"+proc.pluginID, "plugin.drive_broker", "host/storageDriveRequest", "backup:google_drive", string(proc.dataClass), "deny:NO_ACTIVE_REQUEST")
+			reply(nil, &RPCError{Code: CodeNoActiveRequest, Message: "host/storageDriveRequest is forbidden outside an active storage/* request (-32006)"})
+			return
+		}
+		if !hasExtensionPoint(proc.manifest, "storage") {
+			h.appendAudit(ctx, "plugin:"+proc.pluginID, "plugin.drive_broker", "host/storageDriveRequest", "backup:google_drive", string(task.dataClass), "deny:STORAGE_CAPABILITY_REQUIRED")
+			reply(nil, &RPCError{Code: CodePermissionDenied, Message: "plugin does not declare the storage extensionPoint (-32001)"})
+			return
+		}
+		if !isActiveStorageMethod(task.method) {
+			h.appendAudit(ctx, "plugin:"+proc.pluginID, "plugin.drive_broker", "host/storageDriveRequest", "backup:google_drive", string(task.dataClass), "deny:NO_ACTIVE_STORAGE_REQUEST")
+			reply(nil, &RPCError{Code: CodeNoActiveRequest, Message: fmt.Sprintf("host/storageDriveRequest is forbidden during %s (requires active storage/* request)", task.method)})
+			return
+		}
+		if h.cfg.DriveBroker == nil {
+			h.appendAudit(ctx, "plugin:"+proc.pluginID, "plugin.drive_broker", "host/storageDriveRequest", "backup:google_drive", string(task.dataClass), "deny:DRIVE_BROKER_UNCONFIGURED")
+			reply(nil, &RPCError{Code: CodePermissionDenied, Message: "host Google Drive broker is not configured"})
+			return
+		}
+
+		// 2. Rate Limit (-32009): max 8 host/storageDriveRequest calls per active request.
+		task.mu.Lock()
+		if task.driveBrokerCallCount >= MaxDriveBrokerCallsPerRequest {
+			task.mu.Unlock()
+			h.appendAudit(ctx, "plugin:"+proc.pluginID, "plugin.drive_broker", "host/storageDriveRequest", "backup:google_drive", string(task.dataClass), "deny:RATE_LIMIT_EXCEEDED")
+			reply(nil, &RPCError{Code: CodeRateLimitExceeded, Message: "host/storageDriveRequest rate limit exceeded (-32009)"})
+			return
+		}
+		task.driveBrokerCallCount++
+		task.mu.Unlock()
+
+		var params StorageDriveBrokerRequest
+		if err := json.Unmarshal(req.Params, &params); err != nil {
+			reply(nil, &RPCError{Code: CodeInvalidParams, Message: "invalid host/storageDriveRequest params"})
+			return
+		}
+		params.Operation = strings.TrimSpace(params.Operation)
+
+		// 3. Scope Containment (-32001): prevent plugins from uploading/downloading arbitrary local paths.
+		switch params.Operation {
+		case "upload":
+			if task.method != "storage/push" || !storageScopePathMatches(params.ArchivePath, task.storageAllowedArchivePath) {
+				h.appendAudit(ctx, "plugin:"+proc.pluginID, "plugin.drive_broker", "upload", "backup:google_drive", string(task.dataClass), "deny:ARCHIVE_PATH_OUT_OF_SCOPE")
+				reply(nil, &RPCError{Code: CodePermissionDenied, Message: "upload archivePath is outside the active storage/push scope (-32001)"})
+				return
+			}
+		case "download":
+			if task.method != "storage/pull" || !storageScopePathMatches(params.DestPath, task.storageAllowedDestPath) {
+				h.appendAudit(ctx, "plugin:"+proc.pluginID, "plugin.drive_broker", "download", "backup:google_drive", string(task.dataClass), "deny:DEST_PATH_OUT_OF_SCOPE")
+				reply(nil, &RPCError{Code: CodePermissionDenied, Message: "download destPath is outside the active storage/pull scope (-32001)"})
+				return
+			}
+		case "list":
+			// Allowed inside active storage/list, storage/push, or storage/pull (already verified above).
+		default:
+			reply(nil, &RPCError{Code: CodeInvalidParams, Message: fmt.Sprintf("unsupported host/storageDriveRequest operation %q", params.Operation)})
+			return
+		}
+
+		// 4. Populate host-derived trust fields (never plugin-controlled) and dispatch to DriveBroker.
+		brokerReq := params
+		brokerReq.Actor = "plugin:" + proc.pluginID
+		brokerReq.PluginID = proc.pluginID
+		brokerReq.DataClass = task.dataClass
+		if !brokerReq.DataClass.Valid() {
+			brokerReq.DataClass = store.ClassLocalOnly
+		}
+		brokerReq.ConsentConfirmed = task.storageConsentConfirmed
+
+		brokerCtx, cancel := context.WithTimeout(ctx, lookupMethodTimeout(task.method, h.cfg.MethodTimeouts))
+		defer cancel()
+
+		brokerResp, err := h.cfg.DriveBroker.HandleDriveRequest(brokerCtx, brokerReq)
+		if err != nil {
+			code := CodeInternalError
+			if errors.Is(err, egress.ErrConsentRequired) || errors.Is(err, egress.ErrEgressDenied) || errors.Is(err, ErrPermissionDenied) {
+				code = CodePermissionDenied
+			}
+			reply(nil, &RPCError{Code: code, Message: sanitizeDriveBrokerErrorMessage(err)})
+			return
+		}
+		if params.Operation == "list" && brokerResp.Snapshots == nil {
+			brokerResp.Snapshots = []StorageSnapshot{}
+		}
+		reply(brokerResp, nil)
 
 	case "host/log":
 		if !proc.logLim.Allow(h.clock()) {

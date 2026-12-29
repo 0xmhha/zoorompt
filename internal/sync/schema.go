@@ -13,8 +13,8 @@ import (
 	"github.com/0xmhha/zoorompt/internal/store"
 )
 
-// tableSpec defines the exact schema metadata for one of the 39 synced tables.
-// Every column and PK matches migrations/{sqlite,postgres}/{001_initial,002_rule_evidence}.sql verbatim.
+// tableSpec defines the exact schema metadata for one of the 42 synced tables.
+// Every column and PK matches migrations/{sqlite,postgres}/{001_initial,002_rule_evidence,004_phase2b_extensions}.sql verbatim.
 type tableSpec struct {
 	Name         string
 	Columns      []string
@@ -275,6 +275,35 @@ func init() {
 			Columns: []string{"id", "workshop_id", "step_id", "version_id", "run_id", "status", "recorded_at"},
 			PK:      []string{"id"},
 		},
+		{
+			Name: "placement_sweeps",
+			Columns: []string{
+				"id", "project_id", "base_version_id", "file_path",
+				"target_block_id", "target_role", "arms_json", "status",
+				"sensitivity_score", "litm_delta", "recommended_pos",
+				"report_json", "created_at",
+			},
+			PK:       []string{"id"},
+			TextCols: []string{"file_path", "arms_json", "report_json"},
+		},
+		{
+			Name: "academy_progress",
+			Columns: []string{
+				"id", "provider_track", "module_id", "step_id",
+				"event_kind", "run_id", "score", "evidence_hash", "created_at",
+			},
+			PK: []string{"id"},
+		},
+		{
+			Name: "contribution_receipts",
+			Columns: []string{
+				"id", "source_kind", "source_id", "data_class",
+				"redactor_version", "payload_sha256", "consent_confirmed_at",
+				"destination", "remote_receipt_id", "summary_json", "created_at",
+			},
+			PK:       []string{"id"},
+			TextCols: []string{"summary_json"},
+		},
 	}
 
 	tableSchemas = make(map[string]*tableSpec, len(specs))
@@ -299,7 +328,7 @@ func init() {
 	}
 }
 
-// IsSyncedTable reports whether name is in the explicit 39-table cloud sync allow-list.
+// IsSyncedTable reports whether name is in the explicit 42-table cloud sync allow-list.
 // Machine-local `audit` always returns false.
 func IsSyncedTable(name string) bool {
 	_, ok := tableSchemas[name]
@@ -429,7 +458,7 @@ func rowString(row map[string]any, col string) string {
 	}
 }
 
-// EffectiveRowClass computes the exact D-10f data class for any row in any of the 39 synced tables.
+// EffectiveRowClass computes the exact D-10f data class for any row in any of the 42 synced tables.
 // Every derivation fails closed to store.ClassLocalOnly on unknown tables, missing references, or errors.
 func EffectiveRowClass(ctx context.Context, st *store.Store, table string, row map[string]any) (store.DataClass, error) {
 	switch table {
@@ -646,6 +675,34 @@ func EffectiveRowClass(ctx context.Context, st *store.Store, table string, row m
 			return store.ClassLocalOnly, nil
 		}
 		return cls, err
+
+	case "placement_sweeps":
+		p, err := st.GetProject(ctx, rowString(row, "project_id"))
+		if err != nil {
+			return store.ClassLocalOnly, failClosedNotFound(err)
+		}
+		vCls, err := st.EffectiveVersionClass(ctx, rowString(row, "base_version_id"))
+		if err != nil {
+			return store.ClassLocalOnly, failClosedNotFound(err)
+		}
+		return store.MaxClass(p.DataClass, vCls), nil
+
+	case "academy_progress":
+		if runID := rowString(row, "run_id"); runID != "" {
+			cls, err := st.EffectiveRunClass(ctx, runID)
+			if errors.Is(err, store.ErrNotFound) {
+				return store.ClassLocalOnly, nil
+			}
+			return cls, err
+		}
+		return store.ClassShareable, nil
+
+	case "contribution_receipts":
+		cls := store.DataClass(rowString(row, "data_class"))
+		if cls != store.ClassShareable && cls != store.ClassRedacted {
+			return store.ClassLocalOnly, fmt.Errorf("invalid contribution_receipts data_class %q", cls)
+		}
+		return cls, nil
 
 	default:
 		return store.ClassLocalOnly, fmt.Errorf("%w: %q", ErrUnsyncedTable, table)
