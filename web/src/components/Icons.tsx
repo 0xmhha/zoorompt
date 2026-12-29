@@ -211,6 +211,103 @@ export const IconPluginPuzzle: React.FC<IconProps> = ({ size = 17 }) => (
   </svg>
 );
 
+export const IconPalette: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M9 2.5a6.5 6.5 0 1 0 0 13h1.35a1.65 1.65 0 0 0 1.2-2.78 1.5 1.5 0 0 1 1.1-2.52H14a1.5 1.5 0 0 0 1.5-1.5A6.2 6.2 0 0 0 9 2.5Z" />
+    <circle cx="6.2" cy="7.3" r="0.8" fill="currentColor" stroke="none" />
+    <circle cx="9" cy="5.7" r="0.8" fill="currentColor" stroke="none" />
+    <circle cx="11.8" cy="7.3" r="0.8" fill="currentColor" stroke="none" />
+    <circle cx="6.5" cy="10.7" r="0.8" fill="currentColor" stroke="none" />
+  </svg>
+);
+
+export const IconCoffee: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M3.5 7h8.75v4.5a3.5 3.5 0 0 1-3.5 3.5H7a3.5 3.5 0 0 1-3.5-3.5V7Z" />
+    <path d="M12.25 8h1.5a1.75 1.75 0 0 1 0 3.5h-1.5" />
+    <path d="M6 3.5c0 .9.7 1.1.7 2M8.75 3.25c0 .9.7 1.1.7 2" />
+  </svg>
+);
+
+export const IconFeedback: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M3.25 4.25h11.5a1.25 1.25 0 0 1 1.25 1.25v6.25a1.25 1.25 0 0 1-1.25 1.25H7.25L4 15.5V13h-.75A1.25 1.25 0 0 1 2 11.75V5.5a1.25 1.25 0 0 1 1.25-1.25Z" />
+    <path d="M6 7.75h6M6 10.25h3.75" />
+  </svg>
+);
+
+export const IconAcademy: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M9 3.25 2.5 6.5 9 9.75l6.5-3.25L9 3.25Z" />
+    <path d="M4.75 7.8v3.7c0 1.2 1.9 2.25 4.25 2.25s4.25-1.05 4.25-2.25V7.8" />
+    <path d="M15.5 6.5v4.5" />
+  </svg>
+);
+
+export const IconTrophy: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <path d="M5.5 3.25h7v4a3.5 3.5 0 0 1-7 0v-4Z" />
+    <path d="M5.5 4.75H3.5a1.5 1.5 0 0 0 0 3h2M12.5 4.75h2a1.5 1.5 0 0 1 0 3h-2" />
+    <path d="M9 10.75v3M6.25 14.75h5.5" />
+  </svg>
+);
+
+export const IconPlacement: React.FC<IconProps> = ({ size = 17 }) => (
+  <svg {...baseProps(size)}>
+    <rect x="3" y="3.25" width="7.5" height="2.75" rx="0.8" />
+    <rect x="3" y="7.75" width="7.5" height="2.75" rx="0.8" />
+    <rect x="3" y="12.25" width="7.5" height="2.75" rx="0.8" />
+    <path d="M14 4.5v9M12.25 6.25 14 4.5l1.75 1.75M12.25 11.75 14 13.5l1.75-1.75" />
+  </svg>
+);
+
+const SAFE_SWATCH_RE =
+  /^(#[0-9a-fA-F]{3,8}|(oklch|rgb|rgba|hsl|hsla)\([0-9a-zA-Z.,%\s/+-]+\))$/;
+
+/**
+ * 100% CSP-safe color swatch strip rendered using SVG presentation `fill`
+ * attributes (zero inline `style=` attributes, N-10 compliant).
+ */
+export const ThemeSwatches: React.FC<{
+  swatches: string[];
+  size?: number;
+  label?: string;
+}> = ({ swatches, size = 12, label = "Theme color palette" }) => {
+  const safe = swatches
+    .filter((s) => typeof s === "string" && SAFE_SWATCH_RE.test(s.trim()))
+    .slice(0, 5);
+  if (safe.length === 0) return null;
+  const r = size * 0.42;
+  const gap = size * 0.28;
+  const step = size * 0.84 + gap;
+  const width = Math.ceil(safe.length * step + 2);
+  const height = size + 2;
+
+  return (
+    <svg
+      width={width}
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+      className="theme-swatches-svg"
+      role="img"
+      aria-label={label}
+    >
+      {safe.map((color, idx) => (
+        <circle
+          key={`${color}-${idx}`}
+          cx={r + 1 + idx * step}
+          cy={height / 2}
+          r={r}
+          fill={color.trim()}
+          stroke="currentColor"
+          strokeOpacity={0.22}
+          strokeWidth={0.9}
+        />
+      ))}
+    </svg>
+  );
+};
+
 export const PluginIcon: React.FC<{ icon?: string; size?: number }> = ({
   icon,
   size = 17,
@@ -234,6 +331,8 @@ export const PluginIcon: React.FC<{ icon?: string; size?: number }> = ({
       return <IconPluginShield size={size} />;
     case "storage":
       return <IconPluginStorage size={size} />;
+    case "palette":
+      return <IconPalette size={size} />;
     default:
       return <IconPluginPuzzle size={size} />;
   }

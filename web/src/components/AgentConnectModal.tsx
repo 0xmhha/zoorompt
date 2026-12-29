@@ -102,6 +102,9 @@ export const AgentConnectModal: React.FC<AgentConnectModalProps> = ({
   onSaveSecret,
 }) => {
   const [cardModels, setCardModels] = useState<Record<string, string>>({});
+  const [expandedRunners, setExpandedRunners] = useState<
+    Record<string, boolean>
+  >({});
   const [testingById, setTestingById] = useState<Record<string, boolean>>({});
   const [testResults, setTestResults] = useState<
     Record<string, RunnerTestResultDTO>
@@ -481,46 +484,85 @@ export const AgentConnectModal: React.FC<AgentConnectModalProps> = ({
                       </div>
                     </div>
 
-                    {r.recommendedModels.length > 0 && (
-                      <div className="stack-xs">
-                        <span className="type-micro muted">추천 모델</span>
-                        <div
-                          className="runner-model-chips"
-                          role="group"
-                          aria-label={`${r.name} 추천 모델 선택`}
-                        >
-                          {r.recommendedModels.map((m) => {
-                            const isModelSelected = chosenModel === m.id;
-                            const isPriorityModel =
-                              PRIORITY_MODEL_IDS.has(m.id) || m.recommended;
-                            return (
+                    {r.recommendedModels.length > 0 && (() => {
+                      const allModels = r.recommendedModels;
+                      const recommendedCount = allModels.filter(
+                        (m) => m.recommended,
+                      ).length;
+                      const defaultVisible =
+                        recommendedCount < 2
+                          ? allModels.filter(
+                              (m, idx) =>
+                                idx < 3 || m.recommended || m.id === chosenModel,
+                            )
+                          : allModels.filter(
+                              (m) => m.recommended || m.id === chosenModel,
+                            );
+                      const isExpanded = Boolean(expandedRunners[r.id]);
+                      const visibleModels = isExpanded
+                        ? allModels
+                        : defaultVisible;
+                      const hiddenCount =
+                        allModels.length - defaultVisible.length;
+
+                      return (
+                        <div className="stack-xs">
+                          <span className="type-micro muted">추천 모델</span>
+                          <div
+                            className="runner-model-chips"
+                            role="group"
+                            aria-label={`${r.name} 추천 모델 선택`}
+                          >
+                            {visibleModels.map((m) => {
+                              const isModelSelected = chosenModel === m.id;
+                              const isPriorityModel =
+                                PRIORITY_MODEL_IDS.has(m.id) || m.recommended;
+                              return (
+                                <button
+                                  key={m.id}
+                                  type="button"
+                                  className={`model-chip${
+                                    isModelSelected ? " selected" : ""
+                                  }`}
+                                  aria-pressed={isModelSelected}
+                                  onClick={() =>
+                                    setCardModels((prev) => ({
+                                      ...prev,
+                                      [r.id]: m.id,
+                                    }))
+                                  }
+                                >
+                                  <span>{m.label}</span>
+                                  <span className="mono type-micro muted">
+                                    {m.id}
+                                  </span>
+                                  {isPriorityModel && (
+                                    <span className="pill type-micro">추천</span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                            {hiddenCount > 0 && (
                               <button
-                                key={m.id}
                                 type="button"
-                                className={`runner-model-chip${
-                                  isModelSelected ? " active" : ""
-                                }${isPriorityModel ? " priority" : ""}`}
-                                aria-pressed={isModelSelected}
+                                className="model-expand-btn"
+                                aria-expanded={isExpanded}
                                 onClick={() =>
-                                  setCardModels((prev) => ({
+                                  setExpandedRunners((prev) => ({
                                     ...prev,
-                                    [r.id]: m.id,
+                                    [r.id]: !prev[r.id],
                                   }))
                                 }
                               >
-                                <span>{m.label}</span>
-                                <span className="mono type-micro muted">
-                                  {m.id}
-                                </span>
-                                {isPriorityModel && (
-                                  <span className="pill type-micro">추천</span>
-                                )}
+                                {isExpanded
+                                  ? "추천 모델만 보기"
+                                  : `+ ${hiddenCount}개 모델 더 보기`}
                               </button>
-                            );
-                          })}
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    )}
+                      );
+                    })()}
 
                     <div className="row-between">
                       <div className="row">

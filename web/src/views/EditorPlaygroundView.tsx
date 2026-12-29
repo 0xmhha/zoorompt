@@ -1,7 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { EditorState } from "@codemirror/state";
+import { EditorState, type Extension, type Range } from "@codemirror/state";
 import {
+  Decoration,
+  type DecorationSet,
   EditorView,
+  ViewPlugin,
+  type ViewUpdate,
   highlightActiveLine,
   highlightActiveLineGutter,
   keymap,
@@ -166,6 +170,101 @@ const QUICK_NOTE_CATEGORIES: { id: PlaybookNoteCategory; label: string }[] = [
 
 const DEFAULT_QC_PROMPT =
   "주어진 작업 요구사항을 정확히 수행하고 핵심 결과를 구조화해 답변해 주세요.";
+
+const frontmatterFenceLineDeco = Decoration.line({
+  class: "cm-frontmatter-line cm-frontmatter-fence",
+});
+const frontmatterBodyLineDeco = Decoration.line({
+  class: "cm-frontmatter-line",
+});
+const frontmatterKeyMarkDeco = Decoration.mark({
+  class: "cm-frontmatter-key",
+});
+
+function buildFrontmatterDecorations(doc: EditorState["doc"]): DecorationSet {
+  if (doc.lines < 2) return Decoration.none;
+  const firstLine = doc.line(1);
+  if (!/^---\s*$/.test(firstLine.text)) return Decoration.none;
+
+  const maxScanLines = Math.min(doc.lines, 60);
+  let closingLineNo = -1;
+  for (let lineNo = 2; lineNo <= maxScanLines; lineNo += 1) {
+    if (/^(---|\.\.\.)\s*$/.test(doc.line(lineNo).text)) {
+      closingLineNo = lineNo;
+      break;
+    }
+  }
+  if (closingLineNo < 2) return Decoration.none;
+
+  const ranges: Range<Decoration>[] = [
+    frontmatterFenceLineDeco.range(firstLine.from),
+  ];
+  for (let lineNo = 2; lineNo < closingLineNo; lineNo += 1) {
+    const line = doc.line(lineNo);
+    ranges.push(frontmatterBodyLineDeco.range(line.from));
+    const keyMatch = /^(\s*[A-Za-z0-9_-]+\s*:)/.exec(line.text);
+    if (keyMatch && keyMatch[1].length > 0) {
+      ranges.push(
+        frontmatterKeyMarkDeco.range(
+          line.from,
+          line.from + keyMatch[1].length,
+        ),
+      );
+    }
+  }
+  const endLine = doc.line(closingLineNo);
+  ranges.push(frontmatterFenceLineDeco.range(endLine.from));
+  return Decoration.set(ranges, true);
+}
+
+const frontmatterViewPlugin = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = buildFrontmatterDecorations(view.state.doc);
+    }
+    update(update: ViewUpdate) {
+      if (update.docChanged) {
+        this.decorations = buildFrontmatterDecorations(update.state.doc);
+      }
+    }
+  },
+  {
+    decorations: (v) => v.decorations,
+  },
+);
+
+const frontmatterBaseTheme = EditorView.baseTheme({
+  ".cm-line.cm-frontmatter-line": {
+    color: "var(--text-secondary)",
+    backgroundColor: "var(--bg-canvas)",
+  },
+  ".cm-line.cm-frontmatter-fence": {
+    color: "var(--text-muted)",
+  },
+  ".cm-line.cm-frontmatter-line span": {
+    textDecoration: "none",
+    fontWeight: "400",
+  },
+  ".cm-frontmatter-key": {
+    color: "var(--accent-focus)",
+    fontWeight: "500",
+  },
+});
+
+/**
+ * Markdown + YAML frontmatter extensions for SKILL.md & prompt authoring.
+ * Disables CommonMark SetextHeading (`text\n---`) so YAML frontmatter blocks
+ * never render as giant bold underlined H2 headings, and styles lines between
+ * opening `---` (line 1) and closing `---` as subtle frontmatter metadata.
+ */
+export function getSkillMarkdownExtensions(): Extension[] {
+  return [
+    markdown({ extensions: { remove: ["SetextHeading"] } }),
+    frontmatterViewPlugin,
+    frontmatterBaseTheme,
+  ];
+}
 
 /**
  * INF-05 Fisher exact minimum achievable two-sided p-value when arm A gets 0/n and arm B gets n/n.
@@ -576,7 +675,7 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
         highlightActiveLineGutter(),
         highlightActiveLine(),
         history(),
-        markdown(),
+        ...getSkillMarkdownExtensions(),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorView.lineWrapping,
@@ -1083,6 +1182,14 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
       <div className="main-stage" data-testid="editor-empty-state">
         <div className="stage-scroll stack-md">
           <div className="empty-state-box">
+            <div className="row-inline">
+              <span
+                className="badge-mono editor-role-badge"
+                data-zone={mode}
+              >
+                {mode === "playground" ? "Playground" : "Editor"}
+              </span>
+            </div>
             <h2 className="type-title">
               로컬 프롬프트 &amp; 스킬 워크벤치 시작하기
             </h2>
@@ -1350,7 +1457,9 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
             }}
           >
             <span>
-              {estimateBusy ? "Estimating..." : "Estimate Cost (N-05)"}
+              {estimateBusy
+                ? "비용 추정 중..."
+                : "서버 비용 추정 (Estimate Cost)"}
             </span>
           </button>
         </div>
@@ -1375,7 +1484,7 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
             </div>
             {estimateResult.authModeConfound && (
               <div className="banner-notice fail">
-                <strong>D-09 Auth-Mode Confound</strong>:{" "}
+                <strong>인증 모드 혼란 변수 경고 (Auth-Mode Confound)</strong>:{" "}
                 {estimateResult.authModeConfoundWarning}
               </div>
             )}
@@ -1385,8 +1494,9 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
             className={`banner-notice ${power.poweredFor05 ? "pass" : "warn"}`}
           >
             <span className="mono">
-              INF-05 Fisher Power: n={expRepeats}/arm ({power.estimatedRuns}{" "}
-              runs/case) · min Fisher p = {power.minPValue}
+              Fisher 검정력 (Statistical Power): n={expRepeats}/arm (
+              {power.estimatedRuns} runs/case) · min Fisher p ={" "}
+              {power.minPValue}
               {power.poweredFor05
                 ? " (p < 0.05 도달 가능)"
                 : " (통계 검증은 n ≥ 4 권장)"}
@@ -1458,7 +1568,10 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
         {/* Compact Editor Header */}
         <div className="stage-header editor-studio-header">
           <div className="stage-header-group minw-0">
-            <span className="badge-mono editor-role-badge">
+            <span
+              className="badge-mono editor-role-badge"
+              data-zone="editor"
+            >
               Editor · 프롬프트/스킬 작성 &amp; 즉시 실행
             </span>
             <h2 className="type-heading editor-title-truncate">
@@ -1672,7 +1785,7 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
                       <HelpTip
                         title="AI 최적화 (v1 → v2)"
                         body="현재 편집 중인 프롬프트 파일과 최근 실행 트레이스·실험 결과·공식 가이드를 근거로 AI 에이전트가 개선안을 제안합니다."
-                        impact="원본 버전은 절대 수정되지 않으며, N-11 보안 스캔과 Unified Diff를 검토한 뒤 원클릭으로 새 버전(v2)을 저장합니다."
+                        impact="원본 버전은 절대 수정되지 않으며, 자동 보안 스캔과 Unified Diff를 검토한 뒤 원클릭으로 새 버전(v2)을 저장합니다."
                         align="left"
                       />
                     </div>
@@ -1836,7 +1949,7 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
                           role="alert"
                         >
                           <strong>
-                            N-11 보안 스캔 경고 (
+                            프롬프트 보안 스캔 경고 (
                             {optimizeResult.securityFindings.length}건)
                           </strong>
                           {optimizeResult.securityFindings.map((sf, idx) => (
@@ -2554,6 +2667,12 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
       {/* Playground A/B Lab Header */}
       <div className="stage-header ab-lab-header">
         <div className="stage-header-group minw-0">
+          <span
+            className="badge-mono editor-role-badge"
+            data-zone="playground"
+          >
+            Playground · A/B 실험실
+          </span>
           <h2 className="type-heading">
             Playground · A/B 비교 테스트 &amp; 디버깅 실험실
           </h2>
@@ -3017,7 +3136,7 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
               <h3 className="type-heading">
                 테스트 케이스 &amp; 채점기 ({cases.length})
               </h3>
-              <span className="type-micro muted">불변 케이스 (F-04)</span>
+              <span className="type-micro muted">불변 테스트 케이스</span>
             </div>
 
             {cases.length > 0 && (
@@ -3202,7 +3321,7 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
 
               <button type="submit" className="btn btn-sm" disabled={caseBusy}>
                 <span>
-                  {caseBusy ? "Adding..." : "Add Immutable Case (F-04)"}
+                  {caseBusy ? "추가 중..." : "불변 테스트 케이스 추가"}
                 </span>
               </button>
             </form>
@@ -3244,7 +3363,7 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
                 <h3 className="type-heading">
                   멀티턴 시나리오 ({scenarios.length})
                 </h3>
-                <span className="type-micro muted">F-39 불변 시나리오</span>
+                <span className="type-micro muted">멀티턴 대화 시나리오</span>
               </div>
 
               {scenarios.length === 0 ? (
@@ -3287,9 +3406,7 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
                 data-testid="guided-advanced-disclosure"
               >
                 <summary className="details-summary">
-                  <span>
-                    고급 다중 케이스 실험 빌더 &amp; 서버 비용 추정기 (N-05)
-                  </span>
+                  <span>고급 다중 케이스 실험 빌더 &amp; 비용 추정기</span>
                   <span className="type-micro mono muted">펼치기</span>
                 </summary>
                 <div className="details-body">{formalExperimentBuilder}</div>
@@ -3297,7 +3414,7 @@ export const EditorPlaygroundView: React.FC<EditorPlaygroundViewProps> = ({
             ) : (
               <div className="ui-card stack-sm">
                 <h3 className="type-heading">
-                  고급 다중 케이스 실험 빌더 &amp; 비용 추정기 (N-05)
+                  고급 다중 케이스 실험 빌더 &amp; 비용 추정기
                 </h3>
                 {formalExperimentBuilder}
               </div>

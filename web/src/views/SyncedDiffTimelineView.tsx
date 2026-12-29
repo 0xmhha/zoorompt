@@ -158,7 +158,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
     const commonExtensions = [
       ...getCodeMirrorCSPExtensions(),
       lineNumbers(),
-      markdown(),
+      markdown({ extensions: { remove: ["SetextHeading"] } }),
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       EditorView.editable.of(false),
       EditorState.readOnly.of(true),
@@ -259,7 +259,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
     }
     if (topV) {
       lines.push(
-        `판정(9-4 Verdict): ${topV.result} · Fisher p=${topV.fisherP.toFixed(4)} · 채택 가능=${
+        `판정(Fisher Verdict): ${topV.result} · Fisher p=${topV.fisherP.toFixed(4)} · 채택 가능=${
           topV.adoptionAllowed ? "허용(allowed)" : "보류(hold)"
         }`,
       );
@@ -330,6 +330,9 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
         <div className="stage-scroll stack-md">
           <div className="empty-state-box">
             <div className="row-inline">
+              <span className="badge-mono" data-zone="timeline">
+                Timeline
+              </span>
               <h2 className="type-heading">
                 Synced v1 ↔ v2 Diff &amp; Decision Timeline
               </h2>
@@ -368,7 +371,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
               </div>
               <div className="glossary-card">
                 <strong className="type-heading">
-                  3. 9-4 Verdict &amp; Blind Vote
+                  3. Fisher 통계 판정 &amp; 블라인드 평가
                 </strong>
                 <p className="type-micro secondary">
                   Fisher 정확 검정 유의확률(p-value)과 라벨을 숨긴 블라인드 쌍대 투표로
@@ -401,6 +404,9 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
       {/* Header with Verdict Rollup, AI Optimize, Playbook Capture, Real Server Export & Blind Vote */}
       <div className="stage-header">
         <div className="stage-header-group">
+          <span className="badge-mono" data-zone="timeline">
+            Timeline
+          </span>
           <h2 className="type-heading">
             Synced v1 ↔ v2 Diff &amp; Decision Timeline
           </h2>
@@ -424,7 +430,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
               </span>
               <HelpTip
                 align="left"
-                title="9-4 / Fisher Verdict (통계적 승자 판정)"
+                title="Fisher Exact Verdict (통계적 승자 판정)"
                 body="다회차 반복 통과율(kA/nA vs kB/nB)과 Fisher 정확 검정 유의확률(p-value)로 우연한 노이즈와 재현 가능한 성능 향상을 구분합니다."
                 impact="환경 장애(env_failed)는 프롬프트 실패율에서 분리되며, 근거가 부족하면 Hold 또는 Tie, unstable로 성급한 채택을 방지합니다."
               />
@@ -433,7 +439,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
           {envFailuresTotal > 0 && (
             <span
               className="badge-mono warn"
-              title="F-12: Environment failures are strictly separated from prompt failure rates"
+              title="환경 장애(env_failed)는 프롬프트 실패율 통계에서 엄격히 분리됩니다."
             >
               env_failed: {envFailuresTotal}
             </span>
@@ -486,7 +492,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
             className="btn btn-sm"
             disabled={!activeExperimentId || exportBusy !== null}
             onClick={() => void handleTriggerExport("csv")}
-            title="Download CSV via GET /api/experiments/{id}/export?format=csv (F-15)"
+            title="실험 결과를 CSV 파일로 내보내기"
           >
             <span>{exportBusy === "csv" ? "..." : "CSV"}</span>
           </button>
@@ -495,7 +501,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
             className="btn btn-sm"
             disabled={!activeExperimentId || exportBusy !== null}
             onClick={() => void handleTriggerExport("json")}
-            title="Download JSON via GET /api/experiments/{id}/export?format=json (F-15)"
+            title="실험 결과를 JSON 파일로 내보내기"
           >
             <span>{exportBusy === "json" ? "..." : "JSON"}</span>
           </button>
@@ -508,8 +514,8 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
             onClick={() => void handleTriggerExport("html")}
             title={
               htmlExportAllowed
-                ? "Download static script-free HTML report via GET /api/experiments/{id}/export?format=html (INF-16)"
-                : `Static HTML export (INF-16) is blocked for ${resolvedDataClass}; requires shareable class.`
+                ? "스크립트가 제거된 정적 HTML 리포트로 내보내기"
+                : `정적 HTML 리포트 내보내기는 shareable 등급에서만 허용됩니다 (현재: ${resolvedDataClass}).`
             }
           >
             <span>{exportBusy === "html" ? "..." : "HTML"}</span>
@@ -520,7 +526,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
             disabled={!activeExperimentId}
             onClick={onOpenBlindVote}
           >
-            <span>Blind Vote (F-13)</span>
+            <span>블라인드 평가 (Blind Vote)</span>
           </button>
           <HelpTip
             align="right"
@@ -531,20 +537,20 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
         </div>
       </div>
 
-      {/* D-09 Confound Warning Banner */}
+      {/* Confound Warning Banner */}
       {confoundWarnings.length > 0 && (
         <div className="toast-bar" data-kind="warn" role="alert">
           <span>
-            <strong>D-09 Confound Warning:</strong>{" "}
+            <strong>실행 조건 혼란 변수 경고 (Confound Warning):</strong>{" "}
             {confoundWarnings.join(" · ")}
           </span>
         </div>
       )}
 
-      {/* INF-10 Distinct 5-Chip Noise Filter + Multi-File Diff Picker */}
+      {/* Distinct 5-Chip Noise Filter + Multi-File Diff Picker */}
       <div className="filter-bar">
         <div className="filter-group" role="group" aria-label="Change unit noise filter">
-          <span className="type-micro muted">INF-10 Filter:</span>
+          <span className="type-micro muted">변경 필터:</span>
           {(
             [
               ["all", "All"],
@@ -660,37 +666,35 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
             className={`tab-btn${bottomTab === "timeline" ? " active" : ""}`}
             onClick={() => setBottomTab("timeline")}
           >
-            <span>Visual Decision Timeline (F-40)</span>
+            <span>Decision Timeline</span>
           </button>
           <button
             type="button"
             className={`tab-btn${bottomTab === "verdicts" ? " active" : ""}`}
             onClick={() => setBottomTab("verdicts")}
           >
-            <span>Verdict Matrix ({verdicts.length})</span>
+            <span>Verdicts ({verdicts.length})</span>
           </button>
           <button
             type="button"
             className={`tab-btn${bottomTab === "runs" ? " active" : ""}`}
             onClick={() => setBottomTab("runs")}
           >
-            <span>
-              Runs &amp; Behaviour ({experimentDetail?.runs.length ?? 0})
-            </span>
+            <span>Runs ({experimentDetail?.runs.length ?? 0})</span>
           </button>
           <button
             type="button"
             className={`tab-btn${bottomTab === "output" ? " active" : ""}`}
             onClick={() => setBottomTab("output")}
           >
-            <span>Output &amp; Artifact Diff (F-14)</span>
+            <span>Output Diff</span>
           </button>
           <button
             type="button"
             className={`tab-btn${bottomTab === "context" ? " active" : ""}`}
             onClick={() => setBottomTab("context")}
           >
-            <span>Context Turn Deltas (F-47)</span>
+            <span>Context Deltas</span>
           </button>
         </div>
 
@@ -877,17 +881,17 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
           </section>
         )}
 
-        {/* Tab 2: Full Case × Grader Verdict Matrix (F-11, F-12) */}
+        {/* Tab 2: Full Case × Grader Verdict Matrix */}
         {bottomTab === "verdicts" && (
           <section className="timeline-canvas stack-md">
             <div className="row-between">
               <div className="row-inline">
                 <h3 className="type-heading">
-                  Case × Grader Verdict Matrix (9-4 &amp; Fisher Exact)
+                  Case × Grader Verdict Matrix (Fisher Exact)
                 </h3>
                 <HelpTip
                   align="left"
-                  title="9-4 / Fisher Verdict 판정표 읽는 법"
+                  title="Fisher Verdict 판정표 읽는 법"
                   body="각 테스트 케이스와 채점기(Grader) 조합별로 Arm A와 Arm B의 통과 횟수(k/N) 및 양측 Fisher 정확 검정 p-value를 계산합니다."
                   impact="Adoption 컬럼이 allowed인 경우에만 새 버전이 기존 버전 대비 통계적으로 일관된 우위를 확보했음을 의미합니다."
                 />
@@ -1017,7 +1021,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
 
               <div className="stack-sm">
                 <h3 className="type-heading">
-                  Run Grader Results &amp; Behaviour Events (F-12)
+                  Run Grader Results &amp; Behaviour Events
                 </h3>
                 {!activeRunDetail ? (
                   <p className="prose muted">
@@ -1137,7 +1141,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
                     Written Artifact: {wf.path} ({wf.status})
                   </h3>
                   <span className="type-micro mono muted">
-                    Opaque sandbox preview (N-10)
+                    격리 샌드박스 미리보기 (스크립트 차단됨)
                   </span>
                 </div>
                 {(wf.bContent ?? wf.aContent) && (

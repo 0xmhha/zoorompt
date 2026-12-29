@@ -17,6 +17,7 @@ const (
 	ExtRedactor     = "redactor"
 	ExtStorage      = "storage"
 	ExtTutorialPack = "tutorialPack"
+	ExtTheme        = "theme"
 )
 
 // Canonical sidebar icons for Remix / VS Code-style Left Nav Rail plugin panels.
@@ -30,6 +31,7 @@ const (
 	IconLens    = "lens"
 	IconShield  = "shield"
 	IconStorage = "storage"
+	IconPalette = "palette"
 	IconPuzzle  = "puzzle"
 )
 
@@ -39,6 +41,7 @@ const (
 	CategoryEvaluation      = "Evaluation"
 	CategoryKnowledge       = "Knowledge"
 	CategorySecurityAndData = "Security & Data"
+	CategoryAppearance      = "Appearance"
 )
 
 // Canonical host-rendered quick-action input modes (eliminating raw JSON editing in the UI).
@@ -82,7 +85,7 @@ type extUISpec struct {
 	QuickActions []PluginQuickAction
 }
 
-// CanonicalExtensionPoints returns all 9 canonical interactive plugin extension points in display order.
+// CanonicalExtensionPoints returns all 10 canonical interactive plugin extension points in display order.
 func CanonicalExtensionPoints() []string {
 	return []string{
 		ExtLinter,
@@ -94,6 +97,7 @@ func CanonicalExtensionPoints() []string {
 		ExtLens,
 		ExtRedactor,
 		ExtStorage,
+		ExtTheme,
 	}
 }
 
@@ -231,6 +235,8 @@ func canonicalizeExtName(raw string) string {
 		return ExtStorage
 	case "tutorialpack":
 		return ExtTutorialPack
+	case "theme", "themes":
+		return ExtTheme
 	default:
 		return trimmed
 	}
@@ -458,6 +464,25 @@ func lookupExtUISpec(ext string) (extUISpec, bool) {
 			Summary:      "대화형 프롬프트·스킬 실습 워크숍 패키지를 워크벤치 학습 탭에 제공합니다. (Interactive Workshop Pack)",
 			WhereUsed:    []string{"Left Rail Panel", "Learn / Workshops"},
 			QuickActions: []PluginQuickAction{},
+		}, true
+
+	case ExtTheme:
+		return extUISpec{
+			Icon:         IconPalette,
+			DefaultLabel: "Theme",
+			Category:     CategoryAppearance,
+			Summary:      "워크벤치의 라이트·다크 OKLCH 컬러 토큰과 시맨틱 강조색을 CSP 안전 JSON 토큰으로 커스터마이징하는 테마 플러그인입니다. (CSP-Safe Pluggable Workbench Theme)",
+			WhereUsed:    []string{"Left Rail Panel", "TopBar Theme Picker", "Settings -> Appearance"},
+			QuickActions: []PluginQuickAction{
+				{
+					ID:          "theme-get-tokens",
+					Label:       "테마 토큰 미리보기 및 적용 준비 (Load Theme Tokens)",
+					Description: "플러그인이 제공하는 라이트·다크 컬러 토큰을 보안 검증 후 불러옵니다.",
+					Method:      "theme/getTokens",
+					InputMode:   InputModeNone,
+					Primary:     true,
+				},
+			},
 		}, true
 
 	default:

@@ -1026,8 +1026,8 @@ func TestDefaultBundledCatalogAndAll9ReferencePlugins(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListCatalog(%s) failed: %v", catalogPath, err)
 	}
-	if len(entries) != 9 {
-		t.Fatalf("expected 9 reference plugins in catalog.json, got %d", len(entries))
+	if len(entries) != 12 {
+		t.Fatalf("expected 12 reference plugins in catalog.json (9 core + 3 themes), got %d", len(entries))
 	}
 
 	seenExt := map[string]bool{}
@@ -1051,7 +1051,7 @@ func TestDefaultBundledCatalogAndAll9ReferencePlugins(t *testing.T) {
 		}
 	}
 
-	for _, ep := range []string{"linter", "formatter", "reviewer", "snippet", "guidePack", "grader", "lens", "storage", "redactor"} {
+	for _, ep := range []string{"linter", "formatter", "reviewer", "snippet", "guidePack", "grader", "lens", "storage", "redactor", "theme"} {
 		if !seenExt[ep] {
 			t.Fatalf("bundled catalog missing reference plugin for extensionPoint %q", ep)
 		}

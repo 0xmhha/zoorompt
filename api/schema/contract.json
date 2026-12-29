@@ -815,7 +815,8 @@
         "lens",
         "storage",
         "redactor",
-        "tutorialPack"
+        "tutorialPack",
+        "theme"
       ]
     },
     "PluginEventName": {
@@ -2301,6 +2302,87 @@
         "extensionPoints": { "type": "array", "items": { "$ref": "#/$defs/PluginExtensionPoint" } },
         "ui": { "$ref": "#/$defs/PluginUIContributionDTO" }
       }
+    },
+    "ThemePackDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "source",
+        "pluginInstallId",
+        "pluginId",
+        "name",
+        "description",
+        "author",
+        "version",
+        "appearance",
+        "previewSwatches",
+        "lightTokens",
+        "darkTokens"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "source": { "type": "string", "enum": ["builtin", "plugin"] },
+        "pluginInstallId": { "type": ["string", "null"] },
+        "pluginId": { "type": ["string", "null"] },
+        "name": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "author": { "type": "string" },
+        "version": { "type": "string" },
+        "appearance": { "type": "string", "enum": ["both", "light", "dark"] },
+        "previewSwatches": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 6,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "lightTokens": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "darkTokens": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      },
+      "description": "CSP-safe built-in or plugin-provided workbench theme pack (F-50, D-20)."
+    },
+    "ThemeListResponseDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["activeThemeId", "themes", "warnings"],
+      "properties": {
+        "activeThemeId": { "type": "string", "minLength": 1 },
+        "themes": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ThemePackDTO" }
+        },
+        "warnings": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "description": "GET /api/themes response listing all built-in and active installed plugin themes (F-50)."
+    },
+    "ActiveThemeConfigDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["activeThemeId", "updatedAt"],
+      "properties": {
+        "activeThemeId": { "type": "string", "minLength": 1 },
+        "updatedAt": { "type": "string" },
+        "theme": { "$ref": "#/$defs/ThemePackDTO" }
+      },
+      "description": "GET/PUT /api/themes/active response returning the active theme config and resolved pack (F-50)."
+    },
+    "SetActiveThemeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["activeThemeId"],
+      "properties": {
+        "activeThemeId": { "type": "string", "minLength": 1 }
+      },
+      "description": "PUT /api/themes/active request body selecting a built-in or active plugin theme (F-50)."
     },
     "ReleaseDTO": {
       "type": "object",

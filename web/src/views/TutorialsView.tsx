@@ -73,7 +73,7 @@ const ONBOARDING_TOUR_STEPS: {
     shortcut: "⌘3",
     title: "3. Synced Diff, 행동 분기 타임라인 & 블라인드 투표 (Timeline)",
     summary:
-      "한/영 Change Units 구조화 Diff, Arm A vs B 행동 분기점(First Divergence), 9-세그먼트 Context Ledger, 9-4 통계 판정 및 서버 마스킹 Blind Vote로 승자를 검증합니다.",
+      "한/영 Change Units 구조화 Diff, Arm A vs B 행동 분기점(First Divergence), 9-세그먼트 Context Ledger, Fisher 통계 판정 및 서버 마스킹 Blind Vote로 승자를 검증합니다.",
   },
   {
     id: 4,
@@ -151,7 +151,7 @@ const WORKBENCH_GLOSSARY_ITEMS: GlossaryItem[] = [
     description:
       "프로젝트와 버전의 민감도 등급입니다. local-only는 로컬 머신 외부 반출을 원천 차단하고, redacted는 민감정보 마스킹 후 제한적 전송을 허용하며, shareable만 외부 GitHub 배포·정적 HTML 리포트·튜토리얼 내보내기를 허용합니다.",
     impact:
-      "등급을 local-only로 두면 실수로 클라우드 백업·GitHub PR·외부 API로 사내 프롬프트가 유출되는 것을 서버 게이트(D-10a/D-15)가 자동 차단합니다.",
+      "등급을 local-only로 두면 실수로 클라우드 백업·GitHub PR·외부 API로 사내 프롬프트가 유출되는 것을 서버 보안 송출 게이트가 자동 차단합니다.",
     zone: "settings",
     zoneLabel: "보안 설정 보기",
   },
@@ -198,7 +198,7 @@ const WORKBENCH_GLOSSARY_ITEMS: GlossaryItem[] = [
     id: "verdict-fisher",
     category: "diff_eval",
     categoryLabel: "비교·판정",
-    term: "9-4 판정 & Fisher Exact p-value",
+    term: "Fisher 통계 판정 & p-value",
     subtitle: "우연한 운을 배제하는 통계적 승자 판정 기준",
     description:
       "단 1회 실행의 우연한 성공에 속지 않도록 다회차 반복 통과율(kA/nA vs kB/nB)과 양측 Fisher 정확 검정 p-value를 계산해 A wins, B wins, Tie, Hold, Tie unstable을 판정합니다.",
@@ -294,6 +294,249 @@ function resolveWorkshopBadges(w: WorkshopDTO): {
   };
 }
 
+function extractLeadingTrackNumber(name: string): number | null {
+  const match = /^\s*(\d+)\s*[.)\-:]/.exec(name);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+export function sortWorkshopsAscending(
+  workshops: readonly WorkshopDTO[],
+): WorkshopDTO[] {
+  const toneRank: Record<"common" | "claude" | "agy", number> = {
+    common: 0,
+    claude: 1,
+    agy: 2,
+  };
+  return [...workshops].sort((a, b) => {
+    const numA = extractLeadingTrackNumber(a.name);
+    const numB = extractLeadingTrackNumber(b.name);
+    if (numA !== null && numB !== null && numA !== numB) {
+      return numA - numB;
+    }
+    if (numA !== null && numB === null) return -1;
+    if (numA === null && numB !== null) return 1;
+
+    const rankA = toneRank[resolveWorkshopBadges(a).badgeTone];
+    const rankB = toneRank[resolveWorkshopBadges(b).badgeTone];
+    if (rankA !== rankB) return rankA - rankB;
+
+    return a.name.localeCompare(b.name, "ko");
+  });
+}
+
+function resolveStepClientChip(step: WorkshopStepDTO): {
+  label: string;
+  tone: "" | "warn" | "pass";
+} {
+  const target = step.targetModel.toLowerCase();
+  if (target.includes("antigravity") || target.includes("agy")) {
+    return { label: "Antigravity", tone: "pass" };
+  }
+  if (target.includes("claude") || target.includes("anthropic")) {
+    return { label: "Claude Code", tone: "warn" };
+  }
+  if (
+    target.includes("codex") ||
+    target.includes("openai") ||
+    target.includes("gpt")
+  ) {
+    return { label: "OpenAI / Codex", tone: "" };
+  }
+  return { label: "Common", tone: "" };
+}
+
+function renderInlineMarkdown(
+  text: string,
+  keyPrefix: string,
+): React.ReactNode[] {
+  const nodes: React.ReactNode[] = [];
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let partIdx = 0;
+
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    if (token.startsWith("`") && token.endsWith("`") && token.length >= 2) {
+      nodes.push(
+        <code
+          key={`${keyPrefix}-code-${partIdx}`}
+          className="md-inline-code"
+        >
+          {token.slice(1, -1)}
+        </code>,
+      );
+    } else if (
+      token.startsWith("**") &&
+      token.endsWith("**") &&
+      token.length >= 4
+    ) {
+      nodes.push(
+        <strong key={`${keyPrefix}-bold-${partIdx}`}>
+          {renderInlineMarkdown(token.slice(2, -2), `${keyPrefix}-b-${partIdx}`)}
+        </strong>,
+      );
+    } else {
+      nodes.push(token);
+    }
+    partIdx += 1;
+    lastIndex = match.index + token.length;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+
+  return nodes;
+}
+
+export function renderSafeMarkdown(content: string): React.ReactNode {
+  const lines = content.replace(/\r\n/g, "\n").split("\n");
+  const blocks: React.ReactNode[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (trimmed === "") {
+      i += 1;
+      continue;
+    }
+
+    // Fenced code blocks ```
+    if (trimmed.startsWith("```")) {
+      const codeLines: string[] = [];
+      i += 1;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i += 1;
+      }
+      if (i < lines.length && lines[i].trim().startsWith("```")) {
+        i += 1;
+      }
+      blocks.push(
+        <pre key={`code-${blocks.length}`} className="md-code-block">
+          <code>{codeLines.join("\n")}</code>
+        </pre>,
+      );
+      continue;
+    }
+
+    // Headings (# / ## / ###)
+    const h3Match = /^###+\s+(.+)$/.exec(trimmed);
+    if (h3Match) {
+      const key = `h3-${blocks.length}`;
+      blocks.push(
+        <h5 key={key} className="md-h3">
+          {renderInlineMarkdown(h3Match[1], key)}
+        </h5>,
+      );
+      i += 1;
+      continue;
+    }
+    const h2Match = /^##\s+(.+)$/.exec(trimmed);
+    if (h2Match) {
+      const key = `h2-${blocks.length}`;
+      blocks.push(
+        <h4 key={key} className="md-h2">
+          {renderInlineMarkdown(h2Match[1], key)}
+        </h4>,
+      );
+      i += 1;
+      continue;
+    }
+    const h1Match = /^#\s+(.+)$/.exec(trimmed);
+    if (h1Match) {
+      const key = `h1-${blocks.length}`;
+      blocks.push(
+        <h4 key={key} className="md-h1">
+          {renderInlineMarkdown(h1Match[1], key)}
+        </h4>,
+      );
+      i += 1;
+      continue;
+    }
+
+    // Unordered list (- / *)
+    if (/^\s*[-*]\s+.+$/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length) {
+        const ulMatch = /^\s*[-*]\s+(.+)$/.exec(lines[i]);
+        if (!ulMatch) break;
+        items.push(ulMatch[1]);
+        i += 1;
+      }
+      const listKey = `ul-${blocks.length}`;
+      blocks.push(
+        <ul key={listKey} className="md-list">
+          {items.map((item, idx) => (
+            <li key={`${listKey}-${idx}`}>
+              {renderInlineMarkdown(item, `${listKey}-${idx}`)}
+            </li>
+          ))}
+        </ul>,
+      );
+      continue;
+    }
+
+    // Ordered list (1. / 2. ...)
+    if (/^\s*\d+\.\s+.+$/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length) {
+        const olMatch = /^\s*\d+\.\s+(.+)$/.exec(lines[i]);
+        if (!olMatch) break;
+        items.push(olMatch[1]);
+        i += 1;
+      }
+      const listKey = `ol-${blocks.length}`;
+      blocks.push(
+        <ol key={listKey} className="md-list">
+          {items.map((item, idx) => (
+            <li key={`${listKey}-${idx}`}>
+              {renderInlineMarkdown(item, `${listKey}-${idx}`)}
+            </li>
+          ))}
+        </ol>,
+      );
+      continue;
+    }
+
+    // Paragraph (coalesce consecutive plain lines)
+    const paraLines: string[] = [];
+    while (i < lines.length) {
+      const next = lines[i];
+      const nextTrimmed = next.trim();
+      if (
+        nextTrimmed === "" ||
+        nextTrimmed.startsWith("```") ||
+        /^#{1,6}\s+/.test(nextTrimmed) ||
+        /^\s*[-*]\s+/.test(next) ||
+        /^\s*\d+\.\s+/.test(next)
+      ) {
+        break;
+      }
+      paraLines.push(nextTrimmed);
+      i += 1;
+    }
+    if (paraLines.length > 0) {
+      const pKey = `p-${blocks.length}`;
+      blocks.push(
+        <p key={pKey} className="prose">
+          {renderInlineMarkdown(paraLines.join(" "), pKey)}
+        </p>,
+      );
+    }
+  }
+
+  return <div className="md-prose">{blocks}</div>;
+}
+
 export const TutorialsView: React.FC<TutorialsViewProps> = ({
   workshops,
   projectDataClass,
@@ -303,17 +546,22 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
   onCheckStep,
   onExportExperimentStep,
 }) => {
+  const sortedWorkshops = useMemo(
+    () => sortWorkshopsAscending(workshops),
+    [workshops],
+  );
+
   const [selectedWorkshopId, setSelectedWorkshopId] = useState(
-    workshops[0]?.workshopId ?? "",
+    () => sortWorkshopsAscending(workshops)[0]?.workshopId ?? "",
   );
   const [layerFilter, setLayerFilter] = useState<
     "all" | "common" | "vendor" | "model"
   >("all");
   const [selectedStepId, setSelectedStepId] = useState(
-    workshops[0]?.steps[0]?.stepId ?? "",
+    () => sortWorkshopsAscending(workshops)[0]?.steps[0]?.stepId ?? "",
   );
   const [starterDraft, setStarterDraft] = useState(
-    workshops[0]?.steps[0]?.starterPrompt ?? "",
+    () => sortWorkshopsAscending(workshops)[0]?.steps[0]?.starterPrompt ?? "",
   );
   const [editorResetNonce, setEditorResetNonce] = useState(0);
   const [showAnswerDiff, setShowAnswerDiff] = useState(false);
@@ -349,7 +597,8 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
   const mergeViewRef = useRef<MergeView | null>(null);
 
   const activeWorkshop =
-    workshops.find((w) => w.workshopId === selectedWorkshopId) ?? workshops[0];
+    sortedWorkshops.find((w) => w.workshopId === selectedWorkshopId) ??
+    sortedWorkshops[0];
 
   const filteredSteps = useMemo(() => {
     const allSteps = activeWorkshop?.steps ?? [];
@@ -360,12 +609,14 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
   const currentStep =
     filteredSteps.find((s) => s.stepId === selectedStepId) ?? filteredSteps[0];
 
-  // 1. Auto-select Built-in Workshop & first step whenever workshops arrive from /api/tutorials
+  // 1. Auto-select Built-in Workshop #1 & first step whenever workshops arrive from /api/tutorials
   useEffect(() => {
-    if (workshops.length === 0) return;
-    const found = workshops.find((w) => w.workshopId === selectedWorkshopId);
+    if (sortedWorkshops.length === 0) return;
+    const found = sortedWorkshops.find(
+      (w) => w.workshopId === selectedWorkshopId,
+    );
     if (!selectedWorkshopId || !found) {
-      const firstWs = workshops[0];
+      const firstWs = sortedWorkshops[0];
       setSelectedWorkshopId(firstWs.workshopId);
       if (
         layerFilter !== "all" &&
@@ -378,7 +629,7 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
         setStarterDraft(firstWs.steps[0].starterPrompt);
       }
     }
-  }, [workshops, selectedWorkshopId, layerFilter]);
+  }, [sortedWorkshops, selectedWorkshopId, layerFilter]);
 
   // Ensure selectedStepId stays valid when switching workshops or layer filters
   useEffect(() => {
@@ -428,7 +679,7 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
         highlightActiveLineGutter(),
         highlightActiveLine(),
         history(),
-        markdown(),
+        markdown({ extensions: { remove: ["SetextHeading"] } }),
         syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
         keymap.of([...defaultKeymap, ...historyKeymap]),
         EditorView.lineWrapping,
@@ -461,7 +712,7 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
     const commonExtensions = [
       ...getCodeMirrorCSPExtensions(),
       lineNumbers(),
-      markdown(),
+      markdown({ extensions: { remove: ["SetextHeading"] } }),
       syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
       EditorView.editable.of(false),
       EditorState.readOnly.of(true),
@@ -548,13 +799,16 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
     <div className="main-stage" data-testid="tutorials-view">
       <div className="stage-header">
         <div className="stage-header-group">
+          <span className="badge-mono" data-zone="tutorials">
+            Tutorials
+          </span>
           <h2 className="type-heading">
             인터랙티브 실습 워크숍 &amp; 옵션 가이드 (Tutorials)
           </h2>
           <HelpTip
             align="left"
-            title="격리 실습 슬롯 & 결정론적 채점 (F-45)"
-            body="내장 워크숍의 스타터 프롬프트를 에디터에서 직접 고치고 채점 버튼을 누르면, 격리된 슬롯에서 즉시 구조 검사(F-37)와 정규식 채점기가 실행되어 통과 여부를 알려줍니다."
+            title="격리 실습 슬롯 & 결정론적 채점"
+            body="내장 워크숍의 스타터 프롬프트를 에디터에서 직접 고치고 채점 버튼을 누르면, 격리된 슬롯에서 즉시 정적 구조 검사와 정규식 채점기가 실행되어 통과 여부를 알려줍니다."
             impact="모든 실습은 run_kind=tutorial로 격리 기록되므로 실제 프로젝트의 공식 실험 통계(Verdict)를 오염시키지 않습니다."
           />
           <span className="type-micro mono muted">
@@ -586,7 +840,7 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
             }}
           >
             <IconSparkles size={13} />
-            <span>{tourOpen ? "화면 투어 닫기" : "6단계 화면 투어 (F-46)"}</span>
+            <span>{tourOpen ? "화면 투어 닫기" : "6단계 화면 투어"}</span>
           </button>
         </div>
       </div>
@@ -715,7 +969,7 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
           <div className="row-between">
             <div className="row-inline">
               <h3 className="type-heading">
-                실습 워크숍 선택 ({workshops.length})
+                실습 워크숍 선택 ({sortedWorkshops.length})
               </h3>
               <span className="type-micro muted">
                 카드를 클릭하면 첫 번째 단계의 스타터 프롬프트가 에디터에 바로 로드됩니다.
@@ -738,9 +992,9 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
             </div>
           </div>
 
-          {workshops.length > 0 ? (
+          {sortedWorkshops.length > 0 ? (
             <div className="workshop-card-grid" data-testid="workshop-card-grid">
-              {workshops.map((w) => {
+              {sortedWorkshops.map((w) => {
                 const isSelected = activeWorkshop?.workshopId === w.workshopId;
                 const badgeInfo = resolveWorkshopBadges(w);
                 const passedSteps = w.steps.filter(
@@ -845,35 +1099,38 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
                   const effStatus = activeWorkshop
                     ? getEffectiveStepStatus(activeWorkshop.workshopId, step)
                     : step.status;
+                  const clientChip = resolveStepClientChip(step);
                   return (
                     <button
                       key={step.stepId}
                       type="button"
-                      className={`flat-row${
+                      className={`flat-row tutorial-step-item${
                         currentStep?.stepId === step.stepId ? " active" : ""
                       }`}
                       onClick={() => setSelectedStepId(step.stepId)}
                     >
-                      <span className="flat-row-label">
-                        <span className="mono type-micro muted">
-                          {idx + 1}. [{step.layer}]{" "}
+                      <span className="stack-xs minw-0">
+                        <span className="tutorial-step-title">
+                          <span className="mono type-micro muted">
+                            {idx + 1}.{" "}
+                          </span>
+                          <span>{step.title}</span>
                         </span>
-                        {step.title}
-                      </span>
-                      <span
-                        className={`badge-mono ${
-                          effStatus === "passed"
-                            ? "pass"
-                            : effStatus === "failed"
-                              ? "warn"
-                              : ""
-                        }`}
-                      >
-                        {effStatus === "passed"
-                          ? "통과 ✓"
-                          : effStatus === "failed"
-                            ? "재시도"
-                            : step.targetModel}
+                        <span className="row-inline type-micro">
+                          <span
+                            className={`badge-mono${
+                              clientChip.tone ? ` ${clientChip.tone}` : ""
+                            }`}
+                          >
+                            {clientChip.label}
+                          </span>
+                          {effStatus === "passed" && (
+                            <span className="badge-mono pass">통과 ✓</span>
+                          )}
+                          {effStatus === "failed" && (
+                            <span className="badge-mono warn">재시도</span>
+                          )}
+                        </span>
                       </span>
                     </button>
                   );
@@ -886,7 +1143,7 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
               <div className="ui-card stack-sm">
                 <div className="row-between">
                   <strong className="type-micro">
-                    옵션이 헷갈리나요? (harness / effort / 9-4 Verdict)
+                    옵션이 헷갈리나요? (harness / effort / Fisher Verdict)
                   </strong>
                   <button
                     type="button"
@@ -967,10 +1224,11 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
               <div className="row-between">
                 <h3 className="type-heading">{currentStep.title}</h3>
                 <span className="mono type-micro muted">
-                  {currentStep.layer} · {currentStep.targetModel}
+                  {resolveStepClientChip(currentStep).label} ·{" "}
+                  {currentStep.targetModel}
                 </span>
               </div>
-              <pre className="code-block">{currentStep.instructions}</pre>
+              {renderSafeMarkdown(currentStep.instructions)}
 
               {/* Progressive Hints Disclosure */}
               {stepHints.length > 0 && (
@@ -1097,7 +1355,7 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
                   {checkResult.diagnostics.length > 0 && (
                     <div className="stack-sm">
                       <span className="type-micro muted">
-                        구조 진단 (F-37 · {checkResult.diagnostics.length})
+                        구조 진단 ({checkResult.diagnostics.length})
                       </span>
                       {checkResult.diagnostics.map((d, idx) => (
                         <div key={idx} className="mono type-micro">
@@ -1158,15 +1416,15 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
           )}
         </div>
 
-        {/* F-46: Export Shareable Experiment to Tutorial Step */}
+        {/* Export Shareable Experiment to Tutorial Step */}
         <section className="hairline-row stack-sm">
           <div className="row-inline">
             <h3 className="type-heading">
-              검증된 실험을 새 튜토리얼 스텝으로 내보내기 (F-46)
+              검증된 실험을 새 튜토리얼 스텝으로 내보내기
             </h3>
             <HelpTip
               align="left"
-              title="실험 → 실습 스텝 변환 (D-15)"
+              title="실험 → 실습 스텝 변환"
               body="실제 A/B 실험에서 승자가 검증된 프롬프트 개선 사례를 팀원 온보딩용 실습 스텝으로 추출합니다."
               impact="민감 데이터 보호를 위해 프로젝트 데이터 등급이 shareable인 경우에만 활성화됩니다."
             />
@@ -1176,7 +1434,7 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
               현재 프로젝트 데이터 등급은{" "}
               <span className="mono">{projectDataClass}</span> 입니다.{" "}
               <span className="mono">shareable</span> 등급 프로젝트의 실험만 재사용
-              가능한 학습 워크숍으로 내보낼 수 있습니다 (D-15).
+              가능한 학습 워크숍으로 내보낼 수 있습니다.
             </div>
           ) : null}
           <div className="row-inline">
@@ -1210,6 +1468,56 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
             </button>
           </div>
         </section>
+
+        {/* Collapsible Education Hub Horizon Preview: AI Client Academies & Prompt Level Test */}
+        <details
+          className="details-disclosure card-subtle academy-roadmap-box"
+          data-testid="academy-roadmap-box"
+        >
+          <summary className="details-summary">
+            <span className="row-inline">
+              <strong>
+                Education Hub 확장 프리뷰 · AI Client Academies &amp; Prompt Level Test
+              </strong>
+            </span>
+            <span className="badge-mono">Roadmap Preview</span>
+          </summary>
+          <div className="details-body split-2">
+            <article className="glossary-card">
+              <div className="row-between">
+                <span className="badge-mono">Official Tracks</span>
+                <span className="type-micro mono muted">
+                  Anthropic · OpenAI · Google
+                </span>
+              </div>
+              <strong className="type-heading">
+                AI Client Academies (Anthropic · OpenAI · Google 공식 아카데미 실습 연동)
+              </strong>
+              <p className="type-micro secondary">
+                각 벤더의 공식 프롬프트 엔지니어링·에이전트 스킬 아카데미 커리큘럼을
+                zoorompt 격리 실습 슬롯과 연동해, 이론 문서를 읽는 데 그치지 않고
+                실제 모델 러너와 결정론적 채점기로 직접 손으로 풀며 체득합니다.
+              </p>
+            </article>
+
+            <article className="glossary-card">
+              <div className="row-between">
+                <span className="badge-mono">Skill Challenge</span>
+                <span className="type-micro mono muted">
+                  Tiered Evaluation
+                </span>
+              </div>
+              <strong className="type-heading">
+                Prompt Level Test (알고리즘 코딩테스트형 프롬프트 레벨 테스트)
+              </strong>
+              <p className="type-micro secondary">
+                주어진 엣지 케이스 세트·출력 스키마·토큰 예산·보안 제약 조건을
+                모두 통과하는 프롬프트와 SKILL.md를 제한 조건 내에 설계하고,
+                다회차 통과율 및 정적 진단을 기반으로 레벨을 검증합니다.
+              </p>
+            </article>
+          </div>
+        </details>
       </div>
     </div>
   );

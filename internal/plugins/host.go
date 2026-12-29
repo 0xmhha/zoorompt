@@ -1050,6 +1050,20 @@ func (h *Host) InvokeRedactor(ctx context.Context, installID string, params Reda
 	return res, nil
 }
 
+// InvokeThemeGetTokens invokes JSON-RPC method "theme/getTokens" on an active installed
+// theme plugin and strictly sanitizes the returned CSS token payload (F-50, N-10, RT-10).
+func (h *Host) InvokeThemeGetTokens(ctx context.Context, installID string) (ThemeTokensResult, error) {
+	var raw ThemeTokensResult
+	if _, err := h.invokeRPC(ctx, installID, store.ClassShareable, ExtTheme, "theme/getTokens", map[string]any{}, nil, &raw); err != nil {
+		return ThemeTokensResult{}, err
+	}
+	sanitized, err := SanitizeThemeTokens(raw)
+	if err != nil {
+		return ThemeTokensResult{}, err
+	}
+	return sanitized, nil
+}
+
 // --- Fail-Closed egress.Redactor Adapter (D-12) ---
 
 // HostRedactorAdapter implements egress.Redactor by routing through an approved local redactor plugin.
@@ -1131,6 +1145,16 @@ func (h *Host) invokeRPC(
 	if requiredExtPoint == "redactor" {
 		if manifest.Permissions.Network.Allowed || manifest.Permissions.LLMCalls.Allowed {
 			return pws.Install.PluginID, fmt.Errorf("%w: redactor manifest violates D-12 invariants", ErrRedactionFailed)
+		}
+	}
+	if requiredExtPoint == ExtTheme {
+		if manifest.Permissions.Network.Allowed ||
+			manifest.Permissions.LLMCalls.Allowed ||
+			len(manifest.Permissions.Files.Read) > 0 ||
+			len(manifest.Permissions.Files.Write) > 0 ||
+			len(manifest.Permissions.Events) > 0 ||
+			stringSliceContains(manifest.Permissions.DataClasses, string(store.ClassLocalOnly)) {
+			return pws.Install.PluginID, fmt.Errorf("%w: theme plugin manifest violates zero-privilege F-50 invariants", ErrPermissionDenied)
 		}
 	}
 
@@ -1216,7 +1240,11 @@ func (h *Host) ensureProcess(
 	if requiredExtPoint != "" && !hasExtensionPoint(manifest, requiredExtPoint) {
 		return nil, pws, manifest, fmt.Errorf("%w: plugin %s does not declare extensionPoint %q", ErrPermissionDenied, pws.Install.PluginID, requiredExtPoint)
 	}
-	if !stringSliceContains(granted.DataClasses, string(dataClass)) {
+	dataClassGranted := stringSliceContains(granted.DataClasses, string(dataClass))
+	if !dataClassGranted && requiredExtPoint == ExtTheme && dataClass == store.ClassShareable && len(granted.DataClasses) == 0 {
+		dataClassGranted = true
+	}
+	if !dataClassGranted {
 		return nil, pws, manifest, fmt.Errorf("%w: plugin %s is not granted dataClass %q", ErrPermissionDenied, pws.Install.PluginID, dataClass)
 	}
 	if pws.TrustTier == TrustUnverified {

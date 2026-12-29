@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   UICardDTOSchema,
   type CandidateFixDTO,
@@ -13,8 +13,9 @@ import {
 } from "../api/schemas";
 import { DeclarativeUICards } from "../components/DeclarativeUICards";
 import { HelpTip } from "../components/HelpTip";
-import { PluginIcon } from "../components/Icons";
+import { IconPalette, PluginIcon, ThemeSwatches } from "../components/Icons";
 import { applyLSPTextEdits } from "../utils/textEdits";
+import { DEFAULT_THEME_ID } from "../utils/themeEngine";
 
 export interface PluginWorkbenchPanelProps {
   plugin: InstalledPluginDTO;
@@ -48,6 +49,19 @@ export interface PluginWorkbenchPanelProps {
   ) => Promise<void>;
   onJumpToLine?: (file: string, line: number) => void;
   onOpenPluginManager: () => void;
+  activeThemeId?: string;
+  onApplyTheme?: (themeId: string) => void;
+}
+
+interface ParsedThemePreview {
+  name: string;
+  author: string;
+  version: string;
+  appearance: string;
+  description: string;
+  previewSwatches: string[];
+  lightTokenCount: number;
+  darkTokenCount: number;
 }
 
 interface ParsedSnippet {
@@ -195,6 +209,17 @@ function deriveFallbackQuickActions(
           label: "암호화 백업 스냅샷 조회 (List Snapshots)",
           description: "보관된 암호화 백업 스냅샷 목록을 조회합니다.",
           method: "storage/list",
+          inputMode: "none",
+          primary: true,
+        });
+        break;
+      case "theme":
+        push({
+          id: "theme-get-tokens",
+          label: "테마 팔레트 미리보기 (Preview Theme)",
+          description:
+            "플러그인이 제공하는 Light/Dark 색상 토큰과 프리뷰 팔레트를 안전하게 불러옵니다.",
+          method: "theme/getTokens",
           inputMode: "none",
           primary: true,
         });
@@ -358,6 +383,8 @@ export const PluginWorkbenchPanel: React.FC<PluginWorkbenchPanelProps> = ({
   onInsertSnippetText,
   onJumpToLine,
   onOpenPluginManager,
+  activeThemeId,
+  onApplyTheme,
 }) => {
   const quickActions = useMemo(() => {
     if (plugin.ui?.quickActions && plugin.ui.quickActions.length > 0) {
@@ -377,6 +404,7 @@ export const PluginWorkbenchPanel: React.FC<PluginWorkbenchPanelProps> = ({
   const effectiveFilePath = activeFileObj?.path ?? activeFilePath ?? "SKILL.md";
   const activeFileContent = activeFileObj?.content ?? "";
 
+  const isThemePlugin = plugin.extensionPoints.includes("theme");
   const isGuidePack = plugin.extensionPoints.includes("guidePack");
   const isRedactor =
     plugin.extensionPoints.includes("redactor") ||
@@ -420,10 +448,14 @@ export const PluginWorkbenchPanel: React.FC<PluginWorkbenchPanelProps> = ({
   );
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
+  const [themePreviewLoading, setThemePreviewLoading] = useState(false);
+
+  const onInvokePluginRef = useRef(onInvokePlugin);
+  onInvokePluginRef.current = onInvokePlugin;
 
   // Raw JSON-RPC developer runner state
   const [devMethod, setDevMethod] = useState(
-    quickActions[0]?.method ?? "linter/check",
+    quickActions[0]?.method ?? (isThemePlugin ? "theme/getTokens" : "linter/check"),
   );
   const [devParamsText, setDevParamsText] = useState("{}");
   const [devBusy, setDevBusy] = useState(false);
@@ -435,7 +467,10 @@ export const PluginWorkbenchPanel: React.FC<PluginWorkbenchPanelProps> = ({
     setLastParams(null);
     setErrorMessage(null);
     setNoticeMessage(null);
-    setDevMethod(quickActions[0]?.method ?? "linter/check");
+    setDevMethod(
+      quickActions[0]?.method ??
+        (isThemePlugin ? "theme/getTokens" : "linter/check"),
+    );
     setDevParamsText("{}");
     setTextInput(
       activeFileContent.trim()
@@ -445,6 +480,40 @@ export const PluginWorkbenchPanel: React.FC<PluginWorkbenchPanelProps> = ({
           : "",
     );
   }, [plugin.installId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Auto-load Theme Preview Card when opening an approved theme plugin panel
+  useEffect(() => {
+    if (!isThemePlugin || plugin.status !== "approved") {
+      setThemePreviewLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setThemePreviewLoading(true);
+    void onInvokePluginRef
+      .current(plugin.installId, "theme/getTokens", {})
+      .then((res) => {
+        if (cancelled || !res) return;
+        setLastMethod("theme/getTokens");
+        setLastParams({});
+        setLastResult(res);
+        setDevMethod("theme/getTokens");
+        setDevParamsText("{}");
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setErrorMessage(
+          err instanceof Error
+            ? err.message
+            : "테마 토큰 미리보기를 불러오지 못했습니다.",
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setThemePreviewLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [plugin.installId, plugin.status, isThemePlugin]);
 
   // Keep selected experiment synchronized when activeExperimentId changes
   useEffect(() => {
@@ -526,6 +595,7 @@ export const PluginWorkbenchPanel: React.FC<PluginWorkbenchPanelProps> = ({
       case "snippet/list":
       case "guidePack/export":
       case "storage/list":
+      case "theme/getTokens":
         return { params: {} };
 
       case "snippet/expand": {
@@ -844,6 +914,66 @@ export const PluginWorkbenchPanel: React.FC<PluginWorkbenchPanelProps> = ({
     () => (lastResult ? extractSnapshots(lastResult.snapshots) : []),
     [lastResult],
   );
+  const parsedThemePreview = useMemo<ParsedThemePreview | null>(() => {
+    if (!lastResult) return null;
+    const looksLikeTheme =
+      isThemePlugin ||
+      lastMethod === "theme/getTokens" ||
+      isRecord(lastResult.lightTokens) ||
+      isRecord(lastResult.darkTokens) ||
+      Array.isArray(lastResult.previewSwatches);
+    if (!looksLikeTheme) return null;
+
+    const rawAppearance =
+      typeof lastResult.appearance === "string"
+        ? lastResult.appearance.toLowerCase()
+        : "both";
+    const appearanceLabel =
+      rawAppearance === "both"
+        ? "light & dark"
+        : rawAppearance === "light" || rawAppearance === "dark"
+          ? rawAppearance
+          : "light & dark";
+
+    const swatches = Array.isArray(lastResult.previewSwatches)
+      ? lastResult.previewSwatches.filter(
+          (s): s is string => typeof s === "string",
+        )
+      : [];
+
+    return {
+      name:
+        typeof lastResult.name === "string" && lastResult.name.trim()
+          ? lastResult.name
+          : plugin.name,
+      author:
+        typeof lastResult.author === "string" && lastResult.author.trim()
+          ? lastResult.author
+          : "zoorompt",
+      version:
+        typeof lastResult.version === "string" && lastResult.version.trim()
+          ? lastResult.version
+          : plugin.version,
+      appearance: appearanceLabel,
+      description:
+        typeof lastResult.description === "string" &&
+        lastResult.description.trim()
+          ? lastResult.description
+          : (plugin.ui?.summary ?? ""),
+      previewSwatches: swatches,
+      lightTokenCount: isRecord(lastResult.lightTokens)
+        ? Object.keys(lastResult.lightTokens).length
+        : 0,
+      darkTokenCount: isRecord(lastResult.darkTokens)
+        ? Object.keys(lastResult.darkTokens).length
+        : 0,
+    };
+  }, [lastResult, lastMethod, isThemePlugin, plugin]);
+
+  const pluginThemeId = `plugin:${plugin.installId}`;
+  const isThisThemeApplied = activeThemeId === pluginThemeId;
+  const isDefaultThemeApplied =
+    !activeThemeId || activeThemeId === DEFAULT_THEME_ID;
 
   const isApproved = plugin.status === "approved";
 
@@ -1160,6 +1290,12 @@ export const PluginWorkbenchPanel: React.FC<PluginWorkbenchPanelProps> = ({
           </div>
         )}
 
+        {themePreviewLoading && (
+          <div className="banner-notice" role="status">
+            테마 토큰 및 프리뷰 팔레트를 안전하게 불러오는 중입니다...
+          </div>
+        )}
+
         {/* 4. Rich Human-Readable Result Renderer */}
         {lastResult && (
           <section
@@ -1167,6 +1303,73 @@ export const PluginWorkbenchPanel: React.FC<PluginWorkbenchPanelProps> = ({
             data-testid="plugin-rich-results"
             aria-label="플러그인 실행 결과"
           >
+            {/* Theme Plugin Preview Card (CSP-safe SVG Swatches, zero inline styles) */}
+            {parsedThemePreview && (
+              <article
+                className={`ui-card theme-card${isThisThemeApplied ? " active" : ""} stack-sm`}
+                data-testid="plugin-theme-preview-card"
+              >
+                <div className="theme-card-head row-between">
+                  <div className="row-inline minw-0">
+                    <IconPalette size={16} />
+                    <strong className="type-heading">
+                      {parsedThemePreview.name}
+                    </strong>
+                    <span className="badge-mono">
+                      v{parsedThemePreview.version}
+                    </span>
+                    <span className="badge-mono">
+                      {parsedThemePreview.appearance}
+                    </span>
+                  </div>
+                  <span className="mono type-micro muted">
+                    by {parsedThemePreview.author}
+                  </span>
+                </div>
+
+                {parsedThemePreview.description && (
+                  <p className="prose">{parsedThemePreview.description}</p>
+                )}
+
+                <div className="theme-card-meta row-between">
+                  <ThemeSwatches
+                    swatches={parsedThemePreview.previewSwatches}
+                    size={16}
+                    label={`${parsedThemePreview.name} color palette`}
+                  />
+                  <span className="mono type-micro muted">
+                    Light: {parsedThemePreview.lightTokenCount} tokens · Dark:{" "}
+                    {parsedThemePreview.darkTokenCount} tokens · Privacy Tokens
+                    Locked
+                  </span>
+                </div>
+
+                <div className="theme-card-actions row-inline">
+                  <button
+                    type="button"
+                    className={`btn${isThisThemeApplied ? " btn-secondary" : " btn-primary"}`}
+                    disabled={!isApproved || isThisThemeApplied || !onApplyTheme}
+                    aria-pressed={isThisThemeApplied}
+                    onClick={() => onApplyTheme?.(pluginThemeId)}
+                  >
+                    <span>
+                      {isThisThemeApplied
+                        ? "현재 적용 중 ✓"
+                        : "이 테마 워크벤치에 적용 (Apply Theme)"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={isDefaultThemeApplied || !onApplyTheme}
+                    onClick={() => onApplyTheme?.(DEFAULT_THEME_ID)}
+                  >
+                    <span>기본 테마 복원 (Archival Stone)</span>
+                  </button>
+                </div>
+              </article>
+            )}
+
             {parsedSummary && (
               <div className="banner-notice pass row-between">
                 <span>{parsedSummary}</span>

@@ -12,13 +12,14 @@ import (
 func TestDeriveUIContribution_AllNineCanonicalExtensionPoints(t *testing.T) {
 	validIcons := map[string]bool{
 		"lint": true, "format": true, "review": true, "snippet": true, "book": true,
-		"grade": true, "lens": true, "shield": true, "storage": true, "puzzle": true,
+		"grade": true, "lens": true, "shield": true, "storage": true, "palette": true, "puzzle": true,
 	}
 	validCategories := map[string]bool{
 		"Editor Assistant": true,
 		"Evaluation":       true,
 		"Knowledge":        true,
 		"Security & Data":  true,
+		"Appearance":       true,
 	}
 	validInputModes := map[string]bool{
 		"active_files":      true,
@@ -128,10 +129,20 @@ func TestDeriveUIContribution_AllNineCanonicalExtensionPoints(t *testing.T) {
 			wantMethods:  []string{"storage/list"},
 			wantModes:    []string{"none"},
 		},
+		{
+			ext:          "theme",
+			pluginID:     "zoorompt.theme.nordic-slate",
+			longName:     "Nordic Slate Pluggable Workbench Theme",
+			wantIcon:     "palette",
+			wantLabel:    "Theme",
+			wantCategory: "Appearance",
+			wantMethods:  []string{"theme/getTokens"},
+			wantModes:    []string{"none"},
+		},
 	}
 
-	if gotCanon := plugins.CanonicalExtensionPoints(); len(gotCanon) != 9 {
-		t.Fatalf("CanonicalExtensionPoints len = %d, want 9", len(gotCanon))
+	if gotCanon := plugins.CanonicalExtensionPoints(); len(gotCanon) != 10 {
+		t.Fatalf("CanonicalExtensionPoints len = %d, want 10", len(gotCanon))
 	}
 
 	seenRPCMethods := make(map[string]bool)

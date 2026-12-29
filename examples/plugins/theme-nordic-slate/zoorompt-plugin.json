@@ -1,0 +1,34 @@
+{
+  "$schema": "https://zoorompt.dev/schemas/plugin-manifest.v1.json",
+  "apiVersion": 1,
+  "id": "zoorompt.theme.nordic-slate",
+  "name": "Nordic Slate Theme",
+  "version": "1.0.0",
+  "description": "Cool Scandinavian fjord-slate workbench with glacier-blue focus and calm Nordic semantic accents · 차분한 북유럽 피오르드 슬레이트 및 빙하 블루 포커스 테마",
+  "license": "MIT",
+  "homepage": "https://github.com/0xmhha/zoorompt",
+  "publisher": null,
+  "signature": null,
+  "entrypoint": {
+    "command": "python3",
+    "args": ["plugin.py"],
+    "runtimeCheck": ["python3", "--version"]
+  },
+  "extensionPoints": ["theme"],
+  "permissions": {
+    "network": {
+      "allowed": false
+    },
+    "files": {
+      "read": [],
+      "write": []
+    },
+    "llmCalls": {
+      "allowed": false,
+      "maxUsdPerCall": 0
+    },
+    "dataClasses": ["shareable"],
+    "events": []
+  },
+  "rules": []
+}

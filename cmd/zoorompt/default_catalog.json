@@ -179,6 +179,66 @@
       },
       "publisher": null,
       "signature": null
+    },
+    {
+      "id": "zoorompt.theme.nordic-slate",
+      "name": "Nordic Slate Theme",
+      "version": "1.0.0",
+      "description": "Cool Scandinavian fjord-slate workbench with glacier-blue focus and calm Nordic semantic accents · 차분한 북유럽 피오르드 슬레이트 및 빙하 블루 포커스 테마",
+      "repoUrl": "https://github.com/0xmhha/zoorompt.git",
+      "commitSha": "0212c481519f7c2bb8fd4b9b5c7e77159d0db5cf",
+      "localPath": "examples/plugins/theme-nordic-slate",
+      "apiVersion": 1,
+      "extensionPoints": ["theme"],
+      "requestedPermissions": {
+        "network": { "allowed": false },
+        "files": { "read": [], "write": [] },
+        "llmCalls": { "allowed": false, "maxUsdPerCall": 0 },
+        "dataClasses": ["shareable"],
+        "events": []
+      },
+      "publisher": null,
+      "signature": null
+    },
+    {
+      "id": "zoorompt.theme.solarized-atelier",
+      "name": "Solarized Atelier Theme",
+      "version": "1.0.0",
+      "description": "Low-glare warm parchment light and marine-teal dark palette tuned for long diff reviews · 장시간 프롬프트 비교·리뷰 시 눈의 피로를 줄이는 웜 파치먼트 및 마린 틸 테마",
+      "repoUrl": "https://github.com/0xmhha/zoorompt.git",
+      "commitSha": "0212c481519f7c2bb8fd4b9b5c7e77159d0db5cf",
+      "localPath": "examples/plugins/theme-solarized-atelier",
+      "apiVersion": 1,
+      "extensionPoints": ["theme"],
+      "requestedPermissions": {
+        "network": { "allowed": false },
+        "files": { "read": [], "write": [] },
+        "llmCalls": { "allowed": false, "maxUsdPerCall": 0 },
+        "dataClasses": ["shareable"],
+        "events": []
+      },
+      "publisher": null,
+      "signature": null
+    },
+    {
+      "id": "zoorompt.theme.high-contrast-lab",
+      "name": "High Contrast Lab Theme",
+      "version": "1.0.0",
+      "description": "WCAG AAA (7:1+) high-contrast laboratory palette with Okabe-Ito colorblind-safe semantic accents · 색각 이상 배려 Okabe-Ito 팔레트 기반 WCAG AAA 초고대비 접근성 테마",
+      "repoUrl": "https://github.com/0xmhha/zoorompt.git",
+      "commitSha": "0212c481519f7c2bb8fd4b9b5c7e77159d0db5cf",
+      "localPath": "examples/plugins/theme-high-contrast-lab",
+      "apiVersion": 1,
+      "extensionPoints": ["theme"],
+      "requestedPermissions": {
+        "network": { "allowed": false },
+        "files": { "read": [], "write": [] },
+        "llmCalls": { "allowed": false, "maxUsdPerCall": 0 },
+        "dataClasses": ["shareable"],
+        "events": []
+      },
+      "publisher": null,
+      "signature": null
     }
   ]
 }
