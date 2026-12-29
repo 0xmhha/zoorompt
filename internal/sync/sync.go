@@ -144,7 +144,7 @@ type stagedBlob struct {
 }
 
 // RunSync executes a full cloud sync pass strictly enforcing F-27, D-07, D-10f, D-12, ADR-003, N-01, N-04, and RT-12:
-//  1. Mandatory PreflightCheckRLS across all 39 SyncedTables + non-BYPASSRLS role check routed via egress.Gate.
+//  1. Mandatory PreflightCheckRLS across all 44 SyncedTables + non-BYPASSRLS role check routed via egress.Gate.
 //     Aborts immediately with ErrRLSDisabled (0 rows/blobs sent, audit recorded) if any check fails.
 //  2. Push local rows & blobs classified dynamically under D-10f:
 //     - local-only: unconditionally skipped (0 rows, 0 blobs, counted in SkippedLocalOnly).
@@ -183,7 +183,7 @@ func RunSync(ctx context.Context, req SyncRequest) (SyncReport, error) {
 		actor = "sync"
 	}
 
-	// Step 1: Mandatory 39-table Postgres RLS & non-BYPASSRLS preflight routed through egress (RT-12, M-06).
+	// Step 1: Mandatory 44-table Postgres RLS & non-BYPASSRLS preflight routed through egress (RT-12, M-06).
 	if err := PreflightCheckRLS(ctx, req.Gate, req.Remote); err != nil {
 		return report, RedactSyncError(err)
 	}
@@ -214,7 +214,7 @@ func pushLocal(ctx context.Context, req SyncRequest, actor string, report *SyncR
 	var shareableExisting []pendingRow
 	var redactedMissing []pendingRow
 
-	// Phase 2A: Scan all 39 synced tables in FK topological order and classify every row via D-10f.
+	// Phase 2A: Scan all 44 synced tables in FK topological order and classify every row via D-10f.
 	for _, table := range SyncedTables {
 		localRows, err := listLocalRows(ctx, req.Store, table)
 		if err != nil {
@@ -529,7 +529,7 @@ func pushLocal(ctx context.Context, req SyncRequest, actor string, report *SyncR
 // pullRemote executes Step 3 of RunSync: pulls remote shareable rows & verified blobs missing locally,
 // skipping publish-only redacted copies (ADR-003) and never overwriting local rows (INSERT OR IGNORE).
 func pullRemote(ctx context.Context, req SyncRequest, report *SyncReport) error {
-	// Fetch remote rows across all 39 tables so we can apply exact D-10f shareable-only pull classification
+	// Fetch remote rows across all 44 tables so we can apply exact D-10f shareable-only pull classification
 	// across membership tables (project_prompt, project_scenario, project_case, version_floor, etc.).
 	remoteAll := make(map[string][]map[string]any, len(SyncedTables))
 	localIDsByTable := make(map[string]map[string]bool, len(SyncedTables))
@@ -1064,6 +1064,8 @@ func (f *shareablePullFilter) allow(table string, row map[string]any) bool {
 		vid := rowString(row, "version_id")
 		eid := rowString(row, "experiment_id")
 		return (vid == "" || f.shareableVersions[vid]) && (eid == "" || f.shareableExperiments[eid])
+	case "attestation_receipts":
+		return store.DataClass(rowString(row, "data_class")) == store.ClassShareable
 	default:
 		return false
 	}

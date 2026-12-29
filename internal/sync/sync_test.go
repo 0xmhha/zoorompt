@@ -52,8 +52,8 @@ func TestSyncedTablesMatchSchemaAndTopologicalFKOrder(t *testing.T) {
 	}
 	defer st.Close()
 
-	if len(SyncedTables) != 43 {
-		t.Fatalf("expected 43 SyncedTables, got %d", len(SyncedTables))
+	if len(SyncedTables) != 44 {
+		t.Fatalf("expected 44 SyncedTables, got %d", len(SyncedTables))
 	}
 	if IsSyncedTable("audit") {
 		t.Fatalf("machine-local audit table MUST NOT be in SyncedTables")
@@ -63,8 +63,8 @@ func TestSyncedTablesMatchSchemaAndTopologicalFKOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AllTableNames: %v", err)
 	}
-	if len(allTables) != 44 {
-		t.Fatalf("expected 44 total SQLite tables, got %d", len(allTables))
+	if len(allTables) != 45 {
+		t.Fatalf("expected 45 total SQLite tables, got %d", len(allTables))
 	}
 
 	pos := make(map[string]int, len(SyncedTables))
@@ -496,7 +496,7 @@ func TestTwoStoreConvergenceAndLocalOnlyExclusion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunSync A -> Cloud failed: %v", err)
 	}
-	if !repA.RLSVerified || repA.TablesChecked != 43 {
+	if !repA.RLSVerified || repA.TablesChecked != 44 {
 		t.Fatalf("unexpected RLS report: %+v", repA)
 	}
 	if repA.SkippedLocalOnly == 0 {
@@ -1650,5 +1650,127 @@ func TestPhase2CChallengeAttemptsEffectiveClassRLSAndConvergence(t *testing.T) {
 	}
 	if gotB[0].ID != attShareLinked.ID || gotB[1].ID != attStandalone.ID {
 		t.Fatalf("unexpected Store B challenge_attempts order/content: %+v", gotB)
+	}
+}
+
+func TestPhase3AttestationReceiptsEffectiveClassRLSAndConvergence(t *testing.T) {
+	ctx := context.Background()
+	stA := openIsolatedStore(t)
+	stB := openIsolatedStore(t)
+
+	// Verify EffectiveRowClass for attestation_receipts: strictly reads data_class and fails closed on local-only/invalid.
+	cls, err := EffectiveRowClass(ctx, stA, "attestation_receipts", map[string]any{"data_class": "shareable"})
+	if err != nil || cls != store.ClassShareable {
+		t.Fatalf("attestation_receipts shareable: got %s err=%v", cls, err)
+	}
+	cls, err = EffectiveRowClass(ctx, stA, "attestation_receipts", map[string]any{"data_class": "redacted"})
+	if err != nil || cls != store.ClassRedacted {
+		t.Fatalf("attestation_receipts redacted: got %s err=%v", cls, err)
+	}
+	for _, bad := range []any{"local-only", "", "public", nil} {
+		cls, err = EffectiveRowClass(ctx, stA, "attestation_receipts", map[string]any{"data_class": bad})
+		if err == nil || cls != store.ClassLocalOnly {
+			t.Fatalf("attestation_receipts invalid data_class %v must fail closed to local-only, got %s err=%v", bad, cls, err)
+		}
+	}
+
+	// Verify RLS refusal when attestation_receipts lacks RLS.
+	remoteNoRLS := NewMemoryRemoteDB()
+	remoteNoRLS.SetTableRLS("attestation_receipts", false, false)
+	if _, err := RunSync(ctx, SyncRequest{
+		Store:   stA,
+		Gate:    egress.NewGate(stA, nil, nil),
+		Remote:  remoteNoRLS,
+		Objects: NewMemoryObjectStore(),
+	}); !errors.Is(err, ErrRLSDisabled) {
+		t.Fatalf("expected ErrRLSDisabled when attestation_receipts lacks RLS, got %v", err)
+	}
+
+	// Seed one shareable and one redacted attestation receipt in Store A.
+	shareRec, err := stA.AppendAttestationReceipt(ctx, store.AttestationReceiptRecord{
+		SourceKind:             "experiment",
+		SourceID:               "exp-share-1",
+		DataClass:              store.ClassShareable,
+		RunnerKind:             "real_provider",
+		EnvironmentHash:        store.HashBytes([]byte("p3-env-1")),
+		SaltedPromptCommitment: store.HashBytes([]byte("p3-prompt-1")),
+		ContextMerkleRoot:      store.HashBytes([]byte("p3-ctx-1")),
+		VerdictHash:            store.HashBytes([]byte("p3-verdict-1")),
+		MetricCommitment:       store.HashBytes([]byte("p3-metric-1")),
+		ReceiptNonce:           "p3-sync-nonce-1",
+		TimestampBucket:        "2026-12-29T12:00:00Z",
+		LeafHash:               store.HashBytes([]byte("p3-leaf-1")),
+		PublicKeyHex:           strings.Repeat("11", 32),
+		PublicKeyFingerprint:   "fp-1111",
+		SignatureHex:           strings.Repeat("22", 64),
+		AnchorStatus:           "local_signed",
+		ReceiptJSON:            `{"source":"exp-share-1"}`,
+		CreatedAt:              "2026-12-29T01:00:00Z",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	redRec, err := stA.AppendAttestationReceipt(ctx, store.AttestationReceiptRecord{
+		SourceKind:             "challenge_attempt",
+		SourceID:               "att-red-1",
+		DataClass:              store.ClassRedacted,
+		RunnerKind:             "deterministic_local",
+		EnvironmentHash:        store.HashBytes([]byte("p3-env-2")),
+		SaltedPromptCommitment: store.HashBytes([]byte("p3-prompt-2")),
+		ContextMerkleRoot:      store.HashBytes([]byte("p3-ctx-2")),
+		VerdictHash:            store.HashBytes([]byte("p3-verdict-2")),
+		MetricCommitment:       store.HashBytes([]byte("p3-metric-2")),
+		ReceiptNonce:           "p3-sync-nonce-2",
+		TimestampBucket:        "2026-12-29T12:00:00Z",
+		LeafHash:               store.HashBytes([]byte("p3-leaf-2")),
+		PublicKeyHex:           strings.Repeat("33", 32),
+		PublicKeyFingerprint:   "fp-3333",
+		SignatureHex:           strings.Repeat("44", 64),
+		AnchorStatus:           "merkle_batched",
+		MerkleRoot:             store.HashBytes([]byte("p3-root-2")),
+		ReceiptJSON:            `{"owner":"alice@acme.com"}`,
+		CreatedAt:              "2026-12-29T02:00:00Z",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	piiRedactor := funcRedactor{fn: func(_ context.Context, _ string, payload []byte) ([]byte, error) {
+		return []byte(strings.ReplaceAll(string(payload), "alice@acme.com", "[REDACTED_EMAIL]")), nil
+	}}
+	cloudDB := NewMemoryRemoteDB()
+	cloudObj := NewMemoryObjectStore()
+	if _, err := RunSync(ctx, SyncRequest{Store: stA, Gate: egress.NewGate(stA, piiRedactor, nil), Remote: cloudDB, Objects: cloudObj}); err != nil {
+		t.Fatalf("RunSync A: %v", err)
+	}
+
+	// Verify redacted receipt was scrubbed in cloud and local Store A remains untouched.
+	var sawRedactedCloud bool
+	for _, r := range cloudDB.GetRows("attestation_receipts") {
+		if rowString(r, "id") == redRec.ID {
+			sawRedactedCloud = true
+			if strings.Contains(rowString(r, "receipt_json"), "alice@acme.com") {
+				t.Fatalf("PII leaked in cloud attestation_receipts.receipt_json: %s", rowString(r, "receipt_json"))
+			}
+		}
+	}
+	if !sawRedactedCloud {
+		t.Fatalf("expected redacted attestation_receipts row %s pushed publish-only to cloud", redRec.ID)
+	}
+	localRed, err := stA.GetAttestationReceipt(ctx, redRec.ID)
+	if err != nil || localRed.ReceiptJSON != `{"owner":"alice@acme.com"}` {
+		t.Fatalf("local Store A attestation_receipts mutated: %+v err=%v", localRed, err)
+	}
+
+	// Verify Store B pulls ONLY the shareable attestation receipt (skips publish-only redacted receipt).
+	if _, err := RunSync(ctx, SyncRequest{Store: stB, Gate: egress.NewGate(stB, piiRedactor, nil), Remote: cloudDB, Objects: cloudObj}); err != nil {
+		t.Fatalf("RunSync B: %v", err)
+	}
+	gotB, err := stB.ListAttestationReceipts(ctx, 20)
+	if err != nil {
+		t.Fatalf("Store B ListAttestationReceipts: %v", err)
+	}
+	if len(gotB) != 1 || gotB[0] != shareRec {
+		t.Fatalf("expected only shareable receipt [%+v] in Store B, got %+v", shareRec, gotB)
 	}
 }

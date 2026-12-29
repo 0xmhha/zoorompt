@@ -50,6 +50,7 @@ export const ErrorCodeSchema = z.enum([
   "CONTRIBUTION_DISABLED",
   "COMMUNITY_FEED_DISABLED",
   "LEXICAL_DRIFT_DETECTED",
+  "PLAINTEXT_FORBIDDEN_IN_ATTESTATION",
   "INVALID_REQUEST",
   "RATE_LIMIT_EXCEEDED",
   "INTERNAL_ERROR",
@@ -2950,6 +2951,210 @@ export const RecommendationMatchReportDTOSchema = z
   .strict();
 export type RecommendationMatchReportDTO = z.infer<
   typeof RecommendationMatchReportDTOSchema
+>;
+
+// ============================================================================
+// 20. Cryptographic Execution Attestation DTOs (Phase 3: F-56, D-26)
+// ============================================================================
+
+export const AttestationSourceKindSchema = z.enum([
+  "challenge_attempt",
+  "experiment",
+  "placement_sweep",
+]);
+export type AttestationSourceKind = z.infer<typeof AttestationSourceKindSchema>;
+
+export const AttestationDataClassSchema = z.enum(["shareable", "redacted"]);
+export type AttestationDataClass = z.infer<typeof AttestationDataClassSchema>;
+
+export const AttestationRunnerKindSchema = z.enum([
+  "deterministic_local",
+  "real_provider",
+  "loopback",
+]);
+export type AttestationRunnerKind = z.infer<typeof AttestationRunnerKindSchema>;
+
+export const AttestationAnchorStatusSchema = z.enum([
+  "local_signed",
+  "merkle_batched",
+  "l2_anchored",
+]);
+export type AttestationAnchorStatus = z.infer<
+  typeof AttestationAnchorStatusSchema
+>;
+
+export const SigningIdentityDTOSchema = z
+  .object({
+    configured: z.boolean(),
+    algorithm: z.literal("ed25519"),
+    keychainSlot: z.string().min(1),
+    publicKeyHex: z.string().regex(/^([0-9a-f]{64})?$/),
+    publicKeyFingerprint: z.string().regex(/^([0-9a-f]{16})?$/),
+  })
+  .strict();
+export type SigningIdentityDTO = z.infer<typeof SigningIdentityDTOSchema>;
+
+export const ExecutionMetricsDTOSchema = z
+  .object({
+    score: z.number(),
+    passRate: z.number().min(0).max(1),
+    tokenCount: z.number().int().min(0),
+    runsCompleted: z.number().int().min(1),
+    ciLow: z.number().min(0).max(1),
+    ciHigh: z.number().min(0).max(1),
+  })
+  .strict();
+export type ExecutionMetricsDTO = z.infer<typeof ExecutionMetricsDTOSchema>;
+
+export const ExecutionReceiptV1DTOSchema = z
+  .object({
+    schemaVersion: z.literal("execution_receipt_v1"),
+    receiptId: z.string().min(1),
+    sourceKind: AttestationSourceKindSchema,
+    sourceId: z.string().min(1),
+    dataClass: AttestationDataClassSchema,
+    runnerKind: AttestationRunnerKindSchema,
+    modelFamily: z.string().min(1),
+    saltedPromptCommitment: SHA256HexSchema,
+    environmentHash: SHA256HexSchema,
+    contextMerkleRoot: SHA256HexSchema,
+    verdictHash: SHA256HexSchema,
+    metricCommitment: SHA256HexSchema,
+    metrics: ExecutionMetricsDTOSchema,
+    receiptNonce: z.string().regex(/^[0-9a-f]{32}$/),
+    timestampBucket: RFC3339TimestampSchema,
+    leafHash: SHA256HexSchema,
+    publicKeyHex: z.string().regex(/^[0-9a-f]{64}$/),
+    publicKeyFingerprint: z.string().regex(/^[0-9a-f]{16}$/),
+    signatureHex: z.string().regex(/^[0-9a-f]{128}$/),
+  })
+  .strict();
+export type ExecutionReceiptV1DTO = z.infer<typeof ExecutionReceiptV1DTOSchema>;
+
+export const AttestationReceiptDTOSchema = z
+  .object({
+    id: z.string().min(1),
+    schemaVersion: z.literal("execution_receipt_v1"),
+    sourceKind: AttestationSourceKindSchema,
+    sourceId: z.string().min(1),
+    dataClass: AttestationDataClassSchema,
+    runnerKind: AttestationRunnerKindSchema,
+    anchorStatus: AttestationAnchorStatusSchema,
+    merkleRoot: BlobHashOrEmptySchema,
+    anchorTxHash: z.string(),
+    anchorChain: z.string(),
+    createdAt: RFC3339TimestampSchema,
+    receipt: ExecutionReceiptV1DTOSchema,
+  })
+  .strict();
+export type AttestationReceiptDTO = z.infer<typeof AttestationReceiptDTOSchema>;
+
+export const AttestationReceiptListResponseDTOSchema = z
+  .object({
+    items: z.array(AttestationReceiptDTOSchema),
+    merkleRoot: BlobHashOrEmptySchema,
+    leafCount: z.number().int().min(0),
+  })
+  .strict();
+export type AttestationReceiptListResponseDTO = z.infer<
+  typeof AttestationReceiptListResponseDTOSchema
+>;
+
+export const MerkleInclusionProofDTOSchema = z
+  .object({
+    leafHash: SHA256HexSchema,
+    leafIndex: z.number().int().min(0),
+    treeSize: z.number().int().min(1),
+    auditPath: z.array(SHA256HexSchema),
+    siblingsRight: z.array(z.boolean()),
+    merkleRoot: SHA256HexSchema,
+  })
+  .strict();
+export type MerkleInclusionProofDTO = z.infer<
+  typeof MerkleInclusionProofDTOSchema
+>;
+
+export const MerkleBatchDTOSchema = z
+  .object({
+    merkleRoot: SHA256HexSchema,
+    leafCount: z.number().int().min(1),
+    computedAt: RFC3339TimestampSchema,
+    proofs: z.array(MerkleInclusionProofDTOSchema),
+  })
+  .strict();
+export type MerkleBatchDTO = z.infer<typeof MerkleBatchDTOSchema>;
+
+export const AnchorCommitmentDTOSchema = z
+  .object({
+    anchorId: z.string().min(1),
+    chainName: z.string().min(1),
+    network: z.string().min(1),
+    merkleRoot: SHA256HexSchema,
+    leafCount: z.number().int().min(1),
+    blockNumber: z.number().int().min(0),
+    txHash: z.string().min(1),
+    anchoredAt: RFC3339TimestampSchema,
+  })
+  .strict();
+export type AnchorCommitmentDTO = z.infer<typeof AnchorCommitmentDTOSchema>;
+
+export const VerificationReportDTOSchema = z
+  .object({
+    valid: z.boolean(),
+    signatureValid: z.boolean(),
+    hashOnlyValid: z.boolean(),
+    metricCommitmentValid: z.boolean(),
+    leafHashValid: z.boolean(),
+    merkleProofChecked: z.boolean(),
+    merkleProofValid: z.boolean(),
+    anchorMatched: z.boolean(),
+    replaySafe: z.boolean(),
+    publicKeyFingerprint: z.string(),
+    leafHash: z.string(),
+    error: z.string().optional(),
+  })
+  .strict();
+export type VerificationReportDTO = z.infer<typeof VerificationReportDTOSchema>;
+
+export const IssueAttestationReceiptRequestSchema = z
+  .object({
+    sourceKind: AttestationSourceKindSchema,
+    sourceId: z.string().min(1),
+  })
+  .strict();
+export type IssueAttestationReceiptRequest = z.infer<
+  typeof IssueAttestationReceiptRequestSchema
+>;
+
+export const BuildAttestationMerkleBatchRequestSchema = z
+  .object({
+    receiptIds: z.array(z.string().min(1)).optional(),
+  })
+  .strict();
+export type BuildAttestationMerkleBatchRequest = z.infer<
+  typeof BuildAttestationMerkleBatchRequestSchema
+>;
+
+export const VerifyAttestationRequestSchema = z
+  .object({
+    receipt: ExecutionReceiptV1DTOSchema,
+    proof: MerkleInclusionProofDTOSchema.optional(),
+    anchor: AnchorCommitmentDTOSchema.optional(),
+    checkReplay: z.boolean().optional(),
+  })
+  .strict();
+export type VerifyAttestationRequest = z.infer<
+  typeof VerifyAttestationRequestSchema
+>;
+
+export const SubmitAttestationRequestSchema = z
+  .object({
+    receiptId: z.string().min(1),
+    authorConfirmedConsent: z.boolean(),
+  })
+  .strict();
+export type SubmitAttestationRequest = z.infer<
+  typeof SubmitAttestationRequestSchema
 >;
 
 export type SystemAndPluginsFixture = z.infer<typeof SystemAndPluginsFixtureSchema>;

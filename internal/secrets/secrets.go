@@ -24,8 +24,9 @@ const (
 	CloudPostgresURL  Key = "cloud_postgres_url"
 	CloudS3AccessKey  Key = "cloud_s3_access_key"
 	CloudS3SecretKey  Key = "cloud_s3_secret_key"
-	GoogleDriveToken  Key = "google_drive_token"
-	BackupAgeIdentity Key = "backup_age_identity"
+	GoogleDriveToken      Key = "google_drive_token"
+	BackupAgeIdentity     Key = "backup_age_identity"
+	AttestationSigningKey Key = "attestation_signing_key"
 )
 
 // AllKeys lists every recognized secret slot in deterministic order.
@@ -38,6 +39,7 @@ var AllKeys = []Key{
 	CloudS3SecretKey,
 	GoogleDriveToken,
 	BackupAgeIdentity,
+	AttestationSigningKey,
 }
 
 // Valid reports whether k is an allow-listed secret slot.

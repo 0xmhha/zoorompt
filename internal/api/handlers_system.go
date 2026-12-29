@@ -469,6 +469,8 @@ func resolveSecretKey(provider string) (secrets.Key, bool) {
 		return secrets.GoogleDriveToken, true
 	case "backup-age", "backup_age", "age":
 		return secrets.BackupAgeIdentity, true
+	case "attestation_signing_key", "attestation-signing-key", "attestation_signing", "attestation-signing", "attestation":
+		return secrets.AttestationSigningKey, true
 	default:
 		return "", false
 	}

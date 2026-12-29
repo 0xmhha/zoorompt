@@ -72,8 +72,8 @@ func TestSQLiteAndPostgresMigrationParity(t *testing.T) {
 	sqTables := parseCreateTables(sqRaw)
 	pgTables := parseCreateTables(pgRaw)
 
-	const wantTables = 44
-	const wantRLSTables = 43
+	const wantTables = 45
+	const wantRLSTables = 44
 
 	if len(sqTables) != wantTables {
 		t.Fatalf("expected %d SQLite tables, got %d", wantTables, len(sqTables))
@@ -92,7 +92,7 @@ func TestSQLiteAndPostgresMigrationParity(t *testing.T) {
 		}
 	}
 
-	// Verify Postgres enables Row Level Security on all 43 synced tables (all except machine-local audit).
+	// Verify Postgres enables Row Level Security on all 44 synced tables (all except machine-local audit).
 	reRLS := regexp.MustCompile(`(?i)ALTER\s+TABLE\s+"?([a-z_]+)"?\s+ENABLE\s+ROW\s+LEVEL\s+SECURITY;`)
 	rlsSet := make(map[string]bool)
 	for _, m := range reRLS.FindAllStringSubmatch(pgRaw, -1) {
@@ -113,7 +113,7 @@ func TestSQLiteAndPostgresMigrationParity(t *testing.T) {
 		}
 	}
 
-	// Verify SQLite has BEFORE UPDATE immutability trigger on all 44 tables (N-04, D-18).
+	// Verify SQLite has BEFORE UPDATE immutability trigger on all 45 tables (N-04, D-18).
 	reTrg := regexp.MustCompile(`(?i)CREATE\s+TRIGGER\s+IF\s+NOT\s+EXISTS\s+trg_no_update_[a-z_]+\s+BEFORE\s+UPDATE\s+ON\s+"?([a-z_]+)"?`)
 	trgSet := make(map[string]bool)
 	for _, m := range reTrg.FindAllStringSubmatch(sqRaw, -1) {
@@ -154,7 +154,7 @@ func TestSQLiteAndPostgresMigrationParity(t *testing.T) {
 	}
 
 	// Verify Postgres migrations define explicit append-only CREATE POLICY (FOR SELECT + FOR INSERT,
-	// ZERO FOR UPDATE / FOR DELETE / FOR ALL) covering all 43 RLS-enabled tables (F-27, D-07, N-04).
+	// ZERO FOR UPDATE / FOR DELETE / FOR ALL) covering all 44 RLS-enabled tables (F-27, D-07, N-04).
 	pgCode := stripSQLComments(pgRaw)
 	reSelectPolicy := regexp.MustCompile(`(?i)CREATE\s+POLICY\s+zoorompt_owner_select\s+ON\s+%I\s+FOR\s+SELECT\s+TO\s+CURRENT_USER\s+USING\s*\(\s*true\s*\)`)
 	reInsertPolicy := regexp.MustCompile(`(?i)CREATE\s+POLICY\s+zoorompt_owner_insert\s+ON\s+%I\s+FOR\s+INSERT\s+TO\s+CURRENT_USER\s+WITH\s+CHECK\s*\(\s*true\s*\)`)

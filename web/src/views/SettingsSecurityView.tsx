@@ -19,6 +19,7 @@ import type {
   ThemePackDTO,
   VerifyReportDTO,
 } from "../api/schemas";
+import { AttestationPanel } from "../components/AttestationPanel";
 import {
   IconCoffee,
   IconFeedback,
@@ -1978,6 +1979,15 @@ export const SettingsSecurityView: React.FC<SettingsSecurityViewProps> = ({
                 )}
               </div>
             </section>
+
+            {/* F-56 (D-26): Cryptographic Proof-of-Execution Attestation & Offline Verifier */}
+            <AttestationPanel
+              client={client ?? null}
+              optInEnabled={privacyConfig.optInContributionEnabled}
+              onContributionSubmitted={(receipt) => {
+                setContributionReceipts((prev) => [receipt, ...prev]);
+              }}
+            />
 
             {/* F-54: Enterprise Sponsorship Toggle & CoffeeWithMe Card */}
             <section className="stack-sm">

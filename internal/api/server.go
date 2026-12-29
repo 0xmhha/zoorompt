@@ -762,6 +762,14 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/recommendations/match", s.handleMatchRecommendations)
 	mux.HandleFunc("POST /api/recommendations/refresh", s.handleRefreshRecommendationFeed)
 
+	// --- Cryptographic Proof-of-Execution Attestation (F-56, D-26) ---
+	mux.HandleFunc("GET /api/attestation/key", s.handleGetAttestationKey)
+	mux.HandleFunc("POST /api/attestation/receipts", s.handleIssueAttestationReceipt)
+	mux.HandleFunc("GET /api/attestation/receipts", s.handleListAttestationReceipts)
+	mux.HandleFunc("POST /api/attestation/merkle-batch", s.handleBuildAttestationMerkleBatch)
+	mux.HandleFunc("POST /api/attestation/verify", s.handleVerifyAttestation)
+	mux.HandleFunc("POST /api/attestation/submit", s.handleSubmitAttestation)
+
 	mux.HandleFunc("GET /api/projects/{projectId}/releases", s.handleListReleases)
 	mux.HandleFunc("POST /api/publish/package", s.handlePublishPackage)
 	mux.HandleFunc("POST /api/publish/github", s.handlePublishGitHub)

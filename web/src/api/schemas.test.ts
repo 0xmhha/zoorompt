@@ -6,18 +6,28 @@ import { ApiError, ZooromptClient } from "./client";
 import {
   AcademyCheckResultDTOSchema,
   AcademyTracksResponseDTOSchema,
+  AnchorCommitmentDTOSchema,
   ArenaAttemptListResponseDTOSchema,
   ArenaOverviewDTOSchema,
   ArenaSampleRunResultDTOSchema,
   ArenaSubmissionResultDTOSchema,
   ArenaVerificationReportJSONDTOSchema,
+  AttestationReceiptDTOSchema,
+  AttestationReceiptListResponseDTOSchema,
   AuthExchangeResponseSchema,
   BlindPairDTOSchema,
+  BuildAttestationMerkleBatchRequestSchema,
   ContributionPreviewDTOSchema,
   ContributionReceiptDTOSchema,
   ContributionReceiptListResponseDTOSchema,
+  ErrorCodeSchema,
   ErrorEnvelopeSchema,
+  ExecutionMetricsDTOSchema,
+  ExecutionReceiptV1DTOSchema,
   HealthResponseSchema,
+  IssueAttestationReceiptRequestSchema,
+  MerkleBatchDTOSchema,
+  MerkleInclusionProofDTOSchema,
   PlacementSweepDTOSchema,
   PlacementSweepListResponseDTOSchema,
   PluginScanReportDTOSchema,
@@ -28,11 +38,15 @@ import {
   RecommendationMatchReportDTOSchema,
   ReviewAndClaimsFixtureSchema,
   RuleEvidenceSummaryDTOSchema,
+  SigningIdentityDTOSchema,
+  SubmitAttestationRequestSchema,
   SyncedDiffBundleDTOSchema,
   SystemAndPluginsFixtureSchema,
   TimelineAndContextFixtureSchema,
   UICardDTOSchema,
   ULIDSchema,
+  VerificationReportDTOSchema,
+  VerifyAttestationRequestSchema,
   WSClientMessagesFixtureSchema,
   WSEventEnvelopeSchema,
 } from "./schemas";
@@ -1455,5 +1469,397 @@ describe("Phase 2C Strict Schemas & Client Methods (F-58 Arena, F-55 Recommendat
       isForbidden: true,
     } satisfies Partial<ApiError>);
     expect(mockFetch.mock.calls[7][0]).toBe("/api/recommendations/refresh");
+  });
+});
+
+describe("Phase 3 Cryptographic Attestation schemas (F-56, D-26)", () => {
+  const hashA = "a".repeat(64);
+  const hashB = "b".repeat(64);
+  const hashC = "c".repeat(64);
+  const hashD = "d".repeat(64);
+  const hashE = "e".repeat(64);
+  const leafHash = "f".repeat(64);
+  const merkleRoot = "1".repeat(64);
+  const pubKeyHex = "2".repeat(64);
+  const pubKeyFingerprint = "3".repeat(16);
+  const nonceHex = "4".repeat(32);
+  const signatureHex = "5".repeat(128);
+
+  const validSigningIdentity = {
+    configured: true,
+    algorithm: "ed25519" as const,
+    keychainSlot: "zoorompt:attestation-ed25519",
+    publicKeyHex: pubKeyHex,
+    publicKeyFingerprint: pubKeyFingerprint,
+  };
+
+  const validExecutionMetrics = {
+    score: 91.2,
+    passRate: 0.95,
+    tokenCount: 120,
+    runsCompleted: 5,
+    ciLow: 0.76,
+    ciHigh: 0.99,
+  };
+
+  const validExecutionReceiptV1 = {
+    schemaVersion: "execution_receipt_v1" as const,
+    receiptId: "01JF9Z0030ATT0000000000001",
+    sourceKind: "challenge_attempt" as const,
+    sourceId: "01JF9Z0020ATT0000000000001",
+    dataClass: "shareable" as const,
+    runnerKind: "deterministic_local" as const,
+    modelFamily: "claude-sonnet-4-6",
+    saltedPromptCommitment: hashA,
+    environmentHash: hashB,
+    contextMerkleRoot: hashC,
+    verdictHash: hashD,
+    metricCommitment: hashE,
+    metrics: validExecutionMetrics,
+    receiptNonce: nonceHex,
+    timestampBucket: "2026-12-29T12:00:00Z",
+    leafHash,
+    publicKeyHex: pubKeyHex,
+    publicKeyFingerprint: pubKeyFingerprint,
+    signatureHex,
+  };
+
+  const validAttestationReceipt = {
+    id: "01JF9Z0030ATT0000000000001",
+    schemaVersion: "execution_receipt_v1" as const,
+    sourceKind: "challenge_attempt" as const,
+    sourceId: "01JF9Z0020ATT0000000000001",
+    dataClass: "shareable" as const,
+    runnerKind: "deterministic_local" as const,
+    anchorStatus: "local_signed" as const,
+    merkleRoot: "",
+    anchorTxHash: "",
+    anchorChain: "",
+    createdAt: "2026-12-29T12:05:00Z",
+    receipt: validExecutionReceiptV1,
+  };
+
+  const validMerkleProof = {
+    leafHash,
+    leafIndex: 0,
+    treeSize: 2,
+    auditPath: [hashB],
+    siblingsRight: [true],
+    merkleRoot,
+  };
+
+  const validMerkleBatch = {
+    merkleRoot,
+    leafCount: 2,
+    computedAt: "2026-12-29T12:10:00Z",
+    proofs: [validMerkleProof],
+  };
+
+  const validAnchorCommitment = {
+    anchorId: "01JF9Z0031ANC0000000000001",
+    chainName: "base",
+    network: "sepolia",
+    merkleRoot,
+    leafCount: 2,
+    blockNumber: 12345678,
+    txHash: `0x${"9".repeat(64)}`,
+    anchoredAt: "2026-12-29T12:15:00Z",
+  };
+
+  const validVerificationReport = {
+    valid: true,
+    signatureValid: true,
+    hashOnlyValid: true,
+    metricCommitmentValid: true,
+    leafHashValid: true,
+    merkleProofChecked: true,
+    merkleProofValid: true,
+    anchorMatched: true,
+    replaySafe: true,
+    publicKeyFingerprint: pubKeyFingerprint,
+    leafHash,
+  };
+
+  it("ErrorCodeSchema accepts PLAINTEXT_FORBIDDEN_IN_ATTESTATION", () => {
+    expect(
+      ErrorCodeSchema.parse("PLAINTEXT_FORBIDDEN_IN_ATTESTATION"),
+    ).toBe("PLAINTEXT_FORBIDDEN_IN_ATTESTATION");
+
+    const parsedEnvelope = ErrorEnvelopeSchema.parse({
+      error: {
+        code: "PLAINTEXT_FORBIDDEN_IN_ATTESTATION",
+        message: "Plaintext prompt or secret detected in attestation payload",
+        requestId: "01JF9Z0030REQ0000000000001",
+      },
+    });
+    expect(parsedEnvelope.error.code).toBe(
+      "PLAINTEXT_FORBIDDEN_IN_ATTESTATION",
+    );
+  });
+
+  it("parses valid SigningIdentity, ExecutionMetrics, ExecutionReceiptV1, AttestationReceipt, ListResponse, MerkleBatch, AnchorCommitment, VerificationReport, and Request schemas", () => {
+    expect(SigningIdentityDTOSchema.parse(validSigningIdentity).configured).toBe(
+      true,
+    );
+    expect(
+      SigningIdentityDTOSchema.parse({
+        configured: false,
+        algorithm: "ed25519",
+        keychainSlot: "zoorompt:attestation-ed25519",
+        publicKeyHex: "",
+        publicKeyFingerprint: "",
+      }).configured,
+    ).toBe(false);
+
+    expect(ExecutionMetricsDTOSchema.parse(validExecutionMetrics).runsCompleted).toBe(
+      5,
+    );
+    expect(
+      ExecutionReceiptV1DTOSchema.parse(validExecutionReceiptV1).schemaVersion,
+    ).toBe("execution_receipt_v1");
+    expect(
+      AttestationReceiptDTOSchema.parse(validAttestationReceipt).anchorStatus,
+    ).toBe("local_signed");
+    expect(
+      AttestationReceiptListResponseDTOSchema.parse({
+        items: [validAttestationReceipt],
+        merkleRoot,
+        leafCount: 1,
+      }).leafCount,
+    ).toBe(1);
+    expect(MerkleInclusionProofDTOSchema.parse(validMerkleProof).treeSize).toBe(
+      2,
+    );
+    expect(MerkleBatchDTOSchema.parse(validMerkleBatch).leafCount).toBe(2);
+    expect(
+      AnchorCommitmentDTOSchema.parse(validAnchorCommitment).blockNumber,
+    ).toBe(12345678);
+
+    expect(
+      VerificationReportDTOSchema.parse(validVerificationReport).error,
+    ).toBeUndefined();
+    expect(
+      VerificationReportDTOSchema.parse({
+        ...validVerificationReport,
+        valid: false,
+        signatureValid: false,
+        error: "invalid attestation signature",
+      }).error,
+    ).toBe("invalid attestation signature");
+
+    expect(
+      IssueAttestationReceiptRequestSchema.parse({
+        sourceKind: "experiment",
+        sourceId: "01JF9Z0004EXP0000000000001",
+      }).sourceKind,
+    ).toBe("experiment");
+    expect(
+      BuildAttestationMerkleBatchRequestSchema.parse({
+        receiptIds: ["01JF9Z0030ATT0000000000001"],
+      }).receiptIds,
+    ).toHaveLength(1);
+    expect(
+      VerifyAttestationRequestSchema.parse({
+        receipt: validExecutionReceiptV1,
+        proof: validMerkleProof,
+        anchor: validAnchorCommitment,
+        checkReplay: true,
+      }).checkReplay,
+    ).toBe(true);
+    expect(
+      SubmitAttestationRequestSchema.parse({
+        receiptId: "01JF9Z0030ATT0000000000001",
+        authorConfirmedConsent: true,
+      }).authorConfirmedConsent,
+    ).toBe(true);
+  });
+
+  it("enforces .strict() unknown-field rejection across all attestation schemas (N-08, D-26)", () => {
+    // Rejects private key leakage on SigningIdentityDTOSchema
+    expect(() =>
+      SigningIdentityDTOSchema.parse({
+        ...validSigningIdentity,
+        privateKeyHex: "0".repeat(64),
+      }),
+    ).toThrow();
+
+    // Rejects raw plaintext prompt injection on ExecutionReceiptV1DTOSchema
+    expect(() =>
+      ExecutionReceiptV1DTOSchema.parse({
+        ...validExecutionReceiptV1,
+        rawPrompt: "TOP SECRET SYSTEM PROMPT",
+      }),
+    ).toThrow();
+
+    // Rejects unknown fields on nested metrics, wrapper receipt, list response, merkle batch, anchor, and report
+    expect(
+      ExecutionReceiptV1DTOSchema.safeParse({
+        ...validExecutionReceiptV1,
+        metrics: { ...validExecutionMetrics, leaked: 1 },
+      }).success,
+    ).toBe(false);
+    expect(
+      AttestationReceiptDTOSchema.safeParse({
+        ...validAttestationReceipt,
+        extraField: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      AttestationReceiptListResponseDTOSchema.safeParse({
+        items: [validAttestationReceipt],
+        merkleRoot: "",
+        leafCount: 1,
+        secretCursor: "nope",
+      }).success,
+    ).toBe(false);
+    expect(
+      MerkleBatchDTOSchema.safeParse({
+        ...validMerkleBatch,
+        proofs: [{ ...validMerkleProof, extra: "bad" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      AnchorCommitmentDTOSchema.safeParse({
+        ...validAnchorCommitment,
+        rpcApiKey: "leaked",
+      }).success,
+    ).toBe(false);
+    expect(
+      VerificationReportDTOSchema.safeParse({
+        ...validVerificationReport,
+        rawPrompt: "forbidden",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects dataClass: 'local-only' and runnerKind: 'fake_runner' at the schema layer", () => {
+    expect(
+      ExecutionReceiptV1DTOSchema.safeParse({
+        ...validExecutionReceiptV1,
+        dataClass: "local-only",
+      }).success,
+    ).toBe(false);
+    expect(
+      ExecutionReceiptV1DTOSchema.safeParse({
+        ...validExecutionReceiptV1,
+        runnerKind: "fake_runner",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      AttestationReceiptDTOSchema.safeParse({
+        ...validAttestationReceipt,
+        dataClass: "local-only",
+      }).success,
+    ).toBe(false);
+    expect(
+      AttestationReceiptDTOSchema.safeParse({
+        ...validAttestationReceipt,
+        runnerKind: "fake_runner",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("ZooromptClient invokes all 6 Phase 3 attestation endpoints cleanly", async () => {
+    const validContributionReceipt = {
+      id: "01JF9Z0032RCP0000000000001",
+      sourceKind: "experiment",
+      sourceId: "01JF9Z0004EXP0000000000001",
+      dataClass: "shareable",
+      redactorVersion: "",
+      payloadSha256: leafHash,
+      consentConfirmedAt: "2026-12-29T12:20:00Z",
+      destination: "attestation",
+      remoteReceiptId: "attest:01JF9Z0030ATT",
+      summaryJson: '{"schemaVersion":"execution_receipt_v1"}',
+      createdAt: "2026-12-29T12:20:00Z",
+    };
+
+    const mockFetch = vi.fn<typeof fetch>();
+    mockFetch
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validSigningIdentity), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validAttestationReceipt), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            items: [validAttestationReceipt],
+            merkleRoot,
+            leafCount: 1,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validMerkleBatch), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validVerificationReport), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validContributionReceipt), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        }),
+      );
+
+    const client = new ZooromptClient("", mockFetch);
+
+    const key = await client.getAttestationKey();
+    expect(key.publicKeyFingerprint).toBe(pubKeyFingerprint);
+    expect(mockFetch.mock.calls[0][0]).toBe("/api/attestation/key");
+    expect(mockFetch.mock.calls[0][1]?.method).toBe("GET");
+
+    const issued = await client.issueAttestationReceipt({
+      sourceKind: "challenge_attempt",
+      sourceId: "01JF9Z0020ATT0000000000001",
+    });
+    expect(issued.id).toBe(validAttestationReceipt.id);
+    expect(mockFetch.mock.calls[1][0]).toBe("/api/attestation/receipts");
+    expect(mockFetch.mock.calls[1][1]?.method).toBe("POST");
+
+    const listed = await client.listAttestationReceipts(25);
+    expect(listed.items).toHaveLength(1);
+    expect(listed.leafCount).toBe(1);
+    expect(mockFetch.mock.calls[2][0]).toBe("/api/attestation/receipts?limit=25");
+
+    const batch = await client.buildAttestationMerkleBatch();
+    expect(batch.merkleRoot).toBe(merkleRoot);
+    expect(mockFetch.mock.calls[3][0]).toBe("/api/attestation/merkle-batch");
+    expect(mockFetch.mock.calls[3][1]?.method).toBe("POST");
+    expect(mockFetch.mock.calls[3][1]?.body).toBe("{}");
+
+    const report = await client.verifyAttestation({
+      receipt: validExecutionReceiptV1,
+      proof: validMerkleProof,
+      anchor: validAnchorCommitment,
+      checkReplay: true,
+    });
+    expect(report.valid).toBe(true);
+    expect(mockFetch.mock.calls[4][0]).toBe("/api/attestation/verify");
+    expect(mockFetch.mock.calls[4][1]?.method).toBe("POST");
+
+    const submitted = await client.submitAttestation({
+      receiptId: validAttestationReceipt.id,
+      authorConfirmedConsent: true,
+    });
+    expect(submitted.destination).toBe("attestation");
+    expect(mockFetch.mock.calls[5][0]).toBe("/api/attestation/submit");
+    expect(mockFetch.mock.calls[5][1]?.method).toBe("POST");
   });
 });
