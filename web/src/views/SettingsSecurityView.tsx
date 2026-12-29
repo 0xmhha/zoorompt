@@ -308,6 +308,28 @@ export const SettingsSecurityView: React.FC<SettingsSecurityViewProps> = ({
     }
   };
 
+  const handleToggleCommunityFeed = async (next: boolean) => {
+    setPrivacyError(null);
+    if (!client) {
+      setPrivacyConfig((prev) => ({
+        ...prev,
+        communityFeedEnabled: next,
+      }));
+      return;
+    }
+    setPrivacySaving(true);
+    try {
+      const updated = await client.updatePrivacyConfig({
+        communityFeedEnabled: next,
+      });
+      setPrivacyConfig(updated);
+    } catch (err) {
+      setPrivacyError(formatContributionError(err));
+    } finally {
+      setPrivacySaving(false);
+    }
+  };
+
   const handleToggleHideSponsorship = async (next: boolean) => {
     setPrivacyError(null);
     if (!client) {
@@ -1590,6 +1612,34 @@ export const SettingsSecurityView: React.FC<SettingsSecurityViewProps> = ({
                   익명화된 <span className="mono">shareable</span> /{" "}
                   <span className="mono">redacted</span> 피드백 및 벤치마크
                   기여 기능 활성화 (자동 전송 없음 · 매번 SHA-256 수동 동의 필수)
+                </span>
+              </label>
+
+              <label
+                className="optin-switch-row"
+                htmlFor="optin-community-feed-toggle"
+              >
+                <input
+                  id="optin-community-feed-toggle"
+                  data-testid="optin-community-feed-toggle"
+                  type="checkbox"
+                  checked={privacyConfig.communityFeedEnabled}
+                  disabled={privacyLoading || privacySaving}
+                  onChange={(e) =>
+                    void handleToggleCommunityFeed(e.target.checked)
+                  }
+                />
+                <span className="stack-xs">
+                  <strong>
+                    원격 커뮤니티 추천 피드 수신 허용 (Opt-In Community Feed ·
+                    기본값 OFF)
+                  </strong>
+                  <span className="type-micro secondary">
+                    오프라인 Ed25519 서명 추천 번들(12개 패턴)은 이 옵션이
+                    OFF여도 100% 로컬에서 동작합니다. ON으로 전환하면 향후
+                    명시적 동의 시에만 읽기 전용(Zero-PII) 원격 서명 피드
+                    갱신을 허용합니다.
+                  </span>
                 </span>
               </label>
 

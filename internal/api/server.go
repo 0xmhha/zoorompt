@@ -750,6 +750,18 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/academy/tracks", s.handleListAcademyTracks)
 	mux.HandleFunc("POST /api/academy/modules/{moduleId}/steps/{stepId}/check", s.handleCheckAcademyStep)
 
+	// --- Prompt Level Test & Challenge Arena (F-58) ---
+	mux.HandleFunc("GET /api/arena/challenges", s.handleListArenaChallenges)
+	mux.HandleFunc("POST /api/arena/challenges/{challengeId}/sample-run", s.handleArenaSampleRun)
+	mux.HandleFunc("POST /api/arena/challenges/{challengeId}/submit", s.handleArenaSubmit)
+	mux.HandleFunc("GET /api/arena/attempts", s.handleListArenaAttempts)
+	mux.HandleFunc("GET /api/arena/report", s.handleExportArenaReport)
+
+	// --- Signed Economical Prompt Recommendations (F-55) ---
+	mux.HandleFunc("GET /api/recommendations/bundle", s.handleGetRecommendationBundle)
+	mux.HandleFunc("POST /api/recommendations/match", s.handleMatchRecommendations)
+	mux.HandleFunc("POST /api/recommendations/refresh", s.handleRefreshRecommendationFeed)
+
 	mux.HandleFunc("GET /api/projects/{projectId}/releases", s.handleListReleases)
 	mux.HandleFunc("POST /api/publish/package", s.handlePublishPackage)
 	mux.HandleFunc("POST /api/publish/github", s.handlePublishGitHub)

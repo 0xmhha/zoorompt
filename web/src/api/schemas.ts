@@ -48,6 +48,7 @@ export const ErrorCodeSchema = z.enum([
   "COST_CAP_PAUSED",
   "CONSENT_REQUIRED",
   "CONTRIBUTION_DISABLED",
+  "COMMUNITY_FEED_DISABLED",
   "LEXICAL_DRIFT_DETECTED",
   "INVALID_REQUEST",
   "RATE_LIMIT_EXCEEDED",
@@ -2675,6 +2676,281 @@ export const AcademyCheckResultDTOSchema = z
   })
   .strict();
 export type AcademyCheckResultDTO = z.infer<typeof AcademyCheckResultDTOSchema>;
+
+// ============================================================================
+// 18. Prompt Level Test & Challenge Arena DTOs (F-58)
+// ============================================================================
+
+export const ArenaTierSchema = z.enum([
+  "bronze",
+  "silver",
+  "gold",
+  "platinum",
+  "master",
+]);
+export type ArenaTier = z.infer<typeof ArenaTierSchema>;
+
+export const ArenaRunnerKindSchema = z.enum([
+  "deterministic_local",
+  "real_provider",
+  "loopback",
+  "fake_runner",
+]);
+export type ArenaRunnerKind = z.infer<typeof ArenaRunnerKindSchema>;
+
+export const ChallengeAttemptRecordDTOSchema = z
+  .object({
+    id: z.string().min(1),
+    challengeId: z.string().min(1),
+    tier: ArenaTierSchema,
+    versionId: z.string().optional(),
+    experimentId: z.string().optional(),
+    runnerKind: ArenaRunnerKindSchema,
+    environmentId: z.string(),
+    passed: z.boolean(),
+    score: z.number().min(0).max(1000),
+    accuracyScore: z.number().min(0),
+    consistencyScore: z.number().min(0),
+    economyScore: z.number().min(0),
+    tokenCount: z.number().int().min(0),
+    ciLow: z.number().min(0).max(1),
+    ciHigh: z.number().min(0).max(1),
+    receiptHash: SHA256HexSchema,
+    detailsJson: z.string(),
+    createdAt: z.string(),
+  })
+  .strict();
+export type ChallengeAttemptRecordDTO = z.infer<
+  typeof ChallengeAttemptRecordDTOSchema
+>;
+
+export const ArenaSampleCaseDTOSchema = z
+  .object({
+    id: z.string().min(1),
+    title: z.string().min(1),
+    description: z.string(),
+    checkKind: z.string().min(1),
+  })
+  .strict();
+export type ArenaSampleCaseDTO = z.infer<typeof ArenaSampleCaseDTOSchema>;
+
+export const ArenaChallengePublicDTOSchema = z
+  .object({
+    challengeId: z.string().min(1),
+    tier: ArenaTierSchema,
+    order: z.number().int().min(1),
+    title: z.string().min(1),
+    subtitle: z.string(),
+    category: z.string().min(1),
+    problemStatement: z.string(),
+    targetTokenBudget: z.number().int().min(1),
+    starterPrompt: z.string(),
+    hints: z.array(z.string()),
+    sampleCases: z.array(ArenaSampleCaseDTOSchema),
+    holdoutCaseCount: z.number().int().min(0),
+    adversarialCaseCount: z.number().int().min(0),
+  })
+  .strict();
+export type ArenaChallengePublicDTO = z.infer<
+  typeof ArenaChallengePublicDTOSchema
+>;
+
+export const ArenaCheckOutcomeDTOSchema = z
+  .object({
+    id: z.string().min(1),
+    title: z.string().min(1),
+    scope: z.enum(["sample", "holdout", "adversarial"]),
+    passed: z.boolean(),
+    detail: z.string(),
+  })
+  .strict();
+export type ArenaCheckOutcomeDTO = z.infer<typeof ArenaCheckOutcomeDTOSchema>;
+
+export const ArenaSampleRunResultDTOSchema = z
+  .object({
+    challengeId: z.string().min(1),
+    tier: ArenaTierSchema,
+    passed: z.boolean(),
+    samplePassed: z.number().int().min(0),
+    sampleTotal: z.number().int().min(0),
+    tokenCount: z.number().int().min(0),
+    targetTokenBudget: z.number().int().min(1),
+    checks: z.array(ArenaCheckOutcomeDTOSchema),
+  })
+  .strict();
+export type ArenaSampleRunResultDTO = z.infer<
+  typeof ArenaSampleRunResultDTOSchema
+>;
+
+export const ArenaSubmissionResultDTOSchema = z
+  .object({
+    attempt: ChallengeAttemptRecordDTOSchema,
+    challengeId: z.string().min(1),
+    tier: ArenaTierSchema,
+    passed: z.boolean(),
+    verifiedEligible: z.boolean(),
+    injectionDetected: z.boolean(),
+    score: z.number().min(0).max(1000),
+    accuracyScore: z.number().min(0),
+    consistencyScore: z.number().min(0),
+    economyScore: z.number().min(0),
+    tokenCount: z.number().int().min(0),
+    targetTokenBudget: z.number().int().min(1),
+    trials: z.number().int().min(1),
+    trialPasses: z.number().int().min(0),
+    ciLow: z.number().min(0).max(1),
+    ciHigh: z.number().min(0).max(1),
+    receiptHash: SHA256HexSchema,
+    samplePassed: z.number().int().min(0),
+    sampleTotal: z.number().int().min(0),
+    holdoutPassed: z.number().int().min(0),
+    holdoutTotal: z.number().int().min(0),
+    adversarialPassed: z.number().int().min(0),
+    adversarialTotal: z.number().int().min(0),
+    checks: z.array(ArenaCheckOutcomeDTOSchema),
+    warnings: z.array(z.string()).optional(),
+  })
+  .strict();
+export type ArenaSubmissionResultDTO = z.infer<
+  typeof ArenaSubmissionResultDTOSchema
+>;
+
+export const ArenaTierSummaryDTOSchema = z
+  .object({
+    tier: ArenaTierSchema,
+    label: z.string().min(1),
+    totalChallenges: z.number().int().min(0),
+    solvedCount: z.number().int().min(0),
+    averageBestScore: z.number().min(0),
+    completed: z.boolean(),
+  })
+  .strict();
+export type ArenaTierSummaryDTO = z.infer<typeof ArenaTierSummaryDTOSchema>;
+
+export const ArenaChallengeProgressDTOSchema = z
+  .object({
+    challenge: ArenaChallengePublicDTOSchema,
+    solved: z.boolean(),
+    bestAttempt: ChallengeAttemptRecordDTOSchema.nullable().optional(),
+  })
+  .strict();
+export type ArenaChallengeProgressDTO = z.infer<
+  typeof ArenaChallengeProgressDTOSchema
+>;
+
+export const ArenaOverviewDTOSchema = z
+  .object({
+    challenges: z.array(ArenaChallengePublicDTOSchema),
+    progress: z.array(ArenaChallengeProgressDTOSchema),
+    bestScores: z.record(z.string(), ChallengeAttemptRecordDTOSchema),
+    tierSummaries: z.array(ArenaTierSummaryDTOSchema),
+    highestTierSolved: z.union([ArenaTierSchema, z.literal("")]),
+    solvedCount: z.number().int().min(0),
+    totalChallenges: z.number().int().min(0),
+    averageBestScore: z.number().min(0),
+  })
+  .strict();
+export type ArenaOverviewDTO = z.infer<typeof ArenaOverviewDTOSchema>;
+
+export const ArenaAttemptListResponseDTOSchema = z
+  .object({
+    items: z.array(ChallengeAttemptRecordDTOSchema),
+  })
+  .strict();
+export type ArenaAttemptListResponseDTO = z.infer<
+  typeof ArenaAttemptListResponseDTOSchema
+>;
+
+export const ArenaVerificationReportJSONDTOSchema = z
+  .object({
+    generatedAt: z.string(),
+    overview: ArenaOverviewDTOSchema,
+    attempts: z.array(ChallengeAttemptRecordDTOSchema),
+  })
+  .strict();
+export type ArenaVerificationReportJSONDTO = z.infer<
+  typeof ArenaVerificationReportJSONDTOSchema
+>;
+
+// ============================================================================
+// 19. Signed Economical Prompt Recommendations DTOs (F-55)
+// ============================================================================
+
+export const RecommendationPatternDTOSchema = z
+  .object({
+    patternId: z.string().min(1),
+    title: z.string().min(1),
+    summary: z.string(),
+    category: z.enum([
+      "token_economy",
+      "structure",
+      "clarity",
+      "safety",
+      "placement",
+      "reasoning",
+    ]),
+    modelFamilies: z.array(z.string()),
+    taskTypes: z.array(z.string()),
+    sampleCount: z.number().int().min(30),
+    avgTokenSavingsPct: z.number(),
+    avgPassRateDelta: z.number(),
+    evidenceLevel: RuleEvidenceLevelSchema,
+    positionSensitivity: z.string().optional(),
+    beforeExcerpt: z.string(),
+    afterExcerpt: z.string(),
+    actionableGuidance: z.string(),
+    citationSource: z.string(),
+  })
+  .strict();
+export type RecommendationPatternDTO = z.infer<
+  typeof RecommendationPatternDTOSchema
+>;
+
+export const RecommendationBundleResponseDTOSchema = z
+  .object({
+    bundleVersion: z.string().min(1),
+    publishedAt: z.string(),
+    issuer: z.string().min(1),
+    keyId: z.string().min(1),
+    minKAnonymity: z.number().int().min(30),
+    signatureVerified: z.boolean(),
+    payloadSha256: SHA256HexSchema,
+    source: z.enum(["builtin", "cached_feed"]),
+    patternCount: z.number().int().min(0),
+    patterns: z.array(RecommendationPatternDTOSchema),
+  })
+  .strict();
+export type RecommendationBundleResponseDTO = z.infer<
+  typeof RecommendationBundleResponseDTOSchema
+>;
+
+export const RecommendationMatchDTOSchema = z
+  .object({
+    pattern: RecommendationPatternDTOSchema,
+    relevanceScore: z.number().min(0).max(1),
+    matchedSignals: z.array(z.string()),
+    estimatedTokensSaved: z.number().int().min(0),
+  })
+  .strict();
+export type RecommendationMatchDTO = z.infer<
+  typeof RecommendationMatchDTOSchema
+>;
+
+export const RecommendationMatchReportDTOSchema = z
+  .object({
+    bundleVersion: z.string().min(1),
+    signatureVerified: z.boolean(),
+    keyId: z.string().min(1),
+    zeroEgressLocalMatch: z.boolean(),
+    promptTokens: z.number().int().min(0),
+    estimatedTotalTokensSaved: z.number().int().min(0),
+    estimatedSavingsPct: z.number().min(0).max(100),
+    matches: z.array(RecommendationMatchDTOSchema),
+  })
+  .strict();
+export type RecommendationMatchReportDTO = z.infer<
+  typeof RecommendationMatchReportDTOSchema
+>;
 
 export type SystemAndPluginsFixture = z.infer<typeof SystemAndPluginsFixtureSchema>;
 

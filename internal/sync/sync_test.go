@@ -52,8 +52,8 @@ func TestSyncedTablesMatchSchemaAndTopologicalFKOrder(t *testing.T) {
 	}
 	defer st.Close()
 
-	if len(SyncedTables) != 42 {
-		t.Fatalf("expected 42 SyncedTables, got %d", len(SyncedTables))
+	if len(SyncedTables) != 43 {
+		t.Fatalf("expected 43 SyncedTables, got %d", len(SyncedTables))
 	}
 	if IsSyncedTable("audit") {
 		t.Fatalf("machine-local audit table MUST NOT be in SyncedTables")
@@ -63,8 +63,8 @@ func TestSyncedTablesMatchSchemaAndTopologicalFKOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AllTableNames: %v", err)
 	}
-	if len(allTables) != 43 {
-		t.Fatalf("expected 43 total SQLite tables, got %d", len(allTables))
+	if len(allTables) != 44 {
+		t.Fatalf("expected 44 total SQLite tables, got %d", len(allTables))
 	}
 
 	pos := make(map[string]int, len(SyncedTables))
@@ -496,7 +496,7 @@ func TestTwoStoreConvergenceAndLocalOnlyExclusion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunSync A -> Cloud failed: %v", err)
 	}
-	if !repA.RLSVerified || repA.TablesChecked != 42 {
+	if !repA.RLSVerified || repA.TablesChecked != 43 {
 		t.Fatalf("unexpected RLS report: %+v", repA)
 	}
 	if repA.SkippedLocalOnly == 0 {
@@ -1475,5 +1475,180 @@ func TestPhase2BTablesEffectiveClassRLSAndConvergence(t *testing.T) {
 	rcptsB, err := stB.ListContributionReceipts(ctx, 10)
 	if err != nil || len(rcptsB) != 1 || rcptsB[0].ID != rcptShare.ID {
 		t.Fatalf("Store B contribution_receipts expected [%s], got %+v err=%v", rcptShare.ID, rcptsB, err)
+	}
+}
+
+func TestPhase2CChallengeAttemptsEffectiveClassRLSAndConvergence(t *testing.T) {
+	ctx := context.Background()
+	stA := openIsolatedStore(t)
+	stB := openIsolatedStore(t)
+
+	pShare, err := stA.CreateProject(ctx, "phase2c-shareable", store.ClassShareable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pRedact, err := stA.CreateProject(ctx, "phase2c-redacted", store.ClassRedacted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pLocal, err := stA.CreateProject(ctx, "phase2c-local", store.ClassLocalOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	blobShare, _, _ := stA.Blobs().Put([]byte("shareable arena prompt"))
+	vShare := store.HashBytes([]byte("p2c-v-share"))
+	_ = stA.PutPromptVersion(ctx, store.PromptVersion{ID: vShare, Kind: "file", ManifestBlob: blobShare})
+	_ = stA.AddProjectPrompt(ctx, pShare.ID, vShare)
+
+	vRedact := store.HashBytes([]byte("p2c-v-redact"))
+	_ = stA.PutPromptVersion(ctx, store.PromptVersion{ID: vRedact, Kind: "file", ManifestBlob: blobShare})
+	_ = stA.AddProjectPrompt(ctx, pRedact.ID, vRedact)
+
+	vLocal := store.HashBytes([]byte("p2c-v-local"))
+	_ = stA.PutPromptVersion(ctx, store.PromptVersion{ID: vLocal, Kind: "file", ManifestBlob: blobShare})
+	_ = stA.AddProjectPrompt(ctx, pLocal.ID, vLocal)
+
+	envID := store.HashBytes([]byte("p2c-env"))
+	_ = stA.PutEnvironment(ctx, store.Environment{
+		ID: envID, Runner: "claude-api", RunnerVersion: "1.0",
+		Mode: "controlled", AuthMode: "api_key", Model: "claude-sonnet-4-6", OS: "darwin",
+	})
+
+	chShare := store.HashBytes([]byte(vShare + vShare))
+	_ = stA.PutChange(ctx, store.Change{ID: chShare, AVersion: vShare, BVersion: vShare})
+	cShare := store.HashBytes([]byte("p2c-case-share"))
+	_ = stA.PutCase(ctx, store.Case{ID: cShare, Suite: "arena", MessageBlob: blobShare, InputsManifest: blobShare, GradersBlob: blobShare}, pShare.ID)
+	expShare, err := stA.CreateExperiment(ctx, store.Experiment{
+		ProjectID: pShare.ID, ChangeID: chShare, EnvironmentID: envID,
+		CriteriaBlob: blobShare, RunsPerCase: 1, CostCap: 1.0,
+	}, []string{cShare})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	chLocal := store.HashBytes([]byte(vLocal + vLocal))
+	_ = stA.PutChange(ctx, store.Change{ID: chLocal, AVersion: vLocal, BVersion: vLocal})
+	cLocal := store.HashBytes([]byte("p2c-case-local"))
+	_ = stA.PutCase(ctx, store.Case{ID: cLocal, Suite: "arena", MessageBlob: blobShare, InputsManifest: blobShare, GradersBlob: blobShare}, pLocal.ID)
+	expLocal, err := stA.CreateExperiment(ctx, store.Experiment{
+		ProjectID: pLocal.ID, ChangeID: chLocal, EnvironmentID: envID,
+		CriteriaBlob: blobShare, RunsPerCase: 1, CostCap: 1.0,
+	}, []string{cLocal})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify EffectiveRowClass for challenge_attempts (max(version_id, experiment_id) or ClassShareable when both nil).
+	cls, err := EffectiveRowClass(ctx, stA, "challenge_attempts", map[string]any{"version_id": nil, "experiment_id": nil})
+	if err != nil || cls != store.ClassShareable {
+		t.Fatalf("challenge_attempts null refs should be shareable: got %s err=%v", cls, err)
+	}
+	cls, err = EffectiveRowClass(ctx, stA, "challenge_attempts", map[string]any{"version_id": vShare, "experiment_id": expShare.ID})
+	if err != nil || cls != store.ClassShareable {
+		t.Fatalf("challenge_attempts shareable refs: got %s err=%v", cls, err)
+	}
+	cls, err = EffectiveRowClass(ctx, stA, "challenge_attempts", map[string]any{"version_id": vRedact, "experiment_id": expShare.ID})
+	if err != nil || cls != store.ClassRedacted {
+		t.Fatalf("challenge_attempts redacted version + shareable exp should be redacted: got %s err=%v", cls, err)
+	}
+	cls, err = EffectiveRowClass(ctx, stA, "challenge_attempts", map[string]any{"version_id": vShare, "experiment_id": expLocal.ID})
+	if err != nil || cls != store.ClassLocalOnly {
+		t.Fatalf("challenge_attempts shareable version + local exp should be local-only: got %s err=%v", cls, err)
+	}
+	cls, err = EffectiveRowClass(ctx, stA, "challenge_attempts", map[string]any{"version_id": "nonexistent-version", "experiment_id": nil})
+	if err != nil || cls != store.ClassLocalOnly {
+		t.Fatalf("challenge_attempts missing version must fail closed to local-only: got %s err=%v", cls, err)
+	}
+
+	// Verify RLS refusal when challenge_attempts lacks RLS.
+	remoteNoRLS := NewMemoryRemoteDB()
+	remoteNoRLS.SetTableRLS("challenge_attempts", false, false)
+	if _, err := RunSync(ctx, SyncRequest{
+		Store:   stA,
+		Gate:    egress.NewGate(stA, nil, nil),
+		Remote:  remoteNoRLS,
+		Objects: NewMemoryObjectStore(),
+	}); !errors.Is(err, ErrRLSDisabled) {
+		t.Fatalf("expected ErrRLSDisabled when challenge_attempts lacks RLS, got %v", err)
+	}
+
+	// Seed standalone shareable, shareable-linked, redacted-linked, and local-only-linked challenge attempts.
+	attStandalone, err := stA.AppendChallengeAttempt(ctx, store.ChallengeAttemptRecord{
+		ChallengeID: "ch-b1", Tier: "bronze", RunnerKind: "deterministic_local",
+		Passed: true, Score: 0.90, ReceiptHash: store.HashBytes([]byte("p2c-standalone")),
+		CreatedAt: "2026-12-29T01:00:00Z",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attShareLinked, err := stA.AppendChallengeAttempt(ctx, store.ChallengeAttemptRecord{
+		ChallengeID: "ch-b2", Tier: "silver", VersionID: vShare, ExperimentID: expShare.ID,
+		RunnerKind: "real_provider", Passed: true, Score: 0.95,
+		ReceiptHash: store.HashBytes([]byte("p2c-share-linked")),
+		CreatedAt:   "2026-12-29T02:00:00Z",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attRedactLinked, err := stA.AppendChallengeAttempt(ctx, store.ChallengeAttemptRecord{
+		ChallengeID: "ch-b-red", Tier: "silver", VersionID: vRedact,
+		RunnerKind: "real_provider", Passed: true, Score: 0.87,
+		ReceiptHash: store.HashBytes([]byte("p2c-redact-linked")),
+		DetailsJSON: `{"note":"owner alice@acme.com"}`,
+		CreatedAt:   "2026-12-29T02:30:00Z",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attLocalLinked, err := stA.AppendChallengeAttempt(ctx, store.ChallengeAttemptRecord{
+		ChallengeID: "ch-b3", Tier: "gold", VersionID: vLocal, ExperimentID: expLocal.ID,
+		RunnerKind: "real_provider", Passed: true, Score: 0.99,
+		ReceiptHash: store.HashBytes([]byte("p2c-local-linked")),
+		CreatedAt:   "2026-12-29T03:00:00Z",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	piiRedactor := funcRedactor{fn: func(_ context.Context, _ string, payload []byte) ([]byte, error) {
+		return []byte(strings.ReplaceAll(string(payload), "alice@acme.com", "[REDACTED_EMAIL]")), nil
+	}}
+	cloudDB := NewMemoryRemoteDB()
+	cloudObj := NewMemoryObjectStore()
+	if _, err := RunSync(ctx, SyncRequest{Store: stA, Gate: egress.NewGate(stA, piiRedactor, nil), Remote: cloudDB, Objects: cloudObj}); err != nil {
+		t.Fatalf("RunSync A: %v", err)
+	}
+	// Verify redacted attempt in cloud had PII scrubbed in details_json and local-only attempt never reached cloud.
+	var sawRedactedCloud bool
+	for _, r := range cloudDB.GetRows("challenge_attempts") {
+		id := rowString(r, "id")
+		if id == attLocalLinked.ID {
+			t.Fatalf("local-only challenge_attempts row %s leaked into Cloud DB", id)
+		}
+		if id == attRedactLinked.ID {
+			sawRedactedCloud = true
+			if strings.Contains(rowString(r, "details_json"), "alice@acme.com") {
+				t.Fatalf("PII leaked in cloud challenge_attempts.details_json: %s", rowString(r, "details_json"))
+			}
+		}
+	}
+	if !sawRedactedCloud {
+		t.Fatalf("expected redacted challenge_attempts row %s pushed publish-only to cloud", attRedactLinked.ID)
+	}
+
+	if _, err := RunSync(ctx, SyncRequest{Store: stB, Gate: egress.NewGate(stB, piiRedactor, nil), Remote: cloudDB, Objects: cloudObj}); err != nil {
+		t.Fatalf("RunSync B: %v", err)
+	}
+
+	gotB, err := stB.ListChallengeAttempts(ctx, "", 20)
+	if err != nil {
+		t.Fatalf("Store B ListChallengeAttempts: %v", err)
+	}
+	if len(gotB) != 2 {
+		t.Fatalf("expected exactly 2 shareable attempts in Store B (redacted %s and local %s excluded), got %d: %+v", attRedactLinked.ID, attLocalLinked.ID, len(gotB), gotB)
+	}
+	if gotB[0].ID != attShareLinked.ID || gotB[1].ID != attStandalone.ID {
+		t.Fatalf("unexpected Store B challenge_attempts order/content: %+v", gotB)
 	}
 }

@@ -22,8 +22,14 @@ import type {
   WorkshopStepDTO,
 } from "../api/schemas";
 import { AcademyHubPanel } from "../components/AcademyHubPanel";
+import { ArenaHubPanel } from "../components/ArenaHubPanel";
 import { HelpTip } from "../components/HelpTip";
-import { IconAcademy, IconHelp, IconSparkles } from "../components/Icons";
+import {
+  IconAcademy,
+  IconHelp,
+  IconSparkles,
+  IconTrophy,
+} from "../components/Icons";
 import type { NavDestination } from "../state/workspaceReducer";
 import { getCodeMirrorCSPExtensions } from "../utils/cspNonce";
 
@@ -550,9 +556,9 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
   onCheckStep,
   onExportExperimentStep,
 }) => {
-  const [tutorialsMode, setTutorialsMode] = useState<"workshops" | "academy">(
-    "workshops",
-  );
+  const [tutorialsMode, setTutorialsMode] = useState<
+    "workshops" | "academy" | "arena"
+  >("workshops");
   const sortedWorkshops = useMemo(
     () => sortWorkshopsAscending(workshops),
     [workshops],
@@ -860,7 +866,7 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
         </div>
       </div>
 
-      {/* Top-Level Tutorials Mode Tabs (Workshops vs F-57 AI Client Academies) */}
+      {/* Top-Level Tutorials Mode Tabs (Workshops vs F-57 AI Client Academies vs F-58 Arena) */}
       <div
         className="tutorials-mode-tabs"
         role="tablist"
@@ -889,6 +895,18 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
           <IconAcademy size={14} />
           <span>AI Client Academies (Anthropic · OpenAI · Google)</span>
           <span className="badge-mono pass">3사 공식 · 9개 모듈</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tutorialsMode === "arena"}
+          className={`filter-chip${tutorialsMode === "arena" ? " active" : ""}`}
+          onClick={() => setTutorialsMode("arena")}
+          data-testid="tutorials-tab-arena"
+        >
+          <IconTrophy size={14} />
+          <span>Prompt Level Test 아레나</span>
+          <span className="badge-mono">5 Tiers · 10 Challenges</span>
         </button>
       </div>
 
@@ -1011,12 +1029,14 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
           </section>
         )}
 
-        {/* AI Client Academy Hub (F-57) */}
+        {/* AI Client Academy Hub (F-57) & Prompt Level Test Arena (F-58) */}
         {tutorialsMode === "academy" ? (
           <AcademyHubPanel
             client={client}
             renderLessonMarkdown={renderSafeMarkdown}
           />
+        ) : tutorialsMode === "arena" ? (
+          <ArenaHubPanel client={client} />
         ) : (
           <>
         {/* Built-in & Imported Workshop Visual Selector Cards */}
@@ -1524,7 +1544,7 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
           </div>
         </section>
 
-        {/* Collapsible Education Hub: Live AI Client Academies & Prompt Level Test (F-58) Preview */}
+        {/* Collapsible Education Hub: Live AI Client Academies & Prompt Level Test Arena (F-58) */}
         <details
           className="details-disclosure card-subtle academy-roadmap-box"
           data-testid="academy-roadmap-box"
@@ -1533,10 +1553,10 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
             <span className="row-inline">
               <IconAcademy size={15} />
               <strong>
-                Education Hub · AI Client Academies (LIVE) &amp; Prompt Level Test (F-58)
+                Education Hub · AI Client Academies &amp; Prompt Level Test Arena (LIVE)
               </strong>
             </span>
-            <span className="badge-mono pass">Academies Live</span>
+            <span className="badge-mono pass">Academies &amp; Arena Live</span>
           </summary>
           <div className="details-body split-2">
             <article className="glossary-card">
@@ -1570,20 +1590,31 @@ export const TutorialsView: React.FC<TutorialsViewProps> = ({
 
             <article className="glossary-card">
               <div className="row-between">
-                <span className="badge-mono">F-58 Preview</span>
+                <span className="badge-mono pass">LIVE · 5 Tiers</span>
                 <span className="type-micro mono muted">
-                  Tiered Evaluation
+                  Bronze–Master · 10 Challenges
                 </span>
               </div>
               <strong className="type-heading">
                 Prompt Level Test (알고리즘 코딩테스트형 프롬프트 레벨 테스트)
               </strong>
               <p className="type-micro secondary">
-                주어진 엣지 케이스 세트·출력 스키마·토큰 예산·보안 제약 조건을
-                모두 통과하는 프롬프트와 SKILL.md를 제한 조건 내에 설계하고,
-                다회차 통과율 및 정적 진단을 기반으로 레벨을 검증하는 다음
-                마일스톤입니다.
+                주어진 공개 샘플·비공개 Sealed Holdout·Adversarial Canary·토큰
+                예산 제약을 모두 통과하는 프롬프트를 설계하고, Accuracy ·
+                Consistency · Token Economy 1000점 만점과 영수증 해시로 레벨을
+                검증합니다.
               </p>
+              <div className="row-inline">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => setTutorialsMode("arena")}
+                  data-testid="roadmap-open-arena-btn"
+                >
+                  <IconTrophy size={13} />
+                  <span>Prompt Level Test 아레나 열기 →</span>
+                </button>
+              </div>
             </article>
           </div>
         </details>

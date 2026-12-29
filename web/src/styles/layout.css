@@ -4238,3 +4238,511 @@ a.btn:hover {
 .contribution-receipts-table td {
   white-space: nowrap;
 }
+
+/* ==================== Phase 2C: Prompt Level Test & Challenge Arena (F-58) ==================== */
+.arena-tier-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.arena-tier-pill {
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+  padding: 6px 11px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--type-ui-size);
+  font-weight: var(--type-ui-weight);
+  line-height: 1.3;
+  text-align: left;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  min-width: 0;
+  transition: background var(--duration-fast) var(--ease-out-quart),
+    border-color var(--duration-fast) var(--ease-out-quart),
+    color var(--duration-fast) var(--ease-out-quart),
+    box-shadow var(--duration-fast) var(--ease-out-quart);
+}
+
+.arena-tier-pill:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.arena-tier-pill:focus-visible {
+  outline: 2px solid var(--accent-focus);
+  outline-offset: 2px;
+}
+
+.arena-tier-pill[data-tier="bronze"] {
+  border-color: var(--state-warn-line);
+  color: var(--state-warn);
+}
+
+.arena-tier-pill[data-tier="silver"] {
+  border-color: color-mix(in oklch, var(--seg-harness-system) 38%, transparent);
+  color: var(--seg-harness-system);
+}
+
+.arena-tier-pill[data-tier="gold"] {
+  border-color: color-mix(in oklch, var(--zone-playground) 38%, transparent);
+  color: var(--zone-playground);
+}
+
+.arena-tier-pill[data-tier="platinum"] {
+  border-color: color-mix(in oklch, var(--zone-plugins) 38%, transparent);
+  color: var(--zone-plugins);
+}
+
+.arena-tier-pill[data-tier="master"] {
+  border-color: color-mix(in oklch, var(--zone-playbook) 40%, transparent);
+  color: var(--zone-playbook);
+}
+
+.arena-tier-pill.completed {
+  border-color: var(--state-pass-line);
+  background: var(--state-pass-bg);
+  color: var(--state-pass);
+}
+
+.arena-tier-pill.active,
+.arena-tier-pill[aria-pressed="true"] {
+  border-color: var(--accent-focus);
+  background: var(--accent-focus-bg);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px var(--accent-focus);
+}
+
+.arena-grid {
+  display: grid;
+  grid-template-columns: minmax(270px, 330px) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 1020px) {
+  .arena-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.arena-challenge-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.arena-challenge-card {
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  padding: 10px 12px;
+  min-width: 0;
+  transition: background var(--duration-fast) var(--ease-out-quart),
+    border-color var(--duration-fast) var(--ease-out-quart),
+    box-shadow var(--duration-fast) var(--ease-out-quart);
+}
+
+.arena-challenge-card:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.arena-challenge-card.solved {
+  border-left: 3px solid var(--state-pass-line);
+}
+
+.arena-challenge-card.active {
+  border-color: var(--accent-focus);
+  background: var(--accent-focus-bg);
+  box-shadow: inset 0 0 0 1px var(--accent-focus);
+}
+
+.arena-challenge-card.solved.active {
+  border-left: 3px solid var(--state-pass);
+}
+
+.arena-challenge-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  width: 100%;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.arena-challenge-select:focus-visible {
+  outline: 2px solid var(--accent-focus);
+  outline-offset: 3px;
+  border-radius: var(--radius-micro);
+}
+
+.arena-challenge-select strong {
+  display: block;
+  color: var(--text-primary);
+  font-size: var(--type-heading-size);
+  line-height: 1.35;
+}
+
+.arena-challenge-select > span,
+.arena-challenge-select > p {
+  display: block;
+  color: var(--text-secondary);
+}
+
+.arena-workspace {
+  padding: 14px 16px;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.arena-sample-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.arena-sealed-notice {
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  border: 1px dashed var(--border-strong);
+  background: var(--bg-subtle);
+  font-size: var(--type-micro-size);
+  line-height: 1.45;
+  color: var(--text-secondary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.arena-prompt-textarea {
+  height: auto;
+  min-height: 220px;
+  padding: 10px 12px;
+  resize: vertical;
+  line-height: 1.55;
+  white-space: pre-wrap;
+}
+
+.arena-score-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 860px) {
+  .arena-score-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.arena-score-card {
+  padding: 10px 12px;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.arena-meter-svg {
+  display: block;
+  width: 100%;
+  height: 6px;
+  flex-shrink: 0;
+  color: var(--accent-focus);
+}
+
+.arena-meter-track {
+  fill: var(--bg-subtle);
+}
+
+.arena-meter-fill {
+  fill: var(--accent-focus);
+}
+
+.arena-meter-fill.pass {
+  fill: var(--state-pass);
+}
+
+.arena-meter-fill.warn {
+  fill: var(--state-warn);
+}
+
+.arena-meter-fill.fail {
+  fill: var(--state-fail);
+}
+
+.arena-outcome-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.arena-outcome-item {
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  font-size: var(--type-ui-size);
+  overflow-wrap: anywhere;
+}
+
+.arena-outcome-item.pass {
+  border-color: var(--state-pass-line);
+  background: var(--state-pass-bg);
+}
+
+.arena-outcome-item.fail {
+  border-color: var(--state-fail-line);
+  background: var(--state-fail-bg);
+}
+
+.arena-attempts-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-control);
+  background: var(--bg-surface);
+  min-width: 0;
+}
+
+.arena-attempts-table {
+  width: 100%;
+  min-width: 0;
+  table-layout: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.arena-attempts-table th,
+.arena-attempts-table td {
+  white-space: nowrap;
+}
+
+/* ==================== Phase 2C: Signed Economical Prompt Recommendations (F-55) ==================== */
+.playbook-mode-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  min-width: 0;
+}
+
+.playbook-mode-tabs button {
+  appearance: none;
+  -webkit-appearance: none;
+  min-height: 28px;
+  padding: 4px 12px;
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--type-ui-size);
+  font-weight: var(--type-ui-weight);
+  cursor: pointer;
+  transition: background var(--duration-fast) var(--ease-out-quart),
+    border-color var(--duration-fast) var(--ease-out-quart),
+    color var(--duration-fast) var(--ease-out-quart);
+}
+
+.playbook-mode-tabs button:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.playbook-mode-tabs button:focus-visible {
+  outline: 2px solid var(--accent-focus);
+  outline-offset: 2px;
+}
+
+.playbook-mode-tabs button.active,
+.playbook-mode-tabs button[aria-selected="true"] {
+  background: var(--bg-active);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.recs-trust-banner {
+  padding: 12px 14px;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--state-pass-line);
+  background: var(--state-pass-bg);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.recs-match-bar {
+  padding: 12px 14px;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.recs-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 860px) {
+  .recs-summary-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.recs-summary-card {
+  padding: 10px 12px;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.recs-pattern-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  gap: 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 900px) {
+  .recs-pattern-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.recs-pattern-card {
+  padding: 12px 14px;
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.recs-diff-split {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (max-width: 700px) {
+  .recs-diff-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.recs-diff-before {
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--state-fail-line);
+  background: var(--diff-del-bg);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--type-micro-size);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.recs-diff-after {
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--state-pass-line);
+  background: var(--diff-add-bg);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--type-micro-size);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.recs-signal-list {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.recs-pattern-card .badge-mono {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
