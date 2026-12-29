@@ -1,5 +1,5 @@
 // Package sync implements egress-routed cloud synchronization (F-27, D-07, D-12, ADR-003, RT-12):
-//   - Mandatory 42-table Postgres Row-Level Security (RLS) & non-BYPASSRLS preflight guard (M-06).
+//   - Mandatory 43-table Postgres Row-Level Security (RLS) & non-BYPASSRLS preflight guard (M-06).
 //   - Strictly append-only content-hash push/pull sync (ON CONFLICT DO NOTHING / INSERT OR IGNORE; ZERO UPDATEs, N-04).
 //   - Complete D-10f data-class filtering: local-only never leaves the machine; shareable syncs bidirectionally;
 //     redacted uploads publish-only redacted snapshots fail-closed via egress.Gate (D-12, ADR-003).
@@ -20,7 +20,7 @@ import (
 const CodeRLSDisabled = "RLS_DISABLED"
 
 var (
-	// ErrRLSDisabled is returned whenever >=1 of the 42 synced tables lacks Postgres RLS,
+	// ErrRLSDisabled is returned whenever >=1 of the 43 synced tables lacks Postgres RLS,
 	// the connected database role bypasses RLS (rolbypassrls/rolsuper, M-06), or RLS inspection fails.
 	// Wraps egress.ErrEgressDenied so callers can match either error (RT-12, Row 13).
 	ErrRLSDisabled = fmt.Errorf("cloud sync refused (%s): %w", CodeRLSDisabled, egress.ErrEgressDenied)
@@ -28,15 +28,15 @@ var (
 	// ErrRedactionFailed aliases egress.ErrRedactionFailed for fail-closed D-12 redacted cloud sync.
 	ErrRedactionFailed = egress.ErrRedactionFailed
 
-	// ErrUnsyncedTable is returned when a sync operation targets a table outside the 42-table allow-list (e.g. audit).
-	ErrUnsyncedTable = errors.New("table is not in the 42-table cloud sync allow-list")
+	// ErrUnsyncedTable is returned when a sync operation targets a table outside the 43-table allow-list (e.g. audit).
+	ErrUnsyncedTable = errors.New("table is not in the 43-table cloud sync allow-list")
 
 	// ErrInvalidBlobKey is returned when an object-store key is malformed or attempts path traversal.
 	ErrInvalidBlobKey = errors.New("invalid object store blob key")
 )
 
-// SyncedTables is the explicit 42-table allow-list synced between local SQLite and cloud Postgres
-// (all 43 schema tables from 001_initial.sql + 002_rule_evidence.sql + 004_phase2b_extensions.sql minus machine-local `audit`),
+// SyncedTables is the explicit 43-table allow-list synced between local SQLite and cloud Postgres
+// (all 44 schema tables from 001_initial.sql + 002_rule_evidence.sql + 004_phase2b_extensions.sql + 005_phase2c_arena_and_recs.sql minus machine-local `audit`),
 // ordered in strict foreign-key topological order so parents are always pushed and pulled before children.
 var SyncedTables = []string{
 	"project",
@@ -81,6 +81,7 @@ var SyncedTables = []string{
 	"placement_sweeps",
 	"academy_progress",
 	"contribution_receipts",
+	"challenge_attempts",
 }
 
 // RLSStatus reports PostgreSQL Row-Level Security flags for a single synced table (pg_class).
@@ -108,7 +109,7 @@ func isRLSVerified(ctx context.Context) bool {
 	return ok && v
 }
 
-// PreflightCheckRLS verifies that ALL 42 explicit SyncedTables have PostgreSQL Row-Level Security enabled
+// PreflightCheckRLS verifies that ALL 43 explicit SyncedTables have PostgreSQL Row-Level Security enabled
 // (relrowsecurity = true) AND that the connected role cannot bypass RLS (rolbypassrls = false, rolsuper = false; M-06).
 //
 // The decision is ALWAYS routed through gate.Prepare(DestCloud, PurposeSync, ClassShareable, CloudRLSAllEnabled=allOK)

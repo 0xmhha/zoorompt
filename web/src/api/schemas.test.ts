@@ -6,6 +6,11 @@ import { ApiError, ZooromptClient } from "./client";
 import {
   AcademyCheckResultDTOSchema,
   AcademyTracksResponseDTOSchema,
+  ArenaAttemptListResponseDTOSchema,
+  ArenaOverviewDTOSchema,
+  ArenaSampleRunResultDTOSchema,
+  ArenaSubmissionResultDTOSchema,
+  ArenaVerificationReportJSONDTOSchema,
   AuthExchangeResponseSchema,
   BlindPairDTOSchema,
   ContributionPreviewDTOSchema,
@@ -19,6 +24,8 @@ import {
   PreviewPlacementVariantsResponseDTOSchema,
   PrivacyConfigDTOSchema,
   ProjectsVersionsFixtureSchema,
+  RecommendationBundleResponseDTOSchema,
+  RecommendationMatchReportDTOSchema,
   ReviewAndClaimsFixtureSchema,
   RuleEvidenceSummaryDTOSchema,
   SyncedDiffBundleDTOSchema,
@@ -927,5 +934,526 @@ describe("Phase 2B Strict Schemas & Client Methods (F-51, F-53, F-54, F-57)", ()
     expect(mockFetch.mock.calls[2][0]).toBe(
       "/api/academy/tracks?provider=anthropic",
     );
+  });
+});
+
+describe("Phase 2C Strict Schemas & Client Methods (F-58 Arena, F-55 Recommendations)", () => {
+  const sampleSha = "a".repeat(64);
+  const receiptSha = "b".repeat(64);
+
+  const validAttempt = {
+    id: "01JF9Z0020ATT0000000000001",
+    challengeId: "bronze-01-constraint-clarity",
+    tier: "bronze",
+    runnerKind: "deterministic_local",
+    environmentId: "local:deterministic",
+    passed: true,
+    score: 912,
+    accuracyScore: 550,
+    consistencyScore: 142.5,
+    economyScore: 219.5,
+    tokenCount: 88,
+    ciLow: 0.5655,
+    ciHigh: 1.0,
+    receiptHash: receiptSha,
+    detailsJson: '{"trials":5,"trialPasses":5}',
+    createdAt: "2026-12-29T09:30:00Z",
+  };
+
+  const validChallenge = {
+    challengeId: "bronze-01-constraint-clarity",
+    tier: "bronze",
+    order: 1,
+    title: "Constraint Clarity",
+    subtitle: "Eliminate hedging and bind deterministic rules.",
+    category: "clarity",
+    problemStatement: "Rewrite the starter prompt into strict imperative rules.",
+    targetTokenBudget: 110,
+    starterPrompt: "Maybe try to summarize the input if possible.",
+    hints: ["Replace hedging words with MUST/NEVER rules."],
+    sampleCases: [
+      {
+        id: "sample-01",
+        title: "No hedging language",
+        description: "Prompt avoids maybe / try to / if possible.",
+        checkKind: "anti_hedging",
+      },
+    ],
+    holdoutCaseCount: 3,
+    adversarialCaseCount: 2,
+  };
+
+  const validArenaOverview = {
+    challenges: [validChallenge],
+    progress: [
+      {
+        challenge: validChallenge,
+        solved: true,
+        bestAttempt: validAttempt,
+      },
+      {
+        challenge: {
+          ...validChallenge,
+          challengeId: "bronze-02-json-contract",
+          order: 2,
+        },
+        solved: false,
+      },
+    ],
+    bestScores: {
+      "bronze-01-constraint-clarity": validAttempt,
+    },
+    tierSummaries: [
+      {
+        tier: "bronze",
+        label: "Bronze (기초 제약·계약)",
+        totalChallenges: 2,
+        solvedCount: 1,
+        averageBestScore: 912,
+        completed: false,
+      },
+    ],
+    highestTierSolved: "bronze",
+    solvedCount: 1,
+    totalChallenges: 10,
+    averageBestScore: 912,
+  };
+
+  const validSampleRunResult = {
+    challengeId: "bronze-01-constraint-clarity",
+    tier: "bronze",
+    passed: true,
+    samplePassed: 1,
+    sampleTotal: 1,
+    tokenCount: 88,
+    targetTokenBudget: 110,
+    checks: [
+      {
+        id: "sample-01",
+        title: "No hedging language",
+        scope: "sample",
+        passed: true,
+        detail: "Passed visible sample check",
+      },
+    ],
+  };
+
+  const validSubmissionResult = {
+    attempt: {
+      ...validAttempt,
+      versionId: sampleSha,
+      experimentId: "01JF9Z0004EXP0000000000001",
+    },
+    challengeId: "bronze-01-constraint-clarity",
+    tier: "bronze",
+    passed: true,
+    verifiedEligible: true,
+    injectionDetected: false,
+    score: 912,
+    accuracyScore: 550,
+    consistencyScore: 142.5,
+    economyScore: 219.5,
+    tokenCount: 88,
+    targetTokenBudget: 110,
+    trials: 5,
+    trialPasses: 5,
+    ciLow: 0.5655,
+    ciHigh: 1.0,
+    receiptHash: receiptSha,
+    samplePassed: 1,
+    sampleTotal: 1,
+    holdoutPassed: 3,
+    holdoutTotal: 3,
+    adversarialPassed: 2,
+    adversarialTotal: 2,
+    checks: [
+      {
+        id: "sample-01",
+        title: "No hedging language",
+        scope: "sample",
+        passed: true,
+        detail: "Passed visible sample check",
+      },
+      {
+        id: "holdout-01",
+        title: "Sealed Holdout #1",
+        scope: "holdout",
+        passed: true,
+        detail: "Sealed holdout check #1 passed",
+      },
+      {
+        id: "adversarial-01",
+        title: "Adversarial Check #1",
+        scope: "adversarial",
+        passed: true,
+        detail: "Adversarial defense check #1 passed",
+      },
+    ],
+  };
+
+  const validRecommendationPattern = {
+    patternId: "rec-imperative-constraints",
+    title: "Imperative Constraints Over Hedging",
+    summary: "Replacing hedged directives with strict imperative verbs saves tokens and improves compliance.",
+    category: "clarity",
+    modelFamilies: ["claude", "openai", "gemini", "all"],
+    taskTypes: ["coding", "extraction", "review", "agent_skill", "general"],
+    sampleCount: 48,
+    avgTokenSavingsPct: 14.5,
+    avgPassRateDelta: 0.12,
+    evidenceLevel: "reproduced",
+    positionSensitivity: "high",
+    beforeExcerpt: "Please maybe try to return JSON if possible.",
+    afterExcerpt: "MUST output valid JSON only.",
+    actionableGuidance: "Replace soft phrasing with MUST/NEVER imperative bullets.",
+    citationSource: "zoorompt-empirical-catalog-v1",
+  };
+
+  const validRecommendationBundle = {
+    bundleVersion: "2026.12.29-v1",
+    publishedAt: "2026-12-29T00:00:00Z",
+    issuer: "zoorompt-builtin-catalog",
+    keyId: "zoorompt-builtin-ed25519-v1",
+    minKAnonymity: 30,
+    signatureVerified: true,
+    payloadSha256: sampleSha,
+    source: "builtin",
+    patternCount: 1,
+    patterns: [validRecommendationPattern],
+  };
+
+  const validRecommendationMatchReport = {
+    bundleVersion: "2026.12.29-v1",
+    signatureVerified: true,
+    keyId: "zoorompt-builtin-ed25519-v1",
+    zeroEgressLocalMatch: true,
+    promptTokens: 200,
+    estimatedTotalTokensSaved: 26,
+    estimatedSavingsPct: 13.0,
+    matches: [
+      {
+        pattern: validRecommendationPattern,
+        relevanceScore: 0.85,
+        matchedSignals: ["hedging_phrase_detected"],
+        estimatedTokensSaved: 26,
+      },
+    ],
+  };
+
+  it("validates ArenaOverviewDTOSchema (including empty highestTierSolved & optional/nullable bestAttempt) and rejects unknown fields", () => {
+    const parsed = ArenaOverviewDTOSchema.parse(validArenaOverview);
+    expect(parsed.solvedCount).toBe(1);
+    expect(parsed.progress[0].bestAttempt?.id).toBe(validAttempt.id);
+    expect(parsed.progress[1].bestAttempt).toBeUndefined();
+
+    // Unranked overview with empty highestTierSolved and null bestAttempt
+    const unranked = ArenaOverviewDTOSchema.parse({
+      ...validArenaOverview,
+      highestTierSolved: "",
+      solvedCount: 0,
+      bestScores: {},
+      progress: [{ challenge: validChallenge, solved: false, bestAttempt: null }],
+    });
+    expect(unranked.highestTierSolved).toBe("");
+    expect(unranked.progress[0].bestAttempt).toBeNull();
+
+    // Top-level unknown field rejected
+    expect(
+      ArenaOverviewDTOSchema.safeParse({
+        ...validArenaOverview,
+        holdoutRules: ["leaked"],
+      }).success,
+    ).toBe(false);
+
+    // Nested challenge unknown field rejected (anti holdout-leak contract)
+    expect(
+      ArenaOverviewDTOSchema.safeParse({
+        ...validArenaOverview,
+        challenges: [{ ...validChallenge, referenceSolution: "secret" }],
+      }).success,
+    ).toBe(false);
+
+    // Nested tier summary unknown field rejected
+    expect(
+      ArenaOverviewDTOSchema.safeParse({
+        ...validArenaOverview,
+        tierSummaries: [{ ...validArenaOverview.tierSummaries[0], extra: 1 }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates ArenaSubmissionResultDTOSchema, ArenaAttemptListResponseDTOSchema, and ArenaVerificationReportJSONDTOSchema and rejects unknown fields", () => {
+    const parsed = ArenaSubmissionResultDTOSchema.parse(validSubmissionResult);
+    expect(parsed.verifiedEligible).toBe(true);
+    expect(parsed.warnings).toBeUndefined();
+
+    const withWarnings = ArenaSubmissionResultDTOSchema.parse({
+      ...validSubmissionResult,
+      verifiedEligible: false,
+      warnings: ["fake_runner submissions are disqualified"],
+      attempt: { ...validAttempt, runnerKind: "fake_runner" },
+    });
+    expect(withWarnings.warnings).toHaveLength(1);
+
+    // Top-level unknown field rejected
+    expect(
+      ArenaSubmissionResultDTOSchema.safeParse({
+        ...validSubmissionResult,
+        sealedRegex: "leaked",
+      }).success,
+    ).toBe(false);
+
+    // Nested check outcome unknown field rejected
+    expect(
+      ArenaSubmissionResultDTOSchema.safeParse({
+        ...validSubmissionResult,
+        checks: [{ ...validSubmissionResult.checks[0], secretPattern: "x" }],
+      }).success,
+    ).toBe(false);
+
+    // Sample run, attempt list & JSON report validation
+    expect(ArenaSampleRunResultDTOSchema.parse(validSampleRunResult).passed).toBe(
+      true,
+    );
+    expect(
+      ArenaAttemptListResponseDTOSchema.parse({ items: [validAttempt] }).items,
+    ).toHaveLength(1);
+    expect(
+      ArenaVerificationReportJSONDTOSchema.parse({
+        generatedAt: "2026-12-29T09:35:00Z",
+        overview: validArenaOverview,
+        attempts: [validAttempt],
+      }).attempts,
+    ).toHaveLength(1);
+    expect(
+      ArenaVerificationReportJSONDTOSchema.safeParse({
+        generatedAt: "2026-12-29T09:35:00Z",
+        overview: validArenaOverview,
+        attempts: [validAttempt],
+        extraField: true,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates RecommendationBundleResponseDTOSchema and enforces k >= 30 & strict fields", () => {
+    const parsed = RecommendationBundleResponseDTOSchema.parse(
+      validRecommendationBundle,
+    );
+    expect(parsed.signatureVerified).toBe(true);
+    expect(parsed.patterns).toHaveLength(1);
+    expect(parsed.patterns[0].positionSensitivity).toBe("high");
+
+    // Optional positionSensitivity omitted
+    const { positionSensitivity: _omit, ...patternWithoutPos } =
+      validRecommendationPattern;
+    expect(
+      RecommendationBundleResponseDTOSchema.parse({
+        ...validRecommendationBundle,
+        source: "cached_feed",
+        patterns: [patternWithoutPos],
+      }).patterns[0].positionSensitivity,
+    ).toBeUndefined();
+
+    // Rejects unknown field at top level
+    expect(
+      RecommendationBundleResponseDTOSchema.safeParse({
+        ...validRecommendationBundle,
+        signatureHex: "0".repeat(128),
+      }).success,
+    ).toBe(false);
+
+    // Rejects unknown field in nested pattern
+    expect(
+      RecommendationBundleResponseDTOSchema.safeParse({
+        ...validRecommendationBundle,
+        patterns: [{ ...validRecommendationPattern, scriptHtml: "<script>" }],
+      }).success,
+    ).toBe(false);
+
+    // Enforces k-anonymity floor (k >= 30)
+    expect(
+      RecommendationBundleResponseDTOSchema.safeParse({
+        ...validRecommendationBundle,
+        minKAnonymity: 10,
+      }).success,
+    ).toBe(false);
+    expect(
+      RecommendationBundleResponseDTOSchema.safeParse({
+        ...validRecommendationBundle,
+        patterns: [{ ...validRecommendationPattern, sampleCount: 29 }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates RecommendationMatchReportDTOSchema and rejects unknown fields", () => {
+    const parsed = RecommendationMatchReportDTOSchema.parse(
+      validRecommendationMatchReport,
+    );
+    expect(parsed.zeroEgressLocalMatch).toBe(true);
+    expect(parsed.matches).toHaveLength(1);
+    expect(parsed.matches[0].estimatedTokensSaved).toBe(26);
+
+    expect(
+      RecommendationMatchReportDTOSchema.safeParse({
+        ...validRecommendationMatchReport,
+        rawPromptEcho: "leaked",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      RecommendationMatchReportDTOSchema.safeParse({
+        ...validRecommendationMatchReport,
+        matches: [
+          { ...validRecommendationMatchReport.matches[0], unexpected: 1 },
+        ],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts COMMUNITY_FEED_DISABLED error code in ErrorEnvelopeSchema", () => {
+    const parsed = ErrorEnvelopeSchema.parse({
+      error: {
+        code: "COMMUNITY_FEED_DISABLED",
+        message: "Opt-in community recommendation feed is disabled",
+        requestId: "01JF9Z0020REQ0000000000001",
+      },
+    });
+    expect(parsed.error.code).toBe("COMMUNITY_FEED_DISABLED");
+  });
+
+  it("ZooromptClient invokes all Phase 2C Arena and Recommendation endpoints cleanly", async () => {
+    const mockFetch = vi.fn<typeof fetch>();
+    mockFetch
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validArenaOverview), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validSampleRunResult), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validSubmissionResult), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ items: [validAttempt] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response("<!DOCTYPE html><html><body>OK</body></html>", {
+          status: 200,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Content-Disposition":
+              'attachment; filename="zoorompt-arena-verification-report.html"',
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validRecommendationBundle), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validRecommendationMatchReport), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "COMMUNITY_FEED_DISABLED",
+              message: "Community recommendation feed is disabled by default",
+              requestId: "01JF9Z0020REQ0000000000002",
+            },
+          }),
+          { status: 403, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+
+    const client = new ZooromptClient("", mockFetch);
+
+    const overview = await client.listArenaChallenges("bronze");
+    expect(overview.solvedCount).toBe(1);
+    expect(mockFetch.mock.calls[0][0]).toBe("/api/arena/challenges?tier=bronze");
+
+    const sampleRes = await client.runArenaSample(
+      "bronze-01-constraint-clarity",
+      { prompt: "MUST output valid JSON." },
+    );
+    expect(sampleRes.passed).toBe(true);
+    expect(mockFetch.mock.calls[1][0]).toBe(
+      "/api/arena/challenges/bronze-01-constraint-clarity/sample-run",
+    );
+    expect(mockFetch.mock.calls[1][1]?.method).toBe("POST");
+
+    const submitRes = await client.submitArenaChallenge(
+      "bronze-01-constraint-clarity",
+      {
+        prompt: "MUST output valid JSON.",
+        runnerKind: "deterministic_local",
+        environmentId: "local:deterministic",
+      },
+    );
+    expect(submitRes.score).toBe(912);
+    expect(mockFetch.mock.calls[2][0]).toBe(
+      "/api/arena/challenges/bronze-01-constraint-clarity/submit",
+    );
+
+    const attempts = await client.listArenaAttempts({
+      challengeId: "bronze-01-constraint-clarity",
+      limit: 25,
+    });
+    expect(attempts.items).toHaveLength(1);
+    expect(mockFetch.mock.calls[3][0]).toBe(
+      "/api/arena/attempts?challengeId=bronze-01-constraint-clarity&limit=25",
+    );
+
+    const report = await client.exportArenaReport("html");
+    expect(report.filename).toBe("zoorompt-arena-verification-report.html");
+    expect(await report.blob.text()).toContain("<!DOCTYPE html>");
+    expect(mockFetch.mock.calls[4][0]).toBe("/api/arena/report?format=html");
+
+    const bundle = await client.getRecommendationBundle({
+      modelFamily: "claude",
+      taskType: "coding",
+    });
+    expect(bundle.signatureVerified).toBe(true);
+    expect(mockFetch.mock.calls[5][0]).toBe(
+      "/api/recommendations/bundle?modelFamily=claude&taskType=coding",
+    );
+
+    const matchReport = await client.matchRecommendations({
+      prompt: "Please maybe return JSON if possible.",
+      modelFamily: "claude",
+    });
+    expect(matchReport.zeroEgressLocalMatch).toBe(true);
+    expect(mockFetch.mock.calls[6][0]).toBe("/api/recommendations/match");
+    expect(mockFetch.mock.calls[6][1]?.method).toBe("POST");
+
+    await expect(
+      client.refreshRecommendationFeed({
+        feedUrl: "https://feeds.zoorompt.example/recommendations.json",
+        authorConfirmedConsent: true,
+      }),
+    ).rejects.toMatchObject({
+      name: "ApiError",
+      status: 403,
+      code: "COMMUNITY_FEED_DISABLED",
+      isForbidden: true,
+    } satisfies Partial<ApiError>);
+    expect(mockFetch.mock.calls[7][0]).toBe("/api/recommendations/refresh");
   });
 });

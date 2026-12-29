@@ -4,6 +4,10 @@ import {
   AcademyTracksResponseDTOSchema,
   ActiveThemeConfigDTOSchema,
   AnalysisDTOSchema,
+  ArenaAttemptListResponseDTOSchema,
+  ArenaOverviewDTOSchema,
+  ArenaSampleRunResultDTOSchema,
+  ArenaSubmissionResultDTOSchema,
   AuditEntryDTOSchema,
   AuthExchangeRequestDTOSchema,
   AuthExchangeResponseSchema,
@@ -49,6 +53,8 @@ import {
   PromptASTDTOSchema,
   PromptChangedResponseDTOSchema,
   QuickCompareResponseDTOSchema,
+  RecommendationBundleResponseDTOSchema,
+  RecommendationMatchReportDTOSchema,
   ReleaseDTOSchema,
   ReleaseRecordDTOSchema,
   RestoreResultDTOSchema,
@@ -80,6 +86,12 @@ import {
   type AcademyTracksResponseDTO,
   type ActiveThemeConfigDTO,
   type AnalysisDTO,
+  type ArenaAttemptListResponseDTO,
+  type ArenaOverviewDTO,
+  type ArenaRunnerKind,
+  type ArenaSampleRunResultDTO,
+  type ArenaSubmissionResultDTO,
+  type ArenaTier,
   type AuthExchangeResponse,
   type BackupConfigDTO,
   type BackupRunResponseDTO,
@@ -119,6 +131,8 @@ import {
   type PromptASTDTO,
   type PromptChangedResponseDTO,
   type QuickCompareResponseDTO,
+  type RecommendationBundleResponseDTO,
+  type RecommendationMatchReportDTO,
   type ReleaseRecordDTO,
   type RestoreResultDTO,
   type ReviewDTO,
@@ -1810,6 +1824,114 @@ export class ZooromptClient {
     return this.request(
       `/api/academy/modules/${encodeURIComponent(moduleId)}/steps/${encodeURIComponent(stepId)}/check`,
       AcademyCheckResultDTOSchema,
+      { method: "POST", body },
+    );
+  }
+
+  // ---- Prompt Level Test & Challenge Arena (F-58) ----
+
+  listArenaChallenges(tier?: ArenaTier): Promise<ArenaOverviewDTO> {
+    const qs = new URLSearchParams();
+    if (tier) qs.set("tier", tier);
+    return this.request(
+      withQuery("/api/arena/challenges", qs),
+      ArenaOverviewDTOSchema,
+    );
+  }
+
+  runArenaSample(
+    challengeId: string,
+    body: { prompt: string },
+  ): Promise<ArenaSampleRunResultDTO> {
+    return this.request(
+      `/api/arena/challenges/${encodeURIComponent(challengeId)}/sample-run`,
+      ArenaSampleRunResultDTOSchema,
+      { method: "POST", body },
+    );
+  }
+
+  submitArenaChallenge(
+    challengeId: string,
+    body: {
+      prompt: string;
+      runnerKind?: ArenaRunnerKind;
+      environmentId?: string;
+      versionId?: string;
+      experimentId?: string;
+    },
+  ): Promise<ArenaSubmissionResultDTO> {
+    return this.request(
+      `/api/arena/challenges/${encodeURIComponent(challengeId)}/submit`,
+      ArenaSubmissionResultDTOSchema,
+      { method: "POST", body },
+    );
+  }
+
+  listArenaAttempts(params?: {
+    challengeId?: string;
+    limit?: number;
+  }): Promise<ArenaAttemptListResponseDTO> {
+    const qs = new URLSearchParams();
+    if (params?.challengeId) qs.set("challengeId", params.challengeId);
+    if (params?.limit !== undefined) qs.set("limit", String(params.limit));
+    return this.request(
+      withQuery("/api/arena/attempts", qs),
+      ArenaAttemptListResponseDTOSchema,
+    );
+  }
+
+  async exportArenaReport(
+    format: "html" | "json",
+  ): Promise<{ blob: Blob; filename: string }> {
+    const qs = new URLSearchParams({ format });
+    const res = await this.requestRaw(`/api/arena/report?${qs.toString()}`);
+    const disp = res.headers.get("Content-Disposition") ?? "";
+    const match = disp.match(/filename="([^"]+)"/);
+    const filename =
+      match?.[1] ?? `zoorompt-arena-verification-report.${format}`;
+    const blob = await res.blob();
+    return { blob, filename };
+  }
+
+  // ---- Signed Economical Prompt Recommendations (F-55) ----
+
+  getRecommendationBundle(params?: {
+    modelFamily?: string;
+    taskType?: string;
+  }): Promise<RecommendationBundleResponseDTO> {
+    const qs = new URLSearchParams();
+    if (params?.modelFamily) qs.set("modelFamily", params.modelFamily);
+    if (params?.taskType) qs.set("taskType", params.taskType);
+    return this.request(
+      withQuery("/api/recommendations/bundle", qs),
+      RecommendationBundleResponseDTOSchema,
+    );
+  }
+
+  matchRecommendations(body: {
+    prompt?: string;
+    projectId?: string;
+    versionId?: string;
+    filePath?: string;
+    modelFamily?: string;
+    taskType?: string;
+  }): Promise<RecommendationMatchReportDTO> {
+    return this.request(
+      "/api/recommendations/match",
+      RecommendationMatchReportDTOSchema,
+      { method: "POST", body },
+    );
+  }
+
+  refreshRecommendationFeed(body: {
+    feedUrl: string;
+    modelFamily?: string;
+    taskType?: string;
+    authorConfirmedConsent: boolean;
+  }): Promise<RecommendationBundleResponseDTO> {
+    return this.request(
+      "/api/recommendations/refresh",
+      RecommendationBundleResponseDTOSchema,
       { method: "POST", body },
     );
   }

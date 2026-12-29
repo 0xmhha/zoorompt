@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from "react";
+import type { ZooromptClient } from "../api/client";
 import type {
   ClaimDTO,
   GuideEntryDTO,
@@ -9,11 +10,14 @@ import type {
   VersionDTO,
 } from "../api/schemas";
 import { HelpTip } from "../components/HelpTip";
-import { IconPlaybook } from "../components/Icons";
+import { IconPlaybook, IconSparkles } from "../components/Icons";
+import { RecommendationsPanel } from "../components/RecommendationsPanel";
 
 export interface PlaybookViewProps {
+  client?: ZooromptClient;
   project: ProjectDTO | null;
   activeVersion: VersionDTO | null;
+  activeFilePath?: string;
   activeExperimentId: string | null;
   activeRunId: string | null;
   playbook: ProjectPlaybookDTO | null;
@@ -135,8 +139,10 @@ function guideDisplayTitle(guide: GuideEntryDTO): string {
 }
 
 export const PlaybookView: React.FC<PlaybookViewProps> = ({
+  client,
   project,
   activeVersion,
+  activeFilePath,
   activeExperimentId,
   activeRunId,
   playbook,
@@ -148,6 +154,9 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
   onOpenCreateProject,
   onLoadSampleProject,
 }) => {
+  const [playbookMode, setPlaybookMode] = useState<
+    "playbook" | "recommendations"
+  >("playbook");
   const [category, setCategory] = useState<PlaybookNoteCategory>("insight");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -322,9 +331,123 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
     }
   };
 
-  if (!project) {
-    return (
-      <div className="main-stage" data-testid="playbook-empty-state">
+  const handleSaveRecommendationToPlaybook = project
+    ? async (input: {
+        title: string;
+        body: string;
+        kind?: "learning" | "rule" | "anti_pattern";
+        tags?: string[];
+      }) => {
+        const mappedCategory: PlaybookNoteCategory =
+          input.kind === "anti_pattern"
+            ? "pitfall"
+            : input.kind === "learning"
+              ? "insight"
+              : "rule";
+        await onAddNote({
+          versionId: activeVersion?.id,
+          experimentId: activeExperimentId ?? undefined,
+          runId: activeRunId ?? undefined,
+          category: mappedCategory,
+          title: input.title,
+          body: input.body,
+          tags: input.tags,
+        });
+      }
+    : undefined;
+
+  return (
+    <div
+      className="main-stage"
+      data-testid={
+        !project && playbookMode === "playbook"
+          ? "playbook-empty-state"
+          : "playbook-view"
+      }
+    >
+      {/* Header */}
+      <div className="stage-header">
+        <div className="stage-header-group">
+          <IconPlaybook size={18} />
+          <h2 className="type-heading">Prompt Knowledge Playbook</h2>
+          <HelpTip
+            title="Prompt Knowledge Playbook (Append-Only)"
+            body="프롬프트를 수정·실행·비교하면서 얻은 인사이트, 실패 패턴, 검증된 규칙, 실험 기반 Claim, 적용된 공식 가이드, 그리고 v1→v2→v3 버전 승률 계보를 한곳에 누적 기록합니다."
+            impact="모든 기록은 기존 데이터를 덮어쓰지 않고 추가 전용(Append-Only)으로 저장되므로, 이전 반복의 시행착오와 근거를 언제든 다시 참조할 수 있습니다."
+            align="left"
+          />
+          {project ? (
+            <span className="badge-mono">
+              {project.name} · 노트 {notes.length} · Claim {claims.length} · 버전{" "}
+              {versions.length} · 실험 {experiments.length}
+            </span>
+          ) : (
+            <span className="badge-mono">
+              오프라인 추천 패턴 라이브러리 즉시 사용 가능
+            </span>
+          )}
+        </div>
+
+        <div className="stage-header-group">
+          {project && playbookMode === "playbook" && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={refreshing || loading}
+              onClick={() => void handleRefresh()}
+            >
+              <span>
+                {refreshing || loading ? "새로고침 중..." : "새로고침"}
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Mode Switcher: Knowledge Playbook vs Signed Economical Prompt Recommendations (F-55) */}
+      <div
+        className="playbook-mode-tabs"
+        role="tablist"
+        aria-label="Playbook 모드 전환"
+        data-testid="playbook-mode-tabs"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={playbookMode === "playbook"}
+          className={`filter-chip${playbookMode === "playbook" ? " active" : ""}`}
+          onClick={() => setPlaybookMode("playbook")}
+          data-testid="playbook-tab-knowledge"
+        >
+          <IconPlaybook size={14} />
+          <span>지식 플레이북 (Playbook)</span>
+          {project && <span className="badge-mono">{notes.length}</span>}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={playbookMode === "recommendations"}
+          className={`filter-chip${playbookMode === "recommendations" ? " active" : ""}`}
+          onClick={() => setPlaybookMode("recommendations")}
+          data-testid="playbook-tab-recommendations"
+        >
+          <IconSparkles size={14} />
+          <span>경제적 프롬프트 추천 (Verified Patterns)</span>
+          <span className="badge-mono pass">Ed25519 · 12 패턴</span>
+        </button>
+      </div>
+
+      {playbookMode === "recommendations" ? (
+        <div className="stage-scroll stack-md">
+          <RecommendationsPanel
+            client={client}
+            project={project}
+            activeVersion={activeVersion}
+            activeFilePath={activeFilePath}
+            onSaveToPlaybook={handleSaveRecommendationToPlaybook}
+          />
+        </div>
+      ) : !project ? (
         <div className="stage-scroll">
           <div className="empty-state-box">
             <div className="row-inline">
@@ -364,45 +487,19 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
                   </span>
                 </button>
               )}
+              <button
+                type="button"
+                className="btn"
+                onClick={() => setPlaybookMode("recommendations")}
+              >
+                <IconSparkles size={14} />
+                <span>오프라인 경제적 프롬프트 추천 보기</span>
+              </button>
             </div>
           </div>
         </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="main-stage" data-testid="playbook-view">
-      {/* Header */}
-      <div className="stage-header">
-        <div className="stage-header-group">
-          <IconPlaybook size={18} />
-          <h2 className="type-heading">Prompt Knowledge Playbook</h2>
-          <HelpTip
-            title="Prompt Knowledge Playbook (Append-Only)"
-            body="프롬프트를 수정·실행·비교하면서 얻은 인사이트, 실패 패턴, 검증된 규칙, 실험 기반 Claim, 적용된 공식 가이드, 그리고 v1→v2→v3 버전 승률 계보를 한곳에 누적 기록합니다."
-            impact="모든 기록은 기존 데이터를 덮어쓰지 않고 추가 전용(Append-Only)으로 저장되므로, 이전 반복의 시행착오와 근거를 언제든 다시 참조할 수 있습니다."
-            align="left"
-          />
-          <span className="badge-mono">
-            {project.name} · 노트 {notes.length} · Claim {claims.length} · 버전{" "}
-            {versions.length} · 실험 {experiments.length}
-          </span>
-        </div>
-
-        <div className="stage-header-group">
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={refreshing || loading}
-            onClick={() => void handleRefresh()}
-          >
-            <span>{refreshing || loading ? "새로고침 중..." : "새로고침"}</span>
-          </button>
-        </div>
-      </div>
-
-      <div className="stage-scroll stack-md">
+      ) : (
+        <div className="stage-scroll stack-md">
         {/* Quick Capture Card */}
         <section
           className="ui-card stack-sm playbook-capture-card"
@@ -982,6 +1079,7 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
           </div>
         </div>
       </div>
+      )}
     </div>
   );
 };

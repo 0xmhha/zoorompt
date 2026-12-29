@@ -1975,8 +1975,10 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
 
           {ws.nav === "playbook" && (
             <PlaybookView
+              client={apiClient}
               project={activeProject}
               activeVersion={activeVersion}
+              activeFilePath={ws.activeFilePath}
               activeExperimentId={ws.activeExperimentId}
               activeRunId={ws.activeRunId}
               playbook={playbook}

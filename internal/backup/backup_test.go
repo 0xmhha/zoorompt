@@ -243,8 +243,8 @@ func TestBackupIncrementalConcurrentAndVerifyRestore(t *testing.T) {
 	if summary1.Manifest.Incremental {
 		t.Fatalf("expected first backup to have Incremental=false")
 	}
-	if len(summary1.Manifest.TableCounts) != 43 {
-		t.Fatalf("expected 43 tables in manifest.TableCounts, got %d", len(summary1.Manifest.TableCounts))
+	if len(summary1.Manifest.TableCounts) != 44 {
+		t.Fatalf("expected 44 tables in manifest.TableCounts, got %d", len(summary1.Manifest.TableCounts))
 	}
 
 	// Verify file permissions (0600) and ciphertext opacity (cannot be read as SQLite/tar/zstd/plaintext).

@@ -58,6 +58,7 @@
         "COST_CAP_PAUSED",
         "CONSENT_REQUIRED",
         "CONTRIBUTION_DISABLED",
+        "COMMUNITY_FEED_DISABLED",
         "LEXICAL_DRIFT_DETECTED",
         "INVALID_REQUEST",
         "RATE_LIMIT_EXCEEDED",
@@ -3352,6 +3353,468 @@
         "progressId": { "$ref": "#/$defs/ULID" }
       },
       "description": "POST /api/academy/modules/{moduleId}/steps/{stepId}/check deterministic evaluation result (F-57)."
+    },
+    "ChallengeAttemptRecordDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "challengeId",
+        "tier",
+        "runnerKind",
+        "environmentId",
+        "passed",
+        "score",
+        "accuracyScore",
+        "consistencyScore",
+        "economyScore",
+        "tokenCount",
+        "ciLow",
+        "ciHigh",
+        "receiptHash",
+        "detailsJson",
+        "createdAt"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/ULID" },
+        "challengeId": { "type": "string", "minLength": 1 },
+        "tier": {
+          "type": "string",
+          "enum": ["bronze", "silver", "gold", "platinum", "master"]
+        },
+        "versionId": { "type": "string" },
+        "experimentId": { "type": "string" },
+        "runnerKind": {
+          "type": "string",
+          "enum": [
+            "deterministic_local",
+            "real_provider",
+            "loopback",
+            "fake_runner"
+          ]
+        },
+        "environmentId": { "type": "string", "minLength": 1 },
+        "passed": { "type": "boolean" },
+        "score": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "accuracyScore": { "type": "number", "minimum": 0 },
+        "consistencyScore": { "type": "number", "minimum": 0 },
+        "economyScore": { "type": "number", "minimum": 0 },
+        "tokenCount": { "type": "integer", "minimum": 0 },
+        "ciLow": { "type": "number", "minimum": 0, "maximum": 1 },
+        "ciHigh": { "type": "number", "minimum": 0, "maximum": 1 },
+        "receiptHash": { "$ref": "#/$defs/SHA256Hex" },
+        "detailsJson": { "type": "string" },
+        "createdAt": { "$ref": "#/$defs/RFC3339Timestamp" }
+      },
+      "description": "Append-only Arena challenge attempt record persisted in SQLite challenge_attempts (F-58, N-04)."
+    },
+    "ArenaSampleCaseDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "description", "checkKind"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" },
+        "checkKind": { "type": "string", "minLength": 1 }
+      },
+      "description": "Visible structural or semantic sample check for an Arena challenge (F-58)."
+    },
+    "ArenaChallengePublicDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "challengeId",
+        "tier",
+        "order",
+        "title",
+        "subtitle",
+        "category",
+        "problemStatement",
+        "targetTokenBudget",
+        "starterPrompt",
+        "hints",
+        "sampleCases",
+        "holdoutCaseCount",
+        "adversarialCaseCount"
+      ],
+      "properties": {
+        "challengeId": { "type": "string", "minLength": 1 },
+        "tier": {
+          "type": "string",
+          "enum": ["bronze", "silver", "gold", "platinum", "master"]
+        },
+        "order": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "subtitle": { "type": "string" },
+        "category": { "type": "string", "minLength": 1 },
+        "problemStatement": { "type": "string" },
+        "targetTokenBudget": { "type": "integer", "minimum": 1 },
+        "starterPrompt": { "type": "string" },
+        "hints": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "sampleCases": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ArenaSampleCaseDTO" }
+        },
+        "holdoutCaseCount": { "type": "integer", "minimum": 0 },
+        "adversarialCaseCount": { "type": "integer", "minimum": 0 }
+      },
+      "description": "Safe public Arena challenge definition excluding sealed holdout assertions and reference solutions (F-58, RT-12)."
+    },
+    "ArenaCheckOutcomeDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "scope", "passed", "detail"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "scope": {
+          "type": "string",
+          "enum": ["sample", "holdout", "adversarial"]
+        },
+        "passed": { "type": "boolean" },
+        "detail": { "type": "string" }
+      },
+      "description": "Single check outcome from sample practice or official sealed Arena evaluation (F-58)."
+    },
+    "ArenaSampleRunResultDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "challengeId",
+        "tier",
+        "passed",
+        "samplePassed",
+        "sampleTotal",
+        "tokenCount",
+        "targetTokenBudget",
+        "checks"
+      ],
+      "properties": {
+        "challengeId": { "type": "string", "minLength": 1 },
+        "tier": {
+          "type": "string",
+          "enum": ["bronze", "silver", "gold", "platinum", "master"]
+        },
+        "passed": { "type": "boolean" },
+        "samplePassed": { "type": "integer", "minimum": 0 },
+        "sampleTotal": { "type": "integer", "minimum": 0 },
+        "tokenCount": { "type": "integer", "minimum": 0 },
+        "targetTokenBudget": { "type": "integer", "minimum": 1 },
+        "checks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ArenaCheckOutcomeDTO" }
+        }
+      },
+      "description": "POST /api/arena/challenges/{challengeId}/sample-run fast $0 visible-sample evaluation result (F-58)."
+    },
+    "ArenaSubmissionResultDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "attempt",
+        "challengeId",
+        "tier",
+        "passed",
+        "verifiedEligible",
+        "injectionDetected",
+        "score",
+        "accuracyScore",
+        "consistencyScore",
+        "economyScore",
+        "tokenCount",
+        "targetTokenBudget",
+        "trials",
+        "trialPasses",
+        "ciLow",
+        "ciHigh",
+        "receiptHash",
+        "samplePassed",
+        "sampleTotal",
+        "holdoutPassed",
+        "holdoutTotal",
+        "adversarialPassed",
+        "adversarialTotal",
+        "checks"
+      ],
+      "properties": {
+        "attempt": { "$ref": "#/$defs/ChallengeAttemptRecordDTO" },
+        "challengeId": { "type": "string", "minLength": 1 },
+        "tier": {
+          "type": "string",
+          "enum": ["bronze", "silver", "gold", "platinum", "master"]
+        },
+        "passed": { "type": "boolean" },
+        "verifiedEligible": { "type": "boolean" },
+        "injectionDetected": { "type": "boolean" },
+        "score": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "accuracyScore": { "type": "number", "minimum": 0 },
+        "consistencyScore": { "type": "number", "minimum": 0 },
+        "economyScore": { "type": "number", "minimum": 0 },
+        "tokenCount": { "type": "integer", "minimum": 0 },
+        "targetTokenBudget": { "type": "integer", "minimum": 1 },
+        "trials": { "type": "integer", "minimum": 1 },
+        "trialPasses": { "type": "integer", "minimum": 0 },
+        "ciLow": { "type": "number", "minimum": 0, "maximum": 1 },
+        "ciHigh": { "type": "number", "minimum": 0, "maximum": 1 },
+        "receiptHash": { "$ref": "#/$defs/SHA256Hex" },
+        "samplePassed": { "type": "integer", "minimum": 0 },
+        "sampleTotal": { "type": "integer", "minimum": 0 },
+        "holdoutPassed": { "type": "integer", "minimum": 0 },
+        "holdoutTotal": { "type": "integer", "minimum": 0 },
+        "adversarialPassed": { "type": "integer", "minimum": 0 },
+        "adversarialTotal": { "type": "integer", "minimum": 0 },
+        "checks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ArenaCheckOutcomeDTO" }
+        },
+        "warnings": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      },
+      "description": "POST /api/arena/challenges/{challengeId}/submit official evaluation breakdown and persisted attempt (F-58, RT-12)."
+    },
+    "ArenaTierSummaryDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tier",
+        "label",
+        "totalChallenges",
+        "solvedCount",
+        "averageBestScore",
+        "completed"
+      ],
+      "properties": {
+        "tier": {
+          "type": "string",
+          "enum": ["bronze", "silver", "gold", "platinum", "master"]
+        },
+        "label": { "type": "string", "minLength": 1 },
+        "totalChallenges": { "type": "integer", "minimum": 0 },
+        "solvedCount": { "type": "integer", "minimum": 0 },
+        "averageBestScore": { "type": "number", "minimum": 0, "maximum": 1000 },
+        "completed": { "type": "boolean" }
+      },
+      "description": "Per-tier Arena solve progression summary (F-58)."
+    },
+    "ArenaChallengeProgressDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["challenge", "solved"],
+      "properties": {
+        "challenge": { "$ref": "#/$defs/ArenaChallengePublicDTO" },
+        "solved": { "type": "boolean" },
+        "bestAttempt": { "$ref": "#/$defs/ChallengeAttemptRecordDTO" }
+      },
+      "description": "Pairs one public Arena challenge with the user's verified personal-best attempt (F-58)."
+    },
+    "ArenaOverviewDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "challenges",
+        "progress",
+        "bestScores",
+        "tierSummaries",
+        "highestTierSolved",
+        "solvedCount",
+        "totalChallenges",
+        "averageBestScore"
+      ],
+      "properties": {
+        "challenges": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ArenaChallengePublicDTO" }
+        },
+        "progress": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ArenaChallengeProgressDTO" }
+        },
+        "bestScores": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/ChallengeAttemptRecordDTO" }
+        },
+        "tierSummaries": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ArenaTierSummaryDTO" }
+        },
+        "highestTierSolved": {
+          "type": "string",
+          "enum": ["", "bronze", "silver", "gold", "platinum", "master"]
+        },
+        "solvedCount": { "type": "integer", "minimum": 0 },
+        "totalChallenges": { "type": "integer", "minimum": 0 },
+        "averageBestScore": { "type": "number", "minimum": 0, "maximum": 1000 }
+      },
+      "description": "GET /api/arena/challenges response summarizing Arena challenges, personal bests, and tier progression (F-58)."
+    },
+    "ArenaAttemptListResponseDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ChallengeAttemptRecordDTO" }
+        }
+      },
+      "description": "GET /api/arena/attempts list response (F-58)."
+    },
+    "ArenaVerificationReportJSONDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["generatedAt", "overview", "attempts"],
+      "properties": {
+        "generatedAt": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "overview": { "$ref": "#/$defs/ArenaOverviewDTO" },
+        "attempts": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ChallengeAttemptRecordDTO" }
+        }
+      },
+      "description": "GET /api/arena/report?format=json skill verification report payload (F-58)."
+    },
+    "RecommendationPatternDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "patternId",
+        "title",
+        "summary",
+        "category",
+        "modelFamilies",
+        "taskTypes",
+        "sampleCount",
+        "avgTokenSavingsPct",
+        "avgPassRateDelta",
+        "evidenceLevel",
+        "beforeExcerpt",
+        "afterExcerpt",
+        "actionableGuidance",
+        "citationSource"
+      ],
+      "properties": {
+        "patternId": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "summary": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": [
+            "token_economy",
+            "structure",
+            "clarity",
+            "safety",
+            "placement",
+            "reasoning"
+          ]
+        },
+        "modelFamilies": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "taskTypes": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "sampleCount": { "type": "integer", "minimum": 30 },
+        "avgTokenSavingsPct": { "type": "number" },
+        "avgPassRateDelta": { "type": "number" },
+        "evidenceLevel": { "type": "string", "minLength": 1 },
+        "positionSensitivity": { "type": "string" },
+        "beforeExcerpt": { "type": "string" },
+        "afterExcerpt": { "type": "string" },
+        "actionableGuidance": { "type": "string" },
+        "citationSource": { "type": "string" }
+      },
+      "description": "Empirically validated, k-anonymous (k >= 30) economical prompt optimization pattern (F-55, D-25)."
+    },
+    "RecommendationBundleResponseDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundleVersion",
+        "publishedAt",
+        "issuer",
+        "keyId",
+        "minKAnonymity",
+        "signatureVerified",
+        "payloadSha256",
+        "source",
+        "patternCount",
+        "patterns"
+      ],
+      "properties": {
+        "bundleVersion": { "type": "string", "minLength": 1 },
+        "publishedAt": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "issuer": { "type": "string", "minLength": 1 },
+        "keyId": { "type": "string", "minLength": 1 },
+        "minKAnonymity": { "type": "integer", "minimum": 30 },
+        "signatureVerified": { "type": "boolean" },
+        "payloadSha256": { "$ref": "#/$defs/SHA256Hex" },
+        "source": {
+          "type": "string",
+          "enum": ["builtin", "cached_feed"]
+        },
+        "patternCount": { "type": "integer", "minimum": 0 },
+        "patterns": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/RecommendationPatternDTO" }
+        }
+      },
+      "description": "GET /api/recommendations/bundle and POST /api/recommendations/refresh verified catalog response (F-55)."
+    },
+    "RecommendationMatchDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pattern",
+        "relevanceScore",
+        "matchedSignals",
+        "estimatedTokensSaved"
+      ],
+      "properties": {
+        "pattern": { "$ref": "#/$defs/RecommendationPatternDTO" },
+        "relevanceScore": { "type": "number", "minimum": 0, "maximum": 1 },
+        "matchedSignals": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "estimatedTokensSaved": { "type": "integer", "minimum": 0 }
+      },
+      "description": "Single local prompt-to-pattern recommendation match with estimated token savings (F-55)."
+    },
+    "RecommendationMatchReportDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundleVersion",
+        "signatureVerified",
+        "keyId",
+        "zeroEgressLocalMatch",
+        "promptTokens",
+        "estimatedTotalTokensSaved",
+        "estimatedSavingsPct",
+        "matches"
+      ],
+      "properties": {
+        "bundleVersion": { "type": "string", "minLength": 1 },
+        "signatureVerified": { "type": "boolean" },
+        "keyId": { "type": "string", "minLength": 1 },
+        "zeroEgressLocalMatch": { "type": "boolean" },
+        "promptTokens": { "type": "integer", "minimum": 0 },
+        "estimatedTotalTokensSaved": { "type": "integer", "minimum": 0 },
+        "estimatedSavingsPct": { "type": "number", "minimum": 0 },
+        "matches": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/RecommendationMatchDTO" }
+        }
+      },
+      "description": "POST /api/recommendations/match 100% local, zero-egress prompt recommendation report (F-55)."
     }
   }
 }

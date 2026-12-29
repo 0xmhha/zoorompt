@@ -1060,6 +1060,10 @@ func (f *shareablePullFilter) allow(table string, row map[string]any) bool {
 		return rid == "" || f.shareableRuns[rid]
 	case "contribution_receipts":
 		return store.DataClass(rowString(row, "data_class")) == store.ClassShareable
+	case "challenge_attempts":
+		vid := rowString(row, "version_id")
+		eid := rowString(row, "experiment_id")
+		return (vid == "" || f.shareableVersions[vid]) && (eid == "" || f.shareableExperiments[eid])
 	default:
 		return false
 	}

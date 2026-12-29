@@ -13,8 +13,8 @@ import (
 	"github.com/0xmhha/zoorompt/internal/store"
 )
 
-// tableSpec defines the exact schema metadata for one of the 42 synced tables.
-// Every column and PK matches migrations/{sqlite,postgres}/{001_initial,002_rule_evidence,004_phase2b_extensions}.sql verbatim.
+// tableSpec defines the exact schema metadata for one of the 43 synced tables.
+// Every column and PK matches migrations/{sqlite,postgres}/{001_initial,002_rule_evidence,004_phase2b_extensions,005_phase2c_arena_and_recs}.sql verbatim.
 type tableSpec struct {
 	Name         string
 	Columns      []string
@@ -304,6 +304,18 @@ func init() {
 			PK:       []string{"id"},
 			TextCols: []string{"summary_json"},
 		},
+		{
+			Name: "challenge_attempts",
+			Columns: []string{
+				"id", "challenge_id", "tier", "version_id", "experiment_id",
+				"runner_kind", "environment_id", "passed", "score",
+				"accuracy_score", "consistency_score", "economy_score",
+				"token_count", "ci_low", "ci_high", "receipt_hash",
+				"details_json", "created_at",
+			},
+			PK:       []string{"id"},
+			TextCols: []string{"details_json"},
+		},
 	}
 
 	tableSchemas = make(map[string]*tableSpec, len(specs))
@@ -328,7 +340,7 @@ func init() {
 	}
 }
 
-// IsSyncedTable reports whether name is in the explicit 42-table cloud sync allow-list.
+// IsSyncedTable reports whether name is in the explicit 43-table cloud sync allow-list.
 // Machine-local `audit` always returns false.
 func IsSyncedTable(name string) bool {
 	_, ok := tableSchemas[name]
@@ -458,7 +470,7 @@ func rowString(row map[string]any, col string) string {
 	}
 }
 
-// EffectiveRowClass computes the exact D-10f data class for any row in any of the 42 synced tables.
+// EffectiveRowClass computes the exact D-10f data class for any row in any of the 43 synced tables.
 // Every derivation fails closed to store.ClassLocalOnly on unknown tables, missing references, or errors.
 func EffectiveRowClass(ctx context.Context, st *store.Store, table string, row map[string]any) (store.DataClass, error) {
 	switch table {
@@ -703,6 +715,27 @@ func EffectiveRowClass(ctx context.Context, st *store.Store, table string, row m
 			return store.ClassLocalOnly, fmt.Errorf("invalid contribution_receipts data_class %q", cls)
 		}
 		return cls, nil
+
+	case "challenge_attempts":
+		var classes []store.DataClass
+		if versionID := rowString(row, "version_id"); versionID != "" {
+			vCls, err := st.EffectiveVersionClass(ctx, versionID)
+			if err != nil {
+				return store.ClassLocalOnly, failClosedNotFound(err)
+			}
+			classes = append(classes, vCls)
+		}
+		if expID := rowString(row, "experiment_id"); expID != "" {
+			eCls, err := st.EffectiveExperimentClass(ctx, expID)
+			if err != nil {
+				return store.ClassLocalOnly, failClosedNotFound(err)
+			}
+			classes = append(classes, eCls)
+		}
+		if len(classes) == 0 {
+			return store.ClassShareable, nil
+		}
+		return store.MaxClass(classes...), nil
 
 	default:
 		return store.ClassLocalOnly, fmt.Errorf("%w: %q", ErrUnsyncedTable, table)
