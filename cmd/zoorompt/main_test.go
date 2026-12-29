@@ -340,8 +340,8 @@ func TestRuntime_LiveWiringCatalogGitClonerRemoteBackupAndKeychainWarning(t *tes
 	if err != nil {
 		t.Fatalf("ListCatalog(%s): %v", rt.CatalogPath, err)
 	}
-	if len(entries) != 12 {
-		t.Fatalf("expected 12 reference plugins in catalog (9 core + 3 themes), got %d", len(entries))
+	if len(entries) != 13 {
+		t.Fatalf("expected 13 reference plugins in catalog (9 core + 3 themes + 1 gdrive storage), got %d", len(entries))
 	}
 	repoCatalog, err := rt.Plugins.ListCatalog(filepath.Join("..", "..", "examples", "plugins", "catalog.json"))
 	if err != nil {
@@ -766,8 +766,8 @@ func TestCLI_PluginListScanInstallDisableRevoke(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &listResp); err != nil {
 		t.Fatalf("decode plugin list JSON: %v", err)
 	}
-	if len(listResp.Installed) != 0 || len(listResp.Catalog) != 12 {
-		t.Fatalf("expected 0 installed & 12 catalog entries (9 core + 3 themes), got installed=%d catalog=%d", len(listResp.Installed), len(listResp.Catalog))
+	if len(listResp.Installed) != 0 || len(listResp.Catalog) != 13 {
+		t.Fatalf("expected 0 installed & 13 catalog entries (9 core + 3 themes + 1 gdrive storage), got installed=%d catalog=%d", len(listResp.Installed), len(listResp.Catalog))
 	}
 
 	// 2. `plugin scan --dir` prints valid pass Risk Report.

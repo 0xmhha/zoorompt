@@ -7,6 +7,7 @@ import {
   defaultHighlightStyle,
   syntaxHighlighting,
 } from "@codemirror/language";
+import type { ZooromptClient } from "../api/client";
 import type {
   ChangeUnitDTO,
   DataClass,
@@ -18,7 +19,8 @@ import type {
   TraceStepDTO,
 } from "../api/schemas";
 import { HelpTip } from "../components/HelpTip";
-import { IconPlaybook, IconSparkles } from "../components/Icons";
+import { IconPlacement, IconPlaybook, IconSparkles } from "../components/Icons";
+import { PlacementDebuggerPanel } from "../components/PlacementDebuggerPanel";
 import { SandboxedArtifactFrame } from "../components/SandboxedArtifactFrame";
 import { getCodeMirrorCSPExtensions } from "../utils/cspNonce";
 
@@ -30,6 +32,11 @@ export type DiffNoiseFilter =
   | "hide_format";
 
 export interface SyncedDiffTimelineViewProps {
+  client?: ZooromptClient;
+  projectId?: string | null;
+  activeVersionId?: string | null;
+  activeFilePath?: string;
+  onSweepVersionsCreated?: () => void;
   projectDataClass: DataClass;
   effectiveDataClass?: DataClass;
   activeExperimentId: string | null;
@@ -105,6 +112,11 @@ export function filterChangeUnits(
 }
 
 export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
+  client,
+  projectId,
+  activeVersionId,
+  activeFilePath,
+  onSweepVersionsCreated,
   projectDataClass,
   effectiveDataClass,
   activeExperimentId,
@@ -131,7 +143,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
   const [noiseFilter, setNoiseFilter] = useState<DiffNoiseFilter>("substantive");
   const [selectedDiffFile, setSelectedDiffFile] = useState<string>("");
   const [bottomTab, setBottomTab] = useState<
-    "timeline" | "verdicts" | "runs" | "output" | "context"
+    "timeline" | "verdicts" | "runs" | "output" | "context" | "placement"
   >("timeline");
   const [exportBusy, setExportBusy] = useState<string | null>(null);
   const [playbookSavedFlash, setPlaybookSavedFlash] = useState(false);
@@ -327,71 +339,113 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
   if (!bundle) {
     return (
       <div className="main-stage" data-testid="synced-diff-empty">
+        <div className="tab-strip">
+          <button
+            type="button"
+            className={`tab-btn${bottomTab !== "placement" ? " active" : ""}`}
+            onClick={() => setBottomTab("timeline")}
+          >
+            <span>Decision Timeline</span>
+          </button>
+          <button
+            type="button"
+            className={`tab-btn${bottomTab === "placement" ? " active" : ""}`}
+            onClick={() => setBottomTab("placement")}
+            data-testid="timeline-tab-placement"
+          >
+            <IconPlacement size={13} />
+            <span>Placement</span>
+          </button>
+        </div>
+
         <div className="stage-scroll stack-md">
-          <div className="empty-state-box">
-            <div className="row-inline">
-              <span className="badge-mono" data-zone="timeline">
-                Timeline
-              </span>
-              <h2 className="type-heading">
-                Synced v1 ↔ v2 Diff &amp; Decision Timeline
-              </h2>
-              <HelpTip
-                align="left"
-                title="Synced Diff & Decision Timeline이란?"
-                body="두 프롬프트 버전(v1 vs v2)의 문장 단위 수정(Change Units)과 실제 에이전트 실행 궤적(Arm A vs Arm B)을 한 화면에서 연결해 왜 성능이 달라졌는지 디버깅하는 공간입니다."
-                impact="버전이 2개 이상이거나 A/B 비교 실험을 실행하면 즉시 활성화됩니다."
+          {bottomTab === "placement" ? (
+            <section className="timeline-canvas stack-md">
+              <PlacementDebuggerPanel
+                client={client}
+                projectId={projectId}
+                activeVersionId={activeVersionId}
+                activeFilePath={activeFilePath}
+                onSweepVersionsCreated={onSweepVersionsCreated}
               />
-            </div>
-
-            <p className="prose">
-              아직 비교할 두 프롬프트 버전이나 실행된 A/B 실험이 없습니다. 에디터에서
-              새 버전을 저장한 뒤 <strong>Playground 빠른 비교</strong>를 실행하면
-              아래 3가지 디버깅 도구가 자동으로 연결됩니다.
-            </p>
-
-            <div className="glossary-grid">
-              <div className="glossary-card">
-                <strong className="type-heading">
-                  1. Change-Unit Spine (문장·구조 Diff)
-                </strong>
-                <p className="type-micro secondary">
-                  단순 줄바꿈 노이즈를 걸러내고 실제로 의미를 바꾼 한/영 문장·블록 수정만
-                  추출하여 CodeMirror MergeView와 동기화합니다.
-                </p>
+            </section>
+          ) : (
+            <div className="empty-state-box">
+              <div className="row-inline">
+                <span className="badge-mono" data-zone="timeline">
+                  Timeline
+                </span>
+                <h2 className="type-heading">
+                  Synced v1 ↔ v2 Diff &amp; Decision Timeline
+                </h2>
+                <HelpTip
+                  align="left"
+                  title="Synced Diff & Decision Timeline이란?"
+                  body="두 프롬프트 버전(v1 vs v2)의 문장 단위 수정(Change Units)과 실제 에이전트 실행 궤적(Arm A vs Arm B)을 한 화면에서 연결해 왜 성능이 달라졌는지 디버깅하는 공간입니다."
+                  impact="버전이 2개 이상이거나 A/B 비교 실험을 실행하면 즉시 활성화됩니다."
+                />
               </div>
-              <div className="glossary-card">
-                <strong className="type-heading">
-                  2. Dual-Lane Decision Timeline
-                </strong>
-                <p className="type-micro secondary">
-                  Arm A와 Arm B가 몇 번째 턴·어떤 도구 호출에서 처음 다른 선택(First
-                  Divergence)을 했는지 나란히 추적합니다.
-                </p>
-              </div>
-              <div className="glossary-card">
-                <strong className="type-heading">
-                  3. Fisher 통계 판정 &amp; 블라인드 평가
-                </strong>
-                <p className="type-micro secondary">
-                  Fisher 정확 검정 유의확률(p-value)과 라벨을 숨긴 블라인드 쌍대 투표로
-                  우연이 아닌 진짜 개선을 판정합니다.
-                </p>
-              </div>
-            </div>
 
-            <div className="row-inline">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => onOpenPlaygroundCompare?.()}
-                data-testid="empty-open-playground-compare"
-              >
-                <IconSparkles size={14} />
-                <span>Playground에서 v1 vs v2 빠르게 비교하기</span>
-              </button>
+              <p className="prose">
+                아직 비교할 두 프롬프트 버전이나 실행된 A/B 실험이 없습니다. 에디터에서
+                새 버전을 저장한 뒤 <strong>Playground 빠른 비교</strong>를 실행하면
+                아래 3가지 디버깅 도구가 자동으로 연결됩니다. 단일 버전의 문단 위치
+                민감도는 상단 <strong>Placement</strong> 탭에서 바로 디버깅할 수
+                있습니다.
+              </p>
+
+              <div className="glossary-grid">
+                <div className="glossary-card">
+                  <strong className="type-heading">
+                    1. Change-Unit Spine (문장·구조 Diff)
+                  </strong>
+                  <p className="type-micro secondary">
+                    단순 줄바꿈 노이즈를 걸러내고 실제로 의미를 바꾼 한/영 문장·블록 수정만
+                    추출하여 CodeMirror MergeView와 동기화합니다.
+                  </p>
+                </div>
+                <div className="glossary-card">
+                  <strong className="type-heading">
+                    2. Dual-Lane Decision Timeline
+                  </strong>
+                  <p className="type-micro secondary">
+                    Arm A와 Arm B가 몇 번째 턴·어떤 도구 호출에서 처음 다른 선택(First
+                    Divergence)을 했는지 나란히 추적합니다.
+                  </p>
+                </div>
+                <div className="glossary-card">
+                  <strong className="type-heading">
+                    3. Fisher 통계 판정 &amp; 블라인드 평가
+                  </strong>
+                  <p className="type-micro secondary">
+                    Fisher 정확 검정 유의확률(p-value)과 라벨을 숨긴 블라인드 쌍대 투표로
+                    우연이 아닌 진짜 개선을 판정합니다.
+                  </p>
+                </div>
+              </div>
+
+              <div className="row-inline">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => onOpenPlaygroundCompare?.()}
+                  data-testid="empty-open-playground-compare"
+                >
+                  <IconSparkles size={14} />
+                  <span>Playground에서 v1 vs v2 빠르게 비교하기</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => setBottomTab("placement")}
+                  data-testid="empty-open-placement-debugger"
+                >
+                  <IconPlacement size={14} />
+                  <span>구조적 배치(Placement) 디버거 열기</span>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     );
@@ -695,6 +749,15 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
             onClick={() => setBottomTab("context")}
           >
             <span>Context Deltas</span>
+          </button>
+          <button
+            type="button"
+            className={`tab-btn${bottomTab === "placement" ? " active" : ""}`}
+            onClick={() => setBottomTab("placement")}
+            data-testid="timeline-tab-placement"
+          >
+            <IconPlacement size={13} />
+            <span>Placement</span>
           </button>
         </div>
 
@@ -1199,6 +1262,22 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
                 </tbody>
               </table>
             )}
+          </section>
+        )}
+
+        {/* Tab 6: Structural Placement & Positional Impact Debugger (F-51) */}
+        {bottomTab === "placement" && (
+          <section className="timeline-canvas stack-md">
+            <PlacementDebuggerPanel
+              client={client}
+              projectId={projectId}
+              activeVersionId={
+                activeVersionId ?? bundle.bVersionId ?? bundle.aVersionId
+              }
+              activeFilePath={activeFilePath || primaryFileDiff?.path || "SKILL.md"}
+              fallbackText={bContent || aContent || undefined}
+              onSweepVersionsCreated={onSweepVersionsCreated}
+            />
           </section>
         )}
       </div>

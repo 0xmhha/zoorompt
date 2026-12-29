@@ -47,6 +47,9 @@ export const ErrorCodeSchema = z.enum([
   "API_KEY_REQUIRED_FOR_CONTROLLED",
   "COST_CAP_PAUSED",
   "CONSENT_REQUIRED",
+  "CONTRIBUTION_DISABLED",
+  "LEXICAL_DRIFT_DETECTED",
+  "INVALID_REQUEST",
   "RATE_LIMIT_EXCEEDED",
   "INTERNAL_ERROR",
 ]);
@@ -2324,6 +2327,354 @@ export const ActiveThemeConfigDTOSchema = z
   })
   .strict();
 export type ActiveThemeConfigDTO = z.infer<typeof ActiveThemeConfigDTOSchema>;
+
+// ============================================================================
+// 15. Structural Placement & Positional Impact Debugger DTOs (F-51)
+// ============================================================================
+
+export const BlockRoleSchema = z.enum([
+  "header_role",
+  "constraints",
+  "examples",
+  "context",
+  "output_contract",
+  "safety_rules",
+  "unclassified",
+]);
+export type BlockRole = z.infer<typeof BlockRoleSchema>;
+
+export const PlacementPositionSchema = z.enum([
+  "top",
+  "middle",
+  "bottom",
+  "inline",
+]);
+export type PlacementPosition = z.infer<typeof PlacementPositionSchema>;
+
+export const PromptBlockDTOSchema = z
+  .object({
+    blockId: z.string().min(1),
+    file: z.string(),
+    index: z.number().int().min(0),
+    blockKind: z.enum(["frontmatter", "section", "paragraph", "code_block"]),
+    role: BlockRoleSchema,
+    roleConfidence: z.number(),
+    startLine: z.number().int().min(1),
+    endLine: z.number().int().min(1),
+    tokenEstimate: z.number().int().min(0),
+    startOffsetRatio: z.number(),
+    endOffsetRatio: z.number(),
+    zone: z.enum(["primacy", "middle", "recency"]),
+    normHash: z.string().min(1),
+    heading: z.string().optional(),
+    text: z.string(),
+    movable: z.boolean(),
+  })
+  .strict();
+export type PromptBlockDTO = z.infer<typeof PromptBlockDTOSchema>;
+
+export const PromptASTDTOSchema = z
+  .object({
+    file: z.string(),
+    totalLines: z.number().int().min(0),
+    totalTokens: z.number().int().min(0),
+    frontmatter: z.string().optional(),
+    blocks: z.array(PromptBlockDTOSchema),
+  })
+  .strict();
+export type PromptASTDTO = z.infer<typeof PromptASTDTOSchema>;
+
+export const PlacementVariantDTOSchema = z
+  .object({
+    position: PlacementPositionSchema,
+    zone: z.enum(["primacy", "middle", "recency"]),
+    tokenOffsetRatio: z.number(),
+    targetIndex: z.number().int().min(0),
+    content: z.string(),
+    zeroLexicalDrift: z.boolean(),
+    substantiveChanges: z.number().int().min(0),
+    reorderUnits: z.number().int().min(0),
+  })
+  .strict();
+export type PlacementVariantDTO = z.infer<typeof PlacementVariantDTOSchema>;
+
+export const PreviewPlacementVariantsResponseDTOSchema = z
+  .object({
+    ast: PromptASTDTOSchema,
+    targetBlock: PromptBlockDTOSchema,
+    variants: z.array(PlacementVariantDTOSchema),
+  })
+  .strict();
+export type PreviewPlacementVariantsResponseDTO = z.infer<
+  typeof PreviewPlacementVariantsResponseDTOSchema
+>;
+
+export const PlacementArmMetricsDTOSchema = z
+  .object({
+    position: PlacementPositionSchema,
+    experimentId: z.string().optional(),
+    versionId: z.string().optional(),
+    tokenOffsetRatio: z.number(),
+    zone: z.string(),
+    runsCompleted: z.number().int().min(0),
+    runsPassed: z.number().int().min(0),
+    passRate: z.number(),
+    ciLow: z.number(),
+    ciHigh: z.number(),
+    avgLatencyMs: z.number(),
+    avgTokensIn: z.number().int().min(0),
+    firstDivergenceStep: z.number().int().nullable().optional(),
+  })
+  .strict();
+export type PlacementArmMetricsDTO = z.infer<
+  typeof PlacementArmMetricsDTOSchema
+>;
+
+export const PlacementHeatmapCellDTOSchema = z
+  .object({
+    position: PlacementPositionSchema,
+    offsetDecile: z.number().int().min(0).max(9),
+    graderId: z.string().min(1),
+    adherenceRate: z.number(),
+  })
+  .strict();
+export type PlacementHeatmapCellDTO = z.infer<
+  typeof PlacementHeatmapCellDTOSchema
+>;
+
+export const PlacementImpactReportDTOSchema = z
+  .object({
+    sweepId: z.string().min(1),
+    projectId: z.string().min(1),
+    baseVersionId: z.string().min(1),
+    filePath: z.string(),
+    targetBlockId: z.string().min(1),
+    targetRole: BlockRoleSchema,
+    targetExcerpt: z.string(),
+    arms: z.array(PlacementArmMetricsDTOSchema),
+    positionSensitivityScore: z.number(),
+    lostInTheMiddleDelta: z.number(),
+    positionSensitive: z.boolean(),
+    recommendedPosition: PlacementPositionSchema,
+    heatmapCells: z.array(PlacementHeatmapCellDTOSchema),
+  })
+  .strict();
+export type PlacementImpactReportDTO = z.infer<
+  typeof PlacementImpactReportDTOSchema
+>;
+
+export const PlacementSweepDTOSchema = z
+  .object({
+    sweepId: z.string().min(1),
+    projectId: z.string().min(1),
+    baseVersionId: z.string().min(1),
+    filePath: z.string(),
+    targetBlockId: z.string().min(1),
+    targetRole: BlockRoleSchema,
+    status: z.string().min(1),
+    executionMode: z.string().min(1),
+    variantVersions: z.record(z.string(), z.string()),
+    report: PlacementImpactReportDTOSchema,
+    createdAt: z.string(),
+  })
+  .strict();
+export type PlacementSweepDTO = z.infer<typeof PlacementSweepDTOSchema>;
+
+export const PlacementSweepListResponseDTOSchema = z
+  .object({
+    items: z.array(PlacementSweepDTOSchema),
+  })
+  .strict();
+export type PlacementSweepListResponseDTO = z.infer<
+  typeof PlacementSweepListResponseDTOSchema
+>;
+
+// ============================================================================
+// 16. Privacy Config & Opt-In Contributions DTOs (F-53, F-54)
+// ============================================================================
+
+export const PrivacyConfigDTOSchema = z
+  .object({
+    optInContributionEnabled: z.boolean(),
+    communityFeedEnabled: z.boolean(),
+    hideSponsorshipLinks: z.boolean(),
+    sponsorshipUrl: z.string().url(),
+    updatedAt: z.string(),
+  })
+  .strict();
+export type PrivacyConfigDTO = z.infer<typeof PrivacyConfigDTOSchema>;
+
+export const ContributionSourceKindSchema = z.enum([
+  "experiment",
+  "placement_sweep",
+  "feedback",
+  "rule_evidence",
+]);
+export type ContributionSourceKind = z.infer<
+  typeof ContributionSourceKindSchema
+>;
+
+export const ContributionPreviewDTOSchema = z
+  .object({
+    sourceKind: ContributionSourceKindSchema,
+    sourceId: z.string().min(1),
+    dataClass: z.enum(["shareable", "redacted"]),
+    redacted: z.boolean(),
+    redactorVersion: z.string().optional(),
+    payloadJson: z.string(),
+    payloadSha256: SHA256HexSchema,
+    byteSize: z.number().int().min(0),
+    secretScanPassed: z.boolean(),
+  })
+  .strict();
+export type ContributionPreviewDTO = z.infer<
+  typeof ContributionPreviewDTOSchema
+>;
+
+export const ContributionReceiptDTOSchema = z
+  .object({
+    id: z.string().min(1),
+    sourceKind: ContributionSourceKindSchema,
+    sourceId: z.string().min(1),
+    dataClass: DataClassSchema,
+    redactorVersion: z.string(),
+    payloadSha256: SHA256HexSchema,
+    consentConfirmedAt: z.string(),
+    destination: z.string().min(1),
+    remoteReceiptId: z.string(),
+    summaryJson: z.string(),
+    createdAt: z.string(),
+  })
+  .strict();
+export type ContributionReceiptDTO = z.infer<
+  typeof ContributionReceiptDTOSchema
+>;
+
+export const ContributionReceiptListResponseDTOSchema = z
+  .object({
+    items: z.array(ContributionReceiptDTOSchema),
+  })
+  .strict();
+export type ContributionReceiptListResponseDTO = z.infer<
+  typeof ContributionReceiptListResponseDTOSchema
+>;
+
+// ============================================================================
+// 17. AI Client Academy Hub DTOs (F-57)
+// ============================================================================
+
+export const AcademyProviderTrackSchema = z.enum([
+  "anthropic",
+  "openai",
+  "google",
+]);
+export type AcademyProviderTrack = z.infer<typeof AcademyProviderTrackSchema>;
+
+export const AcademyAssertionDTOSchema = z
+  .object({
+    id: z.string().min(1),
+    kind: z.enum([
+      "must_contain",
+      "must_not_contain",
+      "must_match_regex",
+      "max_tokens",
+      "min_sections",
+    ]),
+    pattern: z.string().optional(),
+    maxValue: z.number().int().optional(),
+    description: z.string(),
+  })
+  .strict();
+export type AcademyAssertionDTO = z.infer<typeof AcademyAssertionDTOSchema>;
+
+export const AcademyStepDTOSchema = z
+  .object({
+    stepId: z.string().min(1),
+    title: z.string().min(1),
+    lessonMarkdown: z.string(),
+    starterPrompt: z.string(),
+    referencePrompt: z.string(),
+    taskInstruction: z.string(),
+    targetRunner: z.string().min(1),
+    targetModel: z.string().min(1),
+    keylessReady: z.boolean(),
+    assertions: z.array(AcademyAssertionDTOSchema),
+    hints: z.array(z.string()),
+  })
+  .strict();
+export type AcademyStepDTO = z.infer<typeof AcademyStepDTOSchema>;
+
+export const AcademyModuleDTOSchema = z
+  .object({
+    moduleId: z.string().min(1),
+    providerTrack: AcademyProviderTrackSchema,
+    order: z.number().int().min(1),
+    title: z.string().min(1),
+    subtitle: z.string(),
+    difficulty: z.enum(["beginner", "intermediate", "advanced"]),
+    estimatedMins: z.number().int().min(1),
+    sourceTitle: z.string().min(1),
+    sourceUrl: z.string().url(),
+    citationSha256: SHA256HexSchema,
+    keyTakeaways: z.array(z.string()),
+    steps: z.array(AcademyStepDTOSchema),
+  })
+  .strict();
+export type AcademyModuleDTO = z.infer<typeof AcademyModuleDTOSchema>;
+
+export const AcademyTrackSummaryDTOSchema = z
+  .object({
+    providerTrack: AcademyProviderTrackSchema,
+    displayName: z.string().min(1),
+    academyName: z.string().min(1),
+    officialUrl: z.string().url(),
+    description: z.string(),
+    completedSteps: z.number().int().min(0),
+    totalSteps: z.number().int().min(0),
+    modules: z.array(AcademyModuleDTOSchema),
+  })
+  .strict();
+export type AcademyTrackSummaryDTO = z.infer<
+  typeof AcademyTrackSummaryDTOSchema
+>;
+
+export const AcademyTracksResponseDTOSchema = z
+  .object({
+    tracks: z.array(AcademyTrackSummaryDTOSchema),
+    completedSteps: z.record(z.string(), z.boolean()),
+    totalModules: z.number().int().min(0),
+    totalSteps: z.number().int().min(0),
+    completedCount: z.number().int().min(0),
+  })
+  .strict();
+export type AcademyTracksResponseDTO = z.infer<
+  typeof AcademyTracksResponseDTOSchema
+>;
+
+export const AcademyCheckDetailDTOSchema = z
+  .object({
+    assertionId: z.string().min(1),
+    description: z.string(),
+    passed: z.boolean(),
+    feedback: z.string(),
+  })
+  .strict();
+export type AcademyCheckDetailDTO = z.infer<typeof AcademyCheckDetailDTOSchema>;
+
+export const AcademyCheckResultDTOSchema = z
+  .object({
+    moduleId: z.string().min(1),
+    stepId: z.string().min(1),
+    providerTrack: AcademyProviderTrackSchema,
+    passed: z.boolean(),
+    score: z.number().min(0).max(100),
+    tokenCount: z.number().int().min(0),
+    evidenceHash: SHA256HexSchema,
+    checks: z.array(AcademyCheckDetailDTOSchema),
+    progressId: z.string().optional(),
+  })
+  .strict();
+export type AcademyCheckResultDTO = z.infer<typeof AcademyCheckResultDTOSchema>;
 
 export type SystemAndPluginsFixture = z.infer<typeof SystemAndPluginsFixtureSchema>;
 

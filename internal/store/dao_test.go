@@ -1055,13 +1055,13 @@ func TestPluginsReleasesSmokeTestsTutorialsAndTableCounts(t *testing.T) {
 		t.Fatalf("ListTutorialProgress: %+v err=%v", tprog, err)
 	}
 
-	// ListAllTableCounts verifies all 40 tables (including quoted "case" and 002 rule_evidence).
+	// ListAllTableCounts verifies all 43 tables (including quoted "case", 002 rule_evidence, and 004 phase2b extensions).
 	counts, err := st.ListAllTableCounts(ctx)
 	if err != nil {
 		t.Fatalf("ListAllTableCounts: %v", err)
 	}
-	if len(counts) != 40 {
-		t.Fatalf("expected 40 tables in ListAllTableCounts, got %d", len(counts))
+	if len(counts) != 43 {
+		t.Fatalf("expected 43 tables in ListAllTableCounts, got %d", len(counts))
 	}
 	if counts["project"] != 1 || counts["plugin"] != 1 || counts["plugin_event"] != 3 || counts["plugin_review"] != 1 || counts["release"] != 1 || counts["deployment_smoke_test"] != 1 || counts["tutorial_progress"] != 2 || counts["case"] != 0 || counts["rule_evidence"] != 0 {
 		t.Fatalf("unexpected table counts: %+v", counts)

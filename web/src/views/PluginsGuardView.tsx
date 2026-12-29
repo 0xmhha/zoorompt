@@ -701,7 +701,7 @@ export const PluginsGuardView: React.FC<PluginsGuardViewProps> = ({
                     </div>
 
                     <p className="prose">
-                      {isThemeEntry
+                      {isThemeEntry || cat.id === "zoorompt.storage.gdrive"
                         ? cat.description || cat.ui?.summary
                         : cat.ui?.summary ?? cat.description}
                     </p>

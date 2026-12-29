@@ -4,11 +4,20 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, ZooromptClient } from "./client";
 import {
+  AcademyCheckResultDTOSchema,
+  AcademyTracksResponseDTOSchema,
   AuthExchangeResponseSchema,
   BlindPairDTOSchema,
+  ContributionPreviewDTOSchema,
+  ContributionReceiptDTOSchema,
+  ContributionReceiptListResponseDTOSchema,
   ErrorEnvelopeSchema,
   HealthResponseSchema,
+  PlacementSweepDTOSchema,
+  PlacementSweepListResponseDTOSchema,
   PluginScanReportDTOSchema,
+  PreviewPlacementVariantsResponseDTOSchema,
+  PrivacyConfigDTOSchema,
   ProjectsVersionsFixtureSchema,
   ReviewAndClaimsFixtureSchema,
   RuleEvidenceSummaryDTOSchema,
@@ -465,5 +474,458 @@ describe("REST Client & WebSocket Handshake/Resume Protocol (D-18)", () => {
 
     client.close();
     vi.useRealTimers();
+  });
+});
+
+describe("Phase 2B Strict Schemas & Client Methods (F-51, F-53, F-54, F-57)", () => {
+  const sampleSha = "a".repeat(64);
+
+  const validPlacementSweep = {
+    sweepId: "01JF9Z0010SWP0000000000001",
+    projectId: "01JF9Z0001PRJ0000000000001",
+    baseVersionId: sampleSha,
+    filePath: "SKILL.md",
+    targetBlockId: "9f8e7d6c5b4a3210",
+    targetRole: "constraints",
+    status: "completed",
+    executionMode: "structural_estimate",
+    variantVersions: {
+      top: "b".repeat(64),
+      middle: "c".repeat(64),
+      bottom: "d".repeat(64),
+      inline: "e".repeat(64),
+    },
+    report: {
+      sweepId: "01JF9Z0010SWP0000000000001",
+      projectId: "01JF9Z0001PRJ0000000000001",
+      baseVersionId: sampleSha,
+      filePath: "SKILL.md",
+      targetBlockId: "9f8e7d6c5b4a3210",
+      targetRole: "constraints",
+      targetExcerpt: "## Constraints You MUST emit strict JSON.",
+      arms: [
+        {
+          position: "top",
+          versionId: "b".repeat(64),
+          tokenOffsetRatio: 0.12,
+          zone: "primacy",
+          runsCompleted: 20,
+          runsPassed: 19,
+          passRate: 0.95,
+          ciLow: 0.763872,
+          ciHigh: 0.991118,
+          avgLatencyMs: 0,
+          avgTokensIn: 420,
+          firstDivergenceStep: null,
+        },
+        {
+          position: "middle",
+          experimentId: "01JF9Z0004EXP0000000000002",
+          versionId: "c".repeat(64),
+          tokenOffsetRatio: 0.52,
+          zone: "middle",
+          runsCompleted: 20,
+          runsPassed: 13,
+          passRate: 0.65,
+          ciLow: 0.432854,
+          ciHigh: 0.818805,
+          avgLatencyMs: 840.5,
+          avgTokensIn: 420,
+          firstDivergenceStep: 4,
+        },
+      ],
+      positionSensitivityScore: 0.3,
+      lostInTheMiddleDelta: 0.3,
+      positionSensitive: true,
+      recommendedPosition: "top",
+      heatmapCells: [
+        {
+          position: "top",
+          offsetDecile: 1,
+          graderId: "structural_estimate:primacy_recency",
+          adherenceRate: 0.95,
+        },
+        {
+          position: "middle",
+          offsetDecile: 5,
+          graderId: "structural_estimate:primacy_recency",
+          adherenceRate: 0.65,
+        },
+      ],
+    },
+    createdAt: "2026-12-29T08:00:00Z",
+  };
+
+  it("validates PlacementSweepDTOSchema and rejects unknown fields at top and nested levels", () => {
+    const parsed = PlacementSweepDTOSchema.parse(validPlacementSweep);
+    expect(parsed.report.positionSensitive).toBe(true);
+    expect(parsed.report.arms[0].firstDivergenceStep).toBeNull();
+    expect(parsed.report.arms[1].firstDivergenceStep).toBe(4);
+
+    expect(
+      PlacementSweepListResponseDTOSchema.parse({ items: [validPlacementSweep] })
+        .items,
+    ).toHaveLength(1);
+
+    // Top-level unknown field rejected
+    expect(
+      PlacementSweepDTOSchema.safeParse({
+        ...validPlacementSweep,
+        unexpectedField: true,
+      }).success,
+    ).toBe(false);
+
+    // Nested report unknown field rejected
+    expect(
+      PlacementSweepDTOSchema.safeParse({
+        ...validPlacementSweep,
+        report: { ...validPlacementSweep.report, extraMetric: 1 },
+      }).success,
+    ).toBe(false);
+
+    // Nested arm unknown field rejected
+    expect(
+      PlacementSweepDTOSchema.safeParse({
+        ...validPlacementSweep,
+        report: {
+          ...validPlacementSweep.report,
+          arms: [{ ...validPlacementSweep.report.arms[0], leakedKey: "x" }],
+        },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates PreviewPlacementVariantsResponseDTOSchema and rejects unknown fields", () => {
+    const block = {
+      blockId: "9f8e7d6c5b4a3210",
+      file: "SKILL.md",
+      index: 1,
+      blockKind: "section",
+      role: "constraints",
+      roleConfidence: 0.92,
+      startLine: 5,
+      endLine: 9,
+      tokenEstimate: 45,
+      startOffsetRatio: 0.1,
+      endOffsetRatio: 0.35,
+      zone: "middle",
+      normHash: sampleSha,
+      heading: "## Constraints",
+      text: "## Constraints\nYou MUST output valid JSON.",
+      movable: true,
+    };
+    const valid = {
+      ast: {
+        file: "SKILL.md",
+        totalLines: 20,
+        totalTokens: 180,
+        frontmatter: "---\nname: demo\n---",
+        blocks: [block],
+      },
+      targetBlock: block,
+      variants: [
+        {
+          position: "top",
+          zone: "primacy",
+          tokenOffsetRatio: 0.12,
+          targetIndex: 1,
+          content: "---\nname: demo\n---\n\n## Constraints\nYou MUST output valid JSON.\n",
+          zeroLexicalDrift: true,
+          substantiveChanges: 0,
+          reorderUnits: 1,
+        },
+      ],
+    };
+    expect(PreviewPlacementVariantsResponseDTOSchema.parse(valid).variants).toHaveLength(1);
+    expect(
+      PreviewPlacementVariantsResponseDTOSchema.safeParse({
+        ...valid,
+        extra: 123,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates PrivacyConfigDTOSchema (including empty updatedAt default) and rejects unknown fields", () => {
+    const freshDefault = {
+      optInContributionEnabled: false,
+      communityFeedEnabled: false,
+      hideSponsorshipLinks: false,
+      sponsorshipUrl: "https://buymeacoffee.com/zoorompt",
+      updatedAt: "",
+    };
+    const parsed = PrivacyConfigDTOSchema.parse(freshDefault);
+    expect(parsed.optInContributionEnabled).toBe(false);
+    expect(parsed.updatedAt).toBe("");
+
+    expect(
+      PrivacyConfigDTOSchema.safeParse({
+        ...freshDefault,
+        trackingId: "utm_source=bad",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates ContributionPreviewDTOSchema and rejects unknown fields and local-only dataClass", () => {
+    const shareablePreview = {
+      sourceKind: "feedback",
+      sourceId: "general",
+      dataClass: "shareable",
+      redacted: false,
+      payloadJson: '{"schemaVersion":"1","sourceKind":"feedback"}',
+      payloadSha256: sampleSha,
+      byteSize: 44,
+      secretScanPassed: true,
+    };
+    const parsedShareable = ContributionPreviewDTOSchema.parse(shareablePreview);
+    expect(parsedShareable.redactorVersion).toBeUndefined();
+
+    const redactedPreview = {
+      ...shareablePreview,
+      dataClass: "redacted",
+      redacted: true,
+      redactorVersion: "local-redactor-v1",
+    };
+    expect(ContributionPreviewDTOSchema.parse(redactedPreview).redactorVersion).toBe(
+      "local-redactor-v1",
+    );
+
+    expect(
+      ContributionPreviewDTOSchema.safeParse({
+        ...shareablePreview,
+        rawSecret: "nope",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      ContributionPreviewDTOSchema.safeParse({
+        ...shareablePreview,
+        dataClass: "local-only",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates ContributionReceiptDTOSchema and rejects unknown fields", () => {
+    const validReceipt = {
+      id: "01JF9Z0011RCP0000000000001",
+      sourceKind: "placement_sweep",
+      sourceId: "01JF9Z0010SWP0000000000001",
+      dataClass: "shareable",
+      redactorVersion: "",
+      payloadSha256: sampleSha,
+      consentConfirmedAt: "2026-12-29T08:10:00Z",
+      destination: "contribution",
+      remoteReceiptId: "local-receipt:01JF9Z0011RC",
+      summaryJson: '{"schemaVersion":"1","sourceKind":"placement_sweep"}',
+      createdAt: "2026-12-29T08:10:00Z",
+    };
+    expect(ContributionReceiptDTOSchema.parse(validReceipt).sourceKind).toBe(
+      "placement_sweep",
+    );
+    expect(
+      ContributionReceiptListResponseDTOSchema.parse({ items: [validReceipt] })
+        .items,
+    ).toHaveLength(1);
+
+    expect(
+      ContributionReceiptDTOSchema.safeParse({
+        ...validReceipt,
+        extra: "disallowed",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates AcademyTracksResponseDTOSchema and rejects unknown fields", () => {
+    const validTracks = {
+      tracks: [
+        {
+          providerTrack: "anthropic",
+          displayName: "Anthropic (Claude)",
+          academyName: "Anthropic Academy & Claude Prompt Engineering",
+          officialUrl: "https://anthropic.skilljar.com/",
+          description: "Official Claude prompt engineering curriculum.",
+          completedSteps: 1,
+          totalSteps: 2,
+          modules: [
+            {
+              moduleId: "anthropic-xml-structure",
+              providerTrack: "anthropic",
+              order: 1,
+              title: "XML Tag Structuring",
+              subtitle: "Separate instructions from untrusted data.",
+              difficulty: "beginner",
+              estimatedMins: 12,
+              sourceTitle: "Anthropic Docs — Use XML tags",
+              sourceUrl:
+                "https://docs.anthropic.com/en/docs/build-with-claude/prompt-engineering/use-xml-tags",
+              citationSha256: sampleSha,
+              keyTakeaways: ["Use <instructions> and <document> tags."],
+              steps: [
+                {
+                  stepId: "xml-delimit-data",
+                  title: "Step 1: Delimit data",
+                  lessonMarkdown: "# XML Tags",
+                  starterPrompt: "Read ticket.",
+                  referencePrompt: "<instructions>Analyze</instructions>",
+                  taskInstruction: "Wrap with XML tags.",
+                  targetRunner: "claudecode",
+                  targetModel: "claude-sonnet-4-6",
+                  keylessReady: true,
+                  assertions: [
+                    {
+                      id: "a1",
+                      kind: "must_contain",
+                      pattern: "<instructions>",
+                      description: "Must contain instructions tag.",
+                    },
+                    {
+                      id: "a2",
+                      kind: "min_sections",
+                      maxValue: 3,
+                      description: "At least 3 sections.",
+                    },
+                  ],
+                  hints: ["Use <instructions> and <document>."],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      completedSteps: { "anthropic-xml-structure:xml-delimit-data": true },
+      totalModules: 1,
+      totalSteps: 2,
+      completedCount: 1,
+    };
+
+    const parsed = AcademyTracksResponseDTOSchema.parse(validTracks);
+    expect(parsed.totalModules).toBe(1);
+    expect(parsed.tracks[0].modules[0].steps[0].assertions[0].maxValue).toBeUndefined();
+    expect(parsed.tracks[0].modules[0].steps[0].assertions[1].pattern).toBeUndefined();
+
+    expect(
+      AcademyTracksResponseDTOSchema.safeParse({
+        ...validTracks,
+        extraField: true,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      AcademyTracksResponseDTOSchema.safeParse({
+        ...validTracks,
+        tracks: [{ ...validTracks.tracks[0], unknownTrackProp: 1 }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates AcademyCheckResultDTOSchema (with/without progressId) and rejects unknown fields", () => {
+    const baseResult = {
+      moduleId: "anthropic-xml-structure",
+      stepId: "xml-delimit-data",
+      providerTrack: "anthropic",
+      passed: true,
+      score: 100,
+      tokenCount: 84,
+      evidenceHash: sampleSha,
+      checks: [
+        {
+          assertionId: "a1",
+          description: "Must contain instructions tag.",
+          passed: true,
+          feedback: "Passed.",
+        },
+      ],
+    };
+
+    expect(AcademyCheckResultDTOSchema.parse(baseResult).progressId).toBeUndefined();
+    expect(
+      AcademyCheckResultDTOSchema.parse({
+        ...baseResult,
+        progressId: "01JF9Z0012PRG0000000000001",
+      }).progressId,
+    ).toBe("01JF9Z0012PRG0000000000001");
+
+    expect(
+      AcademyCheckResultDTOSchema.safeParse({
+        ...baseResult,
+        leakedSecret: "x",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("accepts Phase 2B error codes in ErrorEnvelopeSchema", () => {
+    for (const code of [
+      "CONTRIBUTION_DISABLED",
+      "LEXICAL_DRIFT_DETECTED",
+      "INVALID_REQUEST",
+    ]) {
+      const parsed = ErrorEnvelopeSchema.parse({
+        error: {
+          code,
+          message: `Test error for ${code}`,
+          requestId: "01JF9Z0012REQ0000000000001",
+        },
+      });
+      expect(parsed.error.code).toBe(code);
+    }
+  });
+
+  it("ZooromptClient invokes Phase 2B Placement, Contribution, and Academy endpoints cleanly", async () => {
+    const mockFetch = vi.fn<typeof fetch>();
+    mockFetch
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validPlacementSweep), {
+          status: 201,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            optInContributionEnabled: false,
+            communityFeedEnabled: false,
+            hideSponsorshipLinks: true,
+            sponsorshipUrl: "https://buymeacoffee.com/zoorompt",
+            updatedAt: "2026-12-29T08:15:00Z",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            tracks: [],
+            completedSteps: {},
+            totalModules: 0,
+            totalSteps: 0,
+            completedCount: 0,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+
+    const client = new ZooromptClient("", mockFetch);
+
+    const sweep = await client.runPlacementSweep("01JF9Z0001PRJ0000000000001", {
+      versionId: sampleSha,
+      filePath: "SKILL.md",
+      targetBlockId: "9f8e7d6c5b4a3210",
+    });
+    expect(sweep.sweepId).toBe(validPlacementSweep.sweepId);
+    expect(mockFetch.mock.calls[0][0]).toBe(
+      "/api/projects/01JF9Z0001PRJ0000000000001/placement/sweeps",
+    );
+
+    const privacy = await client.updatePrivacyConfig({
+      hideSponsorshipLinks: true,
+    });
+    expect(privacy.hideSponsorshipLinks).toBe(true);
+    expect(mockFetch.mock.calls[1][0]).toBe("/api/privacy/config");
+    expect(mockFetch.mock.calls[1][1]?.method).toBe("PUT");
+
+    const tracks = await client.listAcademyTracks("anthropic");
+    expect(tracks.totalModules).toBe(0);
+    expect(mockFetch.mock.calls[2][0]).toBe(
+      "/api/academy/tracks?provider=anthropic",
+    );
   });
 });

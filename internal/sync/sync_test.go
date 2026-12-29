@@ -52,8 +52,8 @@ func TestSyncedTablesMatchSchemaAndTopologicalFKOrder(t *testing.T) {
 	}
 	defer st.Close()
 
-	if len(SyncedTables) != 39 {
-		t.Fatalf("expected 39 SyncedTables, got %d", len(SyncedTables))
+	if len(SyncedTables) != 42 {
+		t.Fatalf("expected 42 SyncedTables, got %d", len(SyncedTables))
 	}
 	if IsSyncedTable("audit") {
 		t.Fatalf("machine-local audit table MUST NOT be in SyncedTables")
@@ -63,8 +63,8 @@ func TestSyncedTablesMatchSchemaAndTopologicalFKOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("AllTableNames: %v", err)
 	}
-	if len(allTables) != 40 {
-		t.Fatalf("expected 40 total SQLite tables, got %d", len(allTables))
+	if len(allTables) != 43 {
+		t.Fatalf("expected 43 total SQLite tables, got %d", len(allTables))
 	}
 
 	pos := make(map[string]int, len(SyncedTables))
@@ -496,7 +496,7 @@ func TestTwoStoreConvergenceAndLocalOnlyExclusion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunSync A -> Cloud failed: %v", err)
 	}
-	if !repA.RLSVerified || repA.TablesChecked != 39 {
+	if !repA.RLSVerified || repA.TablesChecked != 42 {
 		t.Fatalf("unexpected RLS report: %+v", repA)
 	}
 	if repA.SkippedLocalOnly == 0 {
@@ -1309,5 +1309,171 @@ func TestSyncConfigAndRedactedRunSyncErrors(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "pushOnly and pullOnly") {
 		t.Fatalf("expected clear PushOnly+PullOnly validation error, got %v", err)
+	}
+}
+
+func TestPhase2BTablesEffectiveClassRLSAndConvergence(t *testing.T) {
+	ctx := context.Background()
+	stA := openIsolatedStore(t)
+	stB := openIsolatedStore(t)
+
+	pShare, err := stA.CreateProject(ctx, "phase2b-shareable", store.ClassShareable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pLocal, err := stA.CreateProject(ctx, "phase2b-local", store.ClassLocalOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	blobShare, _, _ := stA.Blobs().Put([]byte("shareable prompt"))
+	vShare := store.HashBytes([]byte("p2b-v-share"))
+	_ = stA.PutPromptVersion(ctx, store.PromptVersion{ID: vShare, Kind: "file", ManifestBlob: blobShare})
+	_ = stA.AddProjectPrompt(ctx, pShare.ID, vShare)
+
+	vElevated := store.HashBytes([]byte("p2b-v-elevated"))
+	_ = stA.PutPromptVersion(ctx, store.PromptVersion{ID: vElevated, Kind: "file", ManifestBlob: blobShare})
+	_ = stA.AddProjectPrompt(ctx, pShare.ID, vElevated)
+	_ = stA.AddProjectPrompt(ctx, pLocal.ID, vElevated)
+
+	envID := store.HashBytes([]byte("p2b-env"))
+	_ = stA.PutEnvironment(ctx, store.Environment{
+		ID: envID, Runner: "claude-api", RunnerVersion: "1.0",
+		Mode: "controlled", AuthMode: "api_key", Model: "claude-sonnet-4-6", OS: "darwin",
+	})
+	runShareID, err := stA.CommitRunAtomic(ctx, store.RunBundle{
+		Run: store.Run{
+			RunKind: "tutorial", ProjectID: pShare.ID, VersionID: vShare,
+			EnvironmentID: envID, Status: "passed", ContextCaptureStatus: "full",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runLocalID, err := stA.CommitRunAtomic(ctx, store.RunBundle{
+		Run: store.Run{
+			RunKind: "tutorial", ProjectID: pLocal.ID, VersionID: vElevated,
+			EnvironmentID: envID, Status: "passed", ContextCaptureStatus: "full",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify EffectiveRowClass for all 3 Phase 2B tables.
+	cls, err := EffectiveRowClass(ctx, stA, "placement_sweeps", map[string]any{
+		"project_id": pShare.ID, "base_version_id": vShare,
+	})
+	if err != nil || cls != store.ClassShareable {
+		t.Fatalf("placement_sweeps shareable: got %s err=%v", cls, err)
+	}
+	cls, err = EffectiveRowClass(ctx, stA, "placement_sweeps", map[string]any{
+		"project_id": pShare.ID, "base_version_id": vElevated,
+	})
+	if err != nil || cls != store.ClassLocalOnly {
+		t.Fatalf("placement_sweeps elevated version should be local-only: got %s err=%v", cls, err)
+	}
+
+	cls, err = EffectiveRowClass(ctx, stA, "academy_progress", map[string]any{"run_id": nil})
+	if err != nil || cls != store.ClassShareable {
+		t.Fatalf("academy_progress null run_id should be shareable: got %s err=%v", cls, err)
+	}
+	cls, err = EffectiveRowClass(ctx, stA, "academy_progress", map[string]any{"run_id": runShareID})
+	if err != nil || cls != store.ClassShareable {
+		t.Fatalf("academy_progress shareable run_id: got %s err=%v", cls, err)
+	}
+	cls, err = EffectiveRowClass(ctx, stA, "academy_progress", map[string]any{"run_id": runLocalID})
+	if err != nil || cls != store.ClassLocalOnly {
+		t.Fatalf("academy_progress local-only run_id: got %s err=%v", cls, err)
+	}
+
+	cls, err = EffectiveRowClass(ctx, stA, "contribution_receipts", map[string]any{"data_class": "shareable"})
+	if err != nil || cls != store.ClassShareable {
+		t.Fatalf("contribution_receipts shareable: got %s err=%v", cls, err)
+	}
+	cls, err = EffectiveRowClass(ctx, stA, "contribution_receipts", map[string]any{"data_class": "redacted"})
+	if err != nil || cls != store.ClassRedacted {
+		t.Fatalf("contribution_receipts redacted: got %s err=%v", cls, err)
+	}
+	cls, err = EffectiveRowClass(ctx, stA, "contribution_receipts", map[string]any{"data_class": "local-only"})
+	if err == nil || cls != store.ClassLocalOnly {
+		t.Fatalf("contribution_receipts invalid class must fail closed to local-only, got %s err=%v", cls, err)
+	}
+
+	// Verify RLS refusal when any new Phase 2B table lacks RLS.
+	for _, tbl := range []string{"placement_sweeps", "academy_progress", "contribution_receipts"} {
+		remote := NewMemoryRemoteDB()
+		remote.SetTableRLS(tbl, false, false)
+		_, err := RunSync(ctx, SyncRequest{
+			Store:   stA,
+			Gate:    egress.NewGate(stA, nil, nil),
+			Remote:  remote,
+			Objects: NewMemoryObjectStore(),
+		})
+		if !errors.Is(err, ErrRLSDisabled) {
+			t.Fatalf("expected ErrRLSDisabled when %s lacks RLS, got %v", tbl, err)
+		}
+	}
+
+	// Seed shareable + local-only rows across the 3 new tables and verify A -> Cloud -> B convergence.
+	swShare, err := stA.AppendPlacementSweep(ctx, store.PlacementSweepRecord{
+		ProjectID: pShare.ID, BaseVersionID: vShare, FilePath: "PROMPT.md",
+		TargetBlockID: "b1", TargetRole: "constraint", ArmsJSON: `[]`, Status: "completed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	swLocal, err := stA.AppendPlacementSweep(ctx, store.PlacementSweepRecord{
+		ProjectID: pLocal.ID, BaseVersionID: vElevated, FilePath: "SECRET.md",
+		TargetBlockID: "b2", TargetRole: "constraint", ArmsJSON: `[]`, Status: "completed",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apShare, err := stA.AppendAcademyProgress(ctx, store.AcademyProgressRecord{
+		ProviderTrack: "common", ModuleID: "mod-1", StepID: "step-1",
+		EventKind: "completed", RunID: runShareID, Score: 1.0,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	apLocal, err := stA.AppendAcademyProgress(ctx, store.AcademyProgressRecord{
+		ProviderTrack: "anthropic", ModuleID: "mod-2", StepID: "step-1",
+		EventKind: "checked_pass", RunID: runLocalID, Score: 0.9,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rcptShare, err := stA.AppendContributionReceipt(ctx, store.ContributionReceiptRecord{
+		SourceKind: "placement_sweep", SourceID: swShare.ID, DataClass: store.ClassShareable,
+		PayloadSHA256: store.HashBytes([]byte("payload")), ConsentConfirmedAt: "2026-12-29T00:00:00Z",
+		Destination: "contribution", RemoteReceiptID: "rcpt-1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cloudDB := NewMemoryRemoteDB()
+	cloudObj := NewMemoryObjectStore()
+	if _, err := RunSync(ctx, SyncRequest{Store: stA, Gate: egress.NewGate(stA, nil, nil), Remote: cloudDB, Objects: cloudObj}); err != nil {
+		t.Fatalf("RunSync A: %v", err)
+	}
+	if _, err := RunSync(ctx, SyncRequest{Store: stB, Gate: egress.NewGate(stB, nil, nil), Remote: cloudDB, Objects: cloudObj}); err != nil {
+		t.Fatalf("RunSync B: %v", err)
+	}
+
+	if _, err := stB.GetPlacementSweep(ctx, swShare.ID); err != nil {
+		t.Fatalf("Store B missing shareable placement_sweep: %v", err)
+	}
+	if _, err := stB.GetPlacementSweep(ctx, swLocal.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("local-only placement_sweep leaked to Store B: err=%v", err)
+	}
+	apB, err := stB.ListAcademyProgress(ctx, "", "")
+	if err != nil || len(apB) != 1 || apB[0].ID != apShare.ID {
+		t.Fatalf("Store B academy_progress expected only [%s], got %+v err=%v (local %s must not sync)", apShare.ID, apB, err, apLocal.ID)
+	}
+	rcptsB, err := stB.ListContributionReceipts(ctx, 10)
+	if err != nil || len(rcptsB) != 1 || rcptsB[0].ID != rcptShare.ID {
+		t.Fatalf("Store B contribution_receipts expected [%s], got %+v err=%v", rcptShare.ID, rcptsB, err)
 	}
 }

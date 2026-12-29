@@ -239,6 +239,26 @@
       },
       "publisher": null,
       "signature": null
+    },
+    {
+      "id": "zoorompt.storage.gdrive",
+      "name": "Google Drive Encrypted Storage",
+      "version": "1.0.0",
+      "description": "Host-brokered Google Drive encrypted backup storage plugin (drive.file scope; local age encryption & Keychain OAuth stay strictly in the trusted Go host). · 호스트 암호화(age) 및 키체인 OAuth 브로커 기반 Google Drive 백업 플러그인",
+      "repoUrl": "https://github.com/0xmhha/zoorompt.git",
+      "commitSha": "0212c481519f7c2bb8fd4b9b5c7e77159d0db5cf",
+      "localPath": "examples/plugins/storage-gdrive",
+      "apiVersion": 1,
+      "extensionPoints": ["storage"],
+      "requestedPermissions": {
+        "network": { "allowed": false },
+        "files": { "read": [], "write": [] },
+        "llmCalls": { "allowed": false, "maxUsdPerCall": 0 },
+        "dataClasses": ["shareable"],
+        "events": []
+      },
+      "publisher": null,
+      "signature": null
     }
   ]
 }
