@@ -31,8 +31,11 @@ import {
 import {
   createInitialWorkspaceState,
   isUtilityNav,
+  navAutoOpensExplorer,
+  navSupportsExplorer,
   resolveInitialNav,
   workspaceReducer,
+  type NavDestination,
 } from "./workspaceReducer";
 import { BUILTIN_FALLBACK_THEME, DEFAULT_THEME_ID } from "../utils/themeEngine";
 
@@ -135,6 +138,7 @@ describe("Workspace State Machine, State-Aware Entry, Live WS & INF Primitives",
     expect(s.activeContextLedger).toBeNull();
     expect(s.inspectorOpen).toBe(false);
     expect(s.userPinnedExplorer).toBe(false);
+    expect(s.pinnedExplorerValue).toBe(false);
     expect(s.userPinnedInspector).toBe(false);
     expect(s.themes).toEqual([]);
     expect(s.activeThemeId).toBe(DEFAULT_THEME_ID);
@@ -559,14 +563,37 @@ describe("Workspace State Machine, State-Aware Entry, Live WS & INF Primitives",
     });
     expect(s.inspectorOpen).toBe(false);
 
-    // Pinning explorer & inspector OPEN keeps them open even on utility nav
+    // Pinning explorer & inspector OPEN: inspector pin persists, while explorer obeys Zero Double-Sidebar Non-Bleed (CS-UNIT-03)
     s = workspaceReducer(s, { type: "TOGGLE_EXPLORER" });
     s = workspaceReducer(s, { type: "TOGGLE_INSPECTOR" });
     expect(s.explorerOpen).toBe(true);
+    expect(s.pinnedExplorerValue).toBe(true);
     expect(s.inspectorOpen).toBe(true);
+
+    for (const utilNav of [
+      "tutorials",
+      "settings",
+      "plugins",
+      "publish",
+      "plugin_panel",
+    ] as const) {
+      s = workspaceReducer(s, { type: "SET_NAV", nav: utilNav });
+      expect(s.explorerOpen).toBe(false);
+      expect(s.inspectorOpen).toBe(true);
+    }
+
+    // TOGGLE_EXPLORER on tutorials is a strict no-op (never opens phantom sidebar)
     s = workspaceReducer(s, { type: "SET_NAV", nav: "tutorials" });
+    const onTutorialsBeforeToggle = s;
+    s = workspaceReducer(s, { type: "TOGGLE_EXPLORER" });
+    expect(s).toBe(onTutorialsBeforeToggle);
+    expect(s.explorerOpen).toBe(false);
+
+    // Returning to editor restores the pinned-open explorer state
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "editor" });
     expect(s.explorerOpen).toBe(true);
-    expect(s.inspectorOpen).toBe(true);
+    expect(s.userPinnedExplorer).toBe(true);
+    expect(s.pinnedExplorerValue).toBe(true);
 
     // Hydrating with 0 projects collapses explorer when unpinned
     let emptyState = createInitialWorkspaceState();
@@ -579,6 +606,146 @@ describe("Workspace State Machine, State-Aware Entry, Live WS & INF Primitives",
     });
     expect(emptyState.explorerOpen).toBe(false);
     expect(emptyState.inspectorOpen).toBe(false);
+  });
+
+  it("enforces Context-Aware Secondary Sidebar helpers & invariants (CS-UNIT-01..04)", () => {
+    const allNavs: NavDestination[] = [
+      "editor",
+      "playground",
+      "timeline",
+      "playbook",
+      "plugins",
+      "plugin_panel",
+      "publish",
+      "tutorials",
+      "settings",
+    ];
+    const explorerSupported: NavDestination[] = [
+      "editor",
+      "playground",
+      "timeline",
+      "playbook",
+    ];
+    const autoOpenNavs: NavDestination[] = ["editor", "playground", "timeline"];
+    const utilityNavs: NavDestination[] = [
+      "plugins",
+      "plugin_panel",
+      "publish",
+      "tutorials",
+      "settings",
+    ];
+
+    // CS-UNIT-01: navSupportsExplorer matches core workbench tabs & is exact complement of isUtilityNav
+    for (const nav of allNavs) {
+      const expectedSupport = explorerSupported.includes(nav);
+      expect(navSupportsExplorer(nav)).toBe(expectedSupport);
+      expect(isUtilityNav(nav)).toBe(!expectedSupport);
+    }
+
+    // CS-UNIT-02: navAutoOpensExplorer is true only for editor, playground, timeline (false for playbook & utilities)
+    for (const nav of allNavs) {
+      expect(navAutoOpensExplorer(nav)).toBe(autoOpenNavs.includes(nav));
+    }
+
+    // Hydrate project with 1 version -> starts on editor with explorer auto-open
+    let s = createInitialWorkspaceState();
+    s = workspaceReducer(s, {
+      type: "HYDRATE_PROJECT_CONTEXT",
+      projects: DEMO_PROJECTS,
+      activeProjectId: DEMO_PROJECTS[0].id,
+      versions: [DEMO_VERSIONS[0]],
+      experiments: [],
+    });
+    expect(s.nav).toBe("editor");
+    expect(s.explorerOpen).toBe(true);
+    expect(s.userPinnedExplorer).toBe(false);
+
+    // CS-UNIT-04: Playbook auto-collapses explorer on entry, toggles open on demand without mutating workspace pin, and re-collapses on return
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "playbook" });
+    expect(s.explorerOpen).toBe(false);
+    expect(s.userPinnedExplorer).toBe(false);
+
+    s = workspaceReducer(s, { type: "TOGGLE_EXPLORER" });
+    expect(s.explorerOpen).toBe(true);
+    expect(s.userPinnedExplorer).toBe(false);
+    expect(s.pinnedExplorerValue).toBe(false);
+
+    // Leaving playbook to editor and returning to playbook re-collapses cleanly
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "editor" });
+    expect(s.explorerOpen).toBe(true);
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "playbook" });
+    expect(s.explorerOpen).toBe(false);
+
+    // APPLY_LAYOUT_PRESET("default") on playbook keeps explorer collapsed (navAutoOpensExplorer === false)
+    s = workspaceReducer(s, { type: "TOGGLE_EXPLORER" });
+    expect(s.explorerOpen).toBe(true);
+    s = workspaceReducer(s, { type: "APPLY_LAYOUT_PRESET", preset: "default" });
+    expect(s.explorerOpen).toBe(false);
+
+    // CS-UNIT-03: Pin explorer OPEN in editor, then verify utility tabs & OPEN_PLUGIN_PANEL never bleed
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "editor" });
+    s = workspaceReducer(s, { type: "TOGGLE_EXPLORER" }); // pin closed
+    expect(s.explorerOpen).toBe(false);
+    expect(s.userPinnedExplorer).toBe(true);
+    expect(s.pinnedExplorerValue).toBe(false);
+
+    s = workspaceReducer(s, { type: "TOGGLE_EXPLORER" }); // pin open
+    expect(s.explorerOpen).toBe(true);
+    expect(s.userPinnedExplorer).toBe(true);
+    expect(s.pinnedExplorerValue).toBe(true);
+
+    // Playbook still auto-collapses even when workspace explorer is pinned open
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "playbook" });
+    expect(s.explorerOpen).toBe(false);
+    s = workspaceReducer(s, { type: "TOGGLE_EXPLORER" }); // open on playbook
+    expect(s.explorerOpen).toBe(true);
+    s = workspaceReducer(s, { type: "TOGGLE_EXPLORER" }); // close on playbook
+    expect(s.explorerOpen).toBe(false);
+    // Workspace pin remains intact (pinned open)
+    expect(s.userPinnedExplorer).toBe(true);
+    expect(s.pinnedExplorerValue).toBe(true);
+
+    // OPEN_PLUGIN_PANEL forces explorerOpen: false even when userPinnedExplorer: true & pinnedExplorerValue: true
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "editor" });
+    expect(s.explorerOpen).toBe(true);
+    s = workspaceReducer(s, {
+      type: "OPEN_PLUGIN_PANEL",
+      installId: "inst-plugin-1",
+    });
+    expect(s.nav).toBe("plugin_panel");
+    expect(s.explorerOpen).toBe(false);
+    expect(s.userPinnedExplorer).toBe(true);
+    expect(s.pinnedExplorerValue).toBe(true);
+
+    // TOGGLE_EXPLORER on every utility nav is a strict no-op; APPLY_LAYOUT_PRESET("default") keeps explorer closed
+    for (const utilNav of utilityNavs) {
+      s = workspaceReducer(s, { type: "SET_NAV", nav: utilNav });
+      expect(s.explorerOpen).toBe(false);
+      const before = s;
+      s = workspaceReducer(s, { type: "TOGGLE_EXPLORER" });
+      expect(s).toBe(before);
+      s = workspaceReducer(s, {
+        type: "APPLY_LAYOUT_PRESET",
+        preset: "default",
+      });
+      expect(s.explorerOpen).toBe(false);
+    }
+
+    // HYDRATE_PROJECT_CONTEXT while staying on a utility nav or playbook keeps explorerOpen: false
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "settings" });
+    s = workspaceReducer(s, {
+      type: "HYDRATE_PROJECT_CONTEXT",
+      projects: DEMO_PROJECTS,
+      activeProjectId: DEMO_PROJECTS[0].id,
+      versions: DEMO_VERSIONS,
+      experiments: DEMO_EXPERIMENTS,
+    });
+    expect(s.nav).toBe("settings");
+    expect(s.explorerOpen).toBe(false);
+
+    // Returning to playground restores pinned-open state
+    s = workspaceReducer(s, { type: "SET_NAV", nav: "playground" });
+    expect(s.explorerOpen).toBe(true);
   });
 });
 

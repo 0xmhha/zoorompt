@@ -42,6 +42,7 @@ export interface TopBarProps {
   themes?: ThemePackDTO[];
   activeThemeId?: string;
   offlineMode: boolean;
+  explorerSupported?: boolean;
   explorerOpen: boolean;
   inspectorOpen: boolean;
   onSelectProject: (projectId: string) => void;
@@ -179,6 +180,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   themes = [],
   activeThemeId = "builtin:archival-stone",
   offlineMode,
+  explorerSupported = true,
   explorerOpen,
   inspectorOpen,
   onSelectProject,
@@ -616,9 +618,16 @@ export const TopBar: React.FC<TopBarProps> = ({
         <button
           type="button"
           className="icon-btn"
+          data-testid="topbar-toggle-explorer"
+          disabled={!explorerSupported}
+          aria-disabled={!explorerSupported}
           onClick={onToggleExplorer}
-          aria-pressed={explorerOpen}
-          title="Toggle Secondary Explorer (⌘B)"
+          aria-pressed={explorerSupported && explorerOpen}
+          title={
+            explorerSupported
+              ? "사이드바 토글 (⌘B)"
+              : "현재 화면은 자체 레이아웃을 사용합니다"
+          }
         >
           <span className="mono type-micro">⌘B</span>
         </button>

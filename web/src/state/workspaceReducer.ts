@@ -94,6 +94,7 @@ export interface WorkspaceState {
   explorerOpen: boolean;
   inspectorOpen: boolean;
   userPinnedExplorer: boolean;
+  pinnedExplorerValue: boolean;
   userPinnedInspector: boolean;
   inspectorTab: InspectorTab;
   theme: ThemeMode;
@@ -166,6 +167,19 @@ export function computeKeylessOfflineMode(
   };
 }
 
+export function navSupportsExplorer(nav: NavDestination): boolean {
+  return (
+    nav === "editor" ||
+    nav === "playground" ||
+    nav === "timeline" ||
+    nav === "playbook"
+  );
+}
+
+export function navAutoOpensExplorer(nav: NavDestination): boolean {
+  return nav === "editor" || nav === "playground" || nav === "timeline";
+}
+
 export function isUtilityNav(nav: NavDestination): boolean {
   return (
     nav === "plugins" ||
@@ -224,6 +238,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     explorerOpen: true,
     inspectorOpen: false,
     userPinnedExplorer: false,
+    pinnedExplorerValue: false,
     userPinnedInspector: false,
     inspectorTab: "context",
     theme: "auto",
@@ -365,9 +380,13 @@ export function workspaceReducer(
         action.contextLedger !== undefined ? action.contextLedger : null;
       const nextDiagnostics = action.diagnostics ?? [];
       const nextUICards = action.uiCards ?? [];
-      const nextExplorerOpen = state.userPinnedExplorer
-        ? state.explorerOpen
-        : !isUtilityNav(nextNav) && action.projects.length > 0;
+      const nextExplorerOpen = !navSupportsExplorer(nextNav)
+        ? false
+        : !navAutoOpensExplorer(nextNav)
+          ? false
+          : state.userPinnedExplorer
+            ? state.pinnedExplorerValue
+            : action.projects.length > 0;
       const nextInspectorOpen = state.userPinnedInspector
         ? state.inspectorOpen
         : !isUtilityNav(nextNav) &&
@@ -594,9 +613,14 @@ export function workspaceReducer(
 
     case "SET_NAV": {
       const utility = isUtilityNav(action.nav);
-      const nextExplorerOpen = state.userPinnedExplorer
-        ? state.explorerOpen
-        : !utility && state.projects.length > 0;
+      const supportsExplorer = navSupportsExplorer(action.nav);
+      const nextExplorerOpen = !supportsExplorer
+        ? false
+        : action.nav === "playbook"
+          ? false
+          : state.userPinnedExplorer
+            ? state.pinnedExplorerValue
+            : state.projects.length > 0;
       const nextInspectorOpen = state.userPinnedInspector
         ? state.inspectorOpen
         : utility
@@ -624,7 +648,7 @@ export function workspaceReducer(
         nav: "plugin_panel",
         activePluginInstallId: action.installId,
         hasUserChosenNav: true,
-        explorerOpen: state.userPinnedExplorer ? state.explorerOpen : false,
+        explorerOpen: false,
         inspectorOpen: state.userPinnedInspector ? state.inspectorOpen : false,
       };
 
@@ -671,7 +695,8 @@ export function workspaceReducer(
             ...state,
             layoutPreset: "default",
             railCollapsed: true,
-            explorerOpen: true,
+            explorerOpen:
+              navSupportsExplorer(state.nav) && navAutoOpensExplorer(state.nav),
             inspectorOpen: true,
           };
       }
@@ -683,13 +708,23 @@ export function workspaceReducer(
     case "SET_RAIL_COLLAPSED":
       return { ...state, railCollapsed: action.collapsed };
 
-    case "TOGGLE_EXPLORER":
+    case "TOGGLE_EXPLORER": {
+      if (!navSupportsExplorer(state.nav)) {
+        return state;
+      }
+      const nextOpen = !state.explorerOpen;
       return {
         ...state,
-        explorerOpen: !state.explorerOpen,
-        userPinnedExplorer: true,
+        explorerOpen: nextOpen,
+        userPinnedExplorer: navAutoOpensExplorer(state.nav)
+          ? true
+          : state.userPinnedExplorer,
+        pinnedExplorerValue: navAutoOpensExplorer(state.nav)
+          ? nextOpen
+          : state.pinnedExplorerValue,
         layoutPreset: "default",
       };
+    }
 
     case "TOGGLE_INSPECTOR":
       return {

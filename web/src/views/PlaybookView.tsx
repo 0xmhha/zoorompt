@@ -22,6 +22,8 @@ export interface PlaybookViewProps {
   activeRunId: string | null;
   playbook: ProjectPlaybookDTO | null;
   loading?: boolean;
+  explorerOpen?: boolean;
+  onToggleExplorer?: () => void;
   onRefresh: () => Promise<void>;
   onAddNote: (input: {
     versionId?: string;
@@ -147,6 +149,8 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
   activeRunId,
   playbook,
   loading = false,
+  explorerOpen,
+  onToggleExplorer,
   onRefresh,
   onAddNote,
   onOpenVersion,
@@ -389,6 +393,17 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
         </div>
 
         <div className="stage-header-group">
+          {!explorerOpen && onToggleExplorer && (
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost playbook-sidebar-pill"
+              data-testid="playbook-open-sidebar-btn"
+              onClick={onToggleExplorer}
+              title="Playbook 근거 실험 및 변경 이력 사이드바 열기 (⌘B)"
+            >
+              <span>사이드바 자동 숨김 (⌘B로 이력 열기)</span>
+            </button>
+          )}
           {project && playbookMode === "playbook" && (
             <button
               type="button"
