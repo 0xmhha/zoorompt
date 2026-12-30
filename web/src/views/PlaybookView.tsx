@@ -9,9 +9,22 @@ import type {
   ProjectPlaybookDTO,
   VersionDTO,
 } from "../api/schemas";
-import { HelpTip } from "../components/HelpTip";
+import {
+  StatusBadge,
+  type StatusBadgeTone,
+  UnderlineTabs,
+  type UnderlineTabItem,
+} from "../components/atoms";
 import { IconPlaybook, IconSparkles } from "../components/Icons";
 import { RecommendationsPanel } from "../components/RecommendationsPanel";
+
+export type PlaybookMode = "playbook" | "recommendations" | "evidence";
+
+export type PlaybookEvidenceFilter =
+  | "all"
+  | "claims"
+  | "guides"
+  | "summaries";
 
 export interface PlaybookViewProps {
   client?: ZooromptClient;
@@ -38,31 +51,36 @@ export interface PlaybookViewProps {
   onOpenExperiment?: (experimentId: string) => void;
   onOpenCreateProject: () => void;
   onLoadSampleProject?: () => Promise<void>;
+  initialMode?: PlaybookMode;
+  defaultComposeOpen?: boolean;
+  initialEvidenceFilter?: PlaybookEvidenceFilter;
+  initialFilterCategory?: "all" | PlaybookNoteCategory;
+  initialSearchQuery?: string;
 }
 
 const CATEGORY_META: Record<
   PlaybookNoteCategory,
-  { label: string; shortLabel: string; badgeClass: string }
+  { label: string; shortLabel: string; tone: StatusBadgeTone }
 > = {
   insight: {
     label: "인사이트",
     shortLabel: "인사이트",
-    badgeClass: "",
+    tone: "info",
   },
   pitfall: {
     label: "실패 패턴/함정",
     shortLabel: "함정",
-    badgeClass: "fail",
+    tone: "fail",
   },
   rule: {
     label: "검증된 규칙",
     shortLabel: "규칙",
-    badgeClass: "pass",
+    tone: "pass",
   },
   todo: {
     label: "다음 개선 아이디어",
     shortLabel: "아이디어",
-    badgeClass: "warn",
+    tone: "warn",
   },
 };
 
@@ -73,30 +91,15 @@ const CATEGORY_ORDER: PlaybookNoteCategory[] = [
   "todo",
 ];
 
-function formatTimestamp(iso: string): string {
-  if (!iso) return "";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString("ko-KR", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+export function categoryToBadgeTone(
+  category: PlaybookNoteCategory,
+): StatusBadgeTone {
+  return CATEGORY_META[category].tone;
 }
 
-function formatPassRatePct(rate: number): string {
-  const clamped = Number.isFinite(rate) ? Math.max(0, Math.min(1, rate)) : 0;
-  return `${(clamped * 100).toFixed(1)}%`;
-}
-
-function isSafeHttpUrl(url: string): boolean {
-  const trimmed = url.trim();
-  return trimmed.startsWith("https://") || trimmed.startsWith("http://");
-}
-
-function claimStatusBadgeClass(status: ClaimDTO["status"]): string {
+export function claimStatusToBadgeTone(
+  status: ClaimDTO["status"],
+): StatusBadgeTone {
   switch (status) {
     case "verified":
       return "pass";
@@ -110,23 +113,47 @@ function claimStatusBadgeClass(status: ClaimDTO["status"]): string {
 function claimStatusLabel(status: ClaimDTO["status"]): string {
   switch (status) {
     case "verified":
-      return "verified · 검증됨";
+      return "검증됨";
     case "refuted":
-      return "refuted · 반박됨";
+      return "반박됨";
     default:
-      return "hypothesis · 가설";
+      return "가설";
   }
 }
 
-function guideLayerBadgeClass(layer: string): string {
+export function guideLayerToBadgeTone(layer: string): StatusBadgeTone {
   switch (layer.toLowerCase()) {
     case "model":
       return "pass";
     case "vendor":
       return "warn";
+    case "common":
+      return "info";
     default:
-      return "";
+      return "neutral";
   }
+}
+
+export function formatConciseTimestamp(iso: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const min = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${yyyy}.${mm}.${dd} ${hh}:${min}`;
+}
+
+function formatPassRatePct(rate: number): string {
+  const clamped = Number.isFinite(rate) ? Math.max(0, Math.min(1, rate)) : 0;
+  return `${(clamped * 100).toFixed(1)}%`;
+}
+
+function isSafeHttpUrl(url: string): boolean {
+  const trimmed = url.trim();
+  return trimmed.startsWith("https://") || trimmed.startsWith("http://");
 }
 
 function guideDisplayTitle(guide: GuideEntryDTO): string {
@@ -138,6 +165,46 @@ function guideDisplayTitle(guide: GuideEntryDTO): string {
     return firstLine.length > 140 ? `${firstLine.slice(0, 140)}…` : firstLine;
   }
   return `Guide ${guide.hash.slice(0, 8)}`;
+}
+
+export function parseNoteTags(tagsText: string): string[] {
+  return Array.from(
+    new Set(
+      tagsText
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean),
+    ),
+  );
+}
+
+export function filterPlaybookNotes(
+  notes: readonly PlaybookNoteDTO[],
+  filterCategory: "all" | PlaybookNoteCategory,
+  searchQuery: string,
+): PlaybookNoteDTO[] {
+  const q = searchQuery.trim().toLowerCase();
+  const sorted = [...notes].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  );
+  return sorted.filter((n: PlaybookNoteDTO) => {
+    if (filterCategory !== "all" && n.category !== filterCategory) {
+      return false;
+    }
+    if (!q) return true;
+    const meta = CATEGORY_META[n.category];
+    const haystack = [
+      n.title,
+      n.body,
+      n.category,
+      meta?.label ?? "",
+      meta?.shortLabel ?? "",
+      ...n.tags,
+    ]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(q);
+  });
 }
 
 export const PlaybookView: React.FC<PlaybookViewProps> = ({
@@ -157,10 +224,17 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
   onOpenExperiment,
   onOpenCreateProject,
   onLoadSampleProject,
+  initialMode = "playbook",
+  defaultComposeOpen = false,
+  initialEvidenceFilter = "all",
+  initialFilterCategory = "all",
+  initialSearchQuery = "",
 }) => {
-  const [playbookMode, setPlaybookMode] = useState<
-    "playbook" | "recommendations"
-  >("playbook");
+  const [playbookMode, setPlaybookMode] = useState<PlaybookMode>(initialMode);
+  const [composeOpen, setComposeOpen] = useState<boolean>(defaultComposeOpen);
+  const [evidenceFilter, setEvidenceFilter] =
+    useState<PlaybookEvidenceFilter>(initialEvidenceFilter);
+
   const [category, setCategory] = useState<PlaybookNoteCategory>("insight");
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
@@ -174,14 +248,37 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
 
   const [filterCategory, setFilterCategory] = useState<
     "all" | PlaybookNoteCategory
-  >("all");
-  const [searchQuery, setSearchQuery] = useState("");
+  >(initialFilterCategory);
+  const [searchQuery, setSearchQuery] = useState(initialSearchQuery);
 
   const notes = playbook?.notes ?? [];
   const claims = playbook?.claims ?? [];
   const guides = playbook?.guides ?? [];
   const versions = playbook?.versions ?? [];
   const experiments = playbook?.experiments ?? [];
+
+  const modeTabs: UnderlineTabItem[] = useMemo(
+    () => [
+      {
+        id: "playbook",
+        label: "노트 & 규칙",
+        badge: notes.length,
+        testId: "playbook-tab-knowledge",
+      },
+      {
+        id: "recommendations",
+        label: "AI 추천",
+        testId: "playbook-tab-recommendations",
+      },
+      {
+        id: "evidence",
+        label: "가이드 & 클레임",
+        badge: guides.length + claims.length,
+        testId: "playbook-tab-evidence",
+      },
+    ],
+    [notes.length, guides.length, claims.length],
+  );
 
   const versionLabelById = useMemo(() => {
     const map = new Map<string, string>();
@@ -218,28 +315,10 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
     return counts;
   }, [notes]);
 
-  const filteredNotes = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const sorted = [...notes].sort((a, b) =>
-      b.createdAt.localeCompare(a.createdAt),
-    );
-    return sorted.filter((n: PlaybookNoteDTO) => {
-      if (filterCategory !== "all" && n.category !== filterCategory) {
-        return false;
-      }
-      if (!q) return true;
-      const haystack = [
-        n.title,
-        n.body,
-        n.category,
-        CATEGORY_META[n.category]?.label ?? "",
-        ...n.tags,
-      ]
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(q);
-    });
-  }, [notes, filterCategory, searchQuery]);
+  const filteredNotes = useMemo(
+    () => filterPlaybookNotes(notes, filterCategory, searchQuery),
+    [notes, filterCategory, searchQuery],
+  );
 
   const activeVersionLabel =
     activeVersion?.lineage[0]?.label ||
@@ -265,7 +344,7 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
     if (activeRunId) {
       parts.push(`실행(${activeRunId.slice(0, 8)})`);
     }
-    return parts.join(" / ");
+    return parts.join(" · ");
   }, [
     activeVersion,
     activeVersionLabel,
@@ -292,14 +371,7 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
       return;
     }
 
-    const parsedTags = Array.from(
-      new Set(
-        tagsText
-          .split(",")
-          .map((t) => t.trim())
-          .filter(Boolean),
-      ),
-    );
+    const parsedTags = parseNoteTags(tagsText);
 
     setSubmitting(true);
     setSubmitError(null);
@@ -321,9 +393,8 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
       setTitle("");
       setBody("");
       setTagsText("");
-      setSubmitSuccess(
-        `플레이북에 "${trimmedTitle}" 기록을 Append-Only로 저장했습니다.`,
-      );
+      setComposeOpen(false);
+      setSubmitSuccess(`"${trimmedTitle}" 노트를 저장했습니다.`);
     } catch (err) {
       setSubmitError(
         err instanceof Error
@@ -360,35 +431,43 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
       }
     : undefined;
 
+  const isFiltered =
+    filterCategory !== "all" || searchQuery.trim().length > 0;
+
+  const showClaimsSection =
+    evidenceFilter === "all" || evidenceFilter === "claims";
+  const showGuidesSection =
+    evidenceFilter === "all" || evidenceFilter === "guides";
+  const showSummariesSection =
+    evidenceFilter === "all" || evidenceFilter === "summaries";
+
   return (
     <div
       className="main-stage"
       data-testid={
-        !project && playbookMode === "playbook"
+        !project && playbookMode !== "recommendations"
           ? "playbook-empty-state"
           : "playbook-view"
       }
     >
       {/* Header */}
       <div className="stage-header">
-        <div className="stage-header-group">
-          <IconPlaybook size={18} />
-          <h2 className="type-heading">Prompt Knowledge Playbook</h2>
-          <HelpTip
-            title="Prompt Knowledge Playbook (Append-Only)"
-            body="프롬프트를 수정·실행·비교하면서 얻은 인사이트, 실패 패턴, 검증된 규칙, 실험 기반 Claim, 적용된 공식 가이드, 그리고 v1→v2→v3 버전 승률 계보를 한곳에 누적 기록합니다."
-            impact="모든 기록은 기존 데이터를 덮어쓰지 않고 추가 전용(Append-Only)으로 저장되므로, 이전 반복의 시행착오와 근거를 언제든 다시 참조할 수 있습니다."
-            align="left"
-          />
+        <div className="stage-header-group minw-0">
+          <span className="zone-header-badge" data-zone="playbook">
+            <IconPlaybook size={14} />
+            <span>Playbook</span>
+          </span>
+          <h2 className="type-heading">
+            {project ? project.name : "Prompt Knowledge Playbook"}
+          </h2>
           {project ? (
-            <span className="badge-mono">
-              {project.name} · 노트 {notes.length} · Claim {claims.length} · 버전{" "}
-              {versions.length} · 실험 {experiments.length}
-            </span>
+            <StatusBadge tone="neutral" mono>
+              {`노트 ${notes.length} · 클레임 ${claims.length} · 실험 ${experiments.length}`}
+            </StatusBadge>
           ) : (
-            <span className="badge-mono">
-              오프라인 추천 패턴 라이브러리 즉시 사용 가능
-            </span>
+            <StatusBadge tone="pass" mono>
+              오프라인 패턴 즉시 사용
+            </StatusBadge>
           )}
         </div>
 
@@ -401,13 +480,14 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
               onClick={onToggleExplorer}
               title="Playbook 근거 실험 및 변경 이력 사이드바 열기 (⌘B)"
             >
-              <span>사이드바 자동 숨김 (⌘B로 이력 열기)</span>
+              <span>사이드바 자동 숨김 (⌘B)</span>
             </button>
           )}
-          {project && playbookMode === "playbook" && (
+          {project && playbookMode !== "recommendations" && (
             <button
               type="button"
               className="btn btn-sm"
+              data-testid="playbook-refresh-btn"
               disabled={refreshing || loading}
               onClick={() => void handleRefresh()}
             >
@@ -419,39 +499,22 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
         </div>
       </div>
 
-      {/* Mode Switcher: Knowledge Playbook vs Signed Economical Prompt Recommendations (F-55) */}
+      {/* Rose UnderlineTabs Mode Switcher */}
       <div
-        className="playbook-mode-tabs"
-        role="tablist"
-        aria-label="Playbook 모드 전환"
+        className="settings-tabs"
+        data-zone="playbook"
         data-testid="playbook-mode-tabs"
       >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={playbookMode === "playbook"}
-          className={`filter-chip${playbookMode === "playbook" ? " active" : ""}`}
-          onClick={() => setPlaybookMode("playbook")}
-          data-testid="playbook-tab-knowledge"
-        >
-          <IconPlaybook size={14} />
-          <span>지식 플레이북 (Playbook)</span>
-          {project && <span className="badge-mono">{notes.length}</span>}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={playbookMode === "recommendations"}
-          className={`filter-chip${playbookMode === "recommendations" ? " active" : ""}`}
-          onClick={() => setPlaybookMode("recommendations")}
-          data-testid="playbook-tab-recommendations"
-        >
-          <IconSparkles size={14} />
-          <span>경제적 프롬프트 추천 (Verified Patterns)</span>
-          <span className="badge-mono pass">Ed25519 · 12 패턴</span>
-        </button>
+        <UnderlineTabs
+          tabs={modeTabs}
+          activeId={playbookMode}
+          onSelect={(id) => setPlaybookMode(id as PlaybookMode)}
+          accent="rose"
+          ariaLabel="Playbook 모드 전환"
+        />
       </div>
 
+      {/* Tab 2: AI Recommendations (available with or without active project) */}
       {playbookMode === "recommendations" ? (
         <div className="stage-scroll stack-md">
           <RecommendationsPanel
@@ -463,6 +526,7 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
           />
         </div>
       ) : !project ? (
+        /* Empty Project State */
         <div className="stage-scroll">
           <div className="empty-state-box">
             <div className="row-inline">
@@ -470,10 +534,8 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
               <h2 className="type-title">Prompt Knowledge Playbook</h2>
             </div>
             <p className="prose">
-              프롬프트와 스킬을 반복 개선하며 발견한 인사이트, 실패 패턴(함정),
-              A/B 실험으로 검증된 규칙과 승률 기록을 프로젝트별로 Append-Only로
-              축적하는 지식 허브입니다. 먼저 프로젝트를 만들거나 샘플 스킬을
-              불러와 시작해 보세요.
+              프롬프트와 스킬을 반복 개선하며 얻은 규칙, 실패 패턴, 실험 검증
+              클레임과 계층형 가이드를 프로젝트별로 누적 관리합니다.
             </p>
             <div className="row-inline">
               <button
@@ -497,7 +559,7 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
                 >
                   <span>
                     {sampleBusy
-                      ? "샘플 프로젝트 생성 중..."
+                      ? "샘플 생성 중..."
                       : "샘플 스킬로 바로 체험하기"}
                   </span>
                 </button>
@@ -508,182 +570,214 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
                 onClick={() => setPlaybookMode("recommendations")}
               >
                 <IconSparkles size={14} />
-                <span>오프라인 경제적 프롬프트 추천 보기</span>
+                <span>AI 추천 패턴 보기</span>
               </button>
             </div>
           </div>
         </div>
-      ) : (
+      ) : playbookMode === "playbook" ? (
+        /* Tab 1: 노트 & 규칙 (1-line toolbar + collapsible composer + 2-column card grid) */
         <div className="stage-scroll stack-md">
-        {/* Quick Capture Card */}
-        <section
-          className="ui-card stack-sm playbook-capture-card"
-          aria-label="새 인사이트 및 배운 규칙 기록"
-        >
-          <div className="row-between">
-            <div className="row-inline">
-              <h3 className="type-heading">새 인사이트 / 배운 규칙 기록</h3>
-              <HelpTip
-                title="지식 노트 카테고리"
-                body="인사이트(관찰된 패턴), 실패 패턴/함정(피해야 할 지시), 검증된 규칙(실험으로 확인된 원칙), 다음 개선 아이디어(백로그)로 분류해 저장합니다."
-                impact="버전·실험·실행 ID를 연결해 두면 나중에 클릭 한 번으로 해당 버전이나 타임라인으로 이동해 근거를 확인할 수 있습니다."
-                align="left"
-              />
-            </div>
-            <span className="type-micro mono muted">Append-Only JSONL</span>
-          </div>
-
-          <form
-            className="stack-sm"
-            onSubmit={(e) => void handleSubmitNote(e)}
+          {/* Crisp 1-Line Search + Category Select + New Note CTA Toolbar */}
+          <div
+            className="row-between minw-0"
+            data-testid="playbook-notes-toolbar"
           >
-            {/* Category Selector Pills */}
-            <div
-              className="filter-group"
-              role="radiogroup"
-              aria-label="노트 카테고리 선택"
-            >
-              {CATEGORY_ORDER.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  role="radio"
-                  aria-checked={category === cat}
-                  className={`filter-chip playbook-category-pill${
-                    category === cat ? " active" : ""
-                  }`}
-                  onClick={() => setCategory(cat)}
-                >
-                  {CATEGORY_META[cat].label}
-                </button>
-              ))}
-            </div>
-
             <input
-              type="text"
-              className="input-control"
-              aria-label="노트 제목"
-              placeholder="제목 (예: 출력 JSON 스키마와 예시를 함께 명시하면 파싱 실패가 0건으로 감소)"
-              value={title}
+              type="search"
+              className="input-control minw-0"
+              aria-label="플레이북 노트 검색"
+              data-testid="playbook-search-input"
+              placeholder="노트 제목·본문·태그 검색..."
+              value={searchQuery}
               onChange={(e) => {
-                setTitle(e.target.value);
-                if (submitError) setSubmitError(null);
+                setSearchQuery(e.target.value);
+                if (submitSuccess) setSubmitSuccess(null);
               }}
             />
 
-            <textarea
-              className="textarea-control"
-              aria-label="노트 본문"
-              placeholder="무엇을 시도했고 어떤 실행/A-B 실험 결과가 나왔는지, 다음에 재사용할 규칙이나 주의점을 구체적으로 기록하세요..."
-              value={body}
-              onChange={(e) => {
-                setBody(e.target.value);
-                if (submitError) setSubmitError(null);
-              }}
-            />
+            <select
+              className="select-control"
+              aria-label="카테고리 필터"
+              data-testid="playbook-category-filter"
+              value={filterCategory}
+              onChange={(e) =>
+                setFilterCategory(
+                  e.target.value as "all" | PlaybookNoteCategory,
+                )
+              }
+            >
+              <option value="all">{`전체 (${notes.length})`}</option>
+              {CATEGORY_ORDER.map((cat) => (
+                <option key={cat} value={cat}>
+                  {`${CATEGORY_META[cat].shortLabel} (${categoryCounts[cat]})`}
+                </option>
+              ))}
+            </select>
 
-            <div className="row-between">
-              <input
-                type="text"
-                className="input-control mono"
-                aria-label="태그 (쉼표로 구분)"
-                placeholder="태그 (쉼표 구분: json, tool-use, claude-sonnet)"
-                value={tagsText}
-                onChange={(e) => setTagsText(e.target.value)}
-              />
-            </div>
-
-            {hasActiveContext && (
-              <label className="row-inline type-micro">
-                <input
-                  type="checkbox"
-                  checked={linkCurrentContext}
-                  onChange={(e) => setLinkCurrentContext(e.target.checked)}
-                />
-                <span>
-                  현재 {contextLinkSummary}에 연결
-                </span>
-              </label>
-            )}
-
-            {submitError && (
-              <div className="banner-notice fail">{submitError}</div>
-            )}
-            {submitSuccess && (
-              <div className="banner-notice pass">{submitSuccess}</div>
-            )}
-
-            <div className="row-between">
-              <span className="type-micro muted">
-                저장된 노트는 수정/삭제되지 않고 시간순 이력으로 누적됩니다.
-              </span>
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={submitting || !title.trim() || !body.trim()}
-              >
-                <span>
-                  {submitting
-                    ? "저장 중..."
-                    : "플레이북에 저장 (Append-Only)"}
-                </span>
-              </button>
-            </div>
-          </form>
-        </section>
-
-        {/* Filterable Knowledge Feed */}
-        <section className="stack-sm" aria-label="축적된 지식 피드">
-          <div className="row-between">
-            <h3 className="type-heading">
-              축적된 지식 피드 ({filteredNotes.length}/{notes.length})
-            </h3>
-            {searchQuery && (
+            {isFiltered && (
               <button
                 type="button"
                 className="btn btn-sm btn-ghost"
-                onClick={() => setSearchQuery("")}
+                data-testid="playbook-reset-filter-btn"
+                onClick={() => {
+                  setFilterCategory("all");
+                  setSearchQuery("");
+                }}
               >
-                <span>검색 초기화</span>
+                <span>초기화</span>
               </button>
             )}
+
+            <button
+              type="button"
+              className={`btn${composeOpen ? "" : " btn-primary"}`}
+              data-testid="playbook-toggle-compose-btn"
+              aria-expanded={composeOpen}
+              onClick={() => {
+                setComposeOpen((prev) => !prev);
+                setSubmitError(null);
+                setSubmitSuccess(null);
+              }}
+            >
+              <span>{composeOpen ? "작성 닫기" : "+ 새 노트 기록"}</span>
+            </button>
           </div>
 
-          <div className="row-between">
-            <div className="filter-group" role="tablist" aria-label="카테고리 필터">
-              <button
-                type="button"
-                role="tab"
-                aria-selected={filterCategory === "all"}
-                className={`filter-chip${filterCategory === "all" ? " active" : ""}`}
-                onClick={() => setFilterCategory("all")}
-              >
-                전체 ({notes.length})
-              </button>
-              {CATEGORY_ORDER.map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  role="tab"
-                  aria-selected={filterCategory === cat}
-                  className={`filter-chip${filterCategory === cat ? " active" : ""}`}
-                  onClick={() => setFilterCategory(cat)}
-                >
-                  {CATEGORY_META[cat].label} ({categoryCounts[cat]})
-                </button>
-              ))}
+          {submitSuccess && (
+            <div
+              className="banner-notice pass"
+              data-testid="playbook-submit-success"
+            >
+              {submitSuccess}
             </div>
+          )}
 
-            <input
-              type="search"
-              className="input-control select-compact"
-              aria-label="플레이북 노트 검색"
-              placeholder="제목, 본문, 태그 검색..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-          </div>
+          {/* Collapsible Note Composer Drawer */}
+          {composeOpen && (
+            <section
+              className="playbook-compose-drawer"
+              aria-label="새 노트 기록"
+              data-testid="playbook-compose-drawer"
+            >
+              <div className="row-between">
+                <strong className="type-heading">새 노트 기록</strong>
+                <StatusBadge tone="neutral" mono>
+                  Append-Only
+                </StatusBadge>
+              </div>
 
+              <form
+                className="stack-sm"
+                onSubmit={(e) => void handleSubmitNote(e)}
+              >
+                <div
+                  className="filter-group"
+                  role="radiogroup"
+                  aria-label="노트 카테고리 선택"
+                >
+                  {CATEGORY_ORDER.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      role="radio"
+                      aria-checked={category === cat}
+                      className={`filter-chip${category === cat ? " active" : ""}`}
+                      data-testid={`playbook-compose-cat-${cat}`}
+                      onClick={() => setCategory(cat)}
+                    >
+                      {CATEGORY_META[cat].label}
+                    </button>
+                  ))}
+                </div>
+
+                <input
+                  type="text"
+                  className="input-control"
+                  aria-label="노트 제목"
+                  data-testid="playbook-compose-title"
+                  placeholder="제목 (예: JSON 스키마와 예시를 함께 명시하면 파싱 실패가 제거됨)"
+                  value={title}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    if (submitError) setSubmitError(null);
+                  }}
+                />
+
+                <textarea
+                  className="textarea-control"
+                  aria-label="노트 본문"
+                  data-testid="playbook-compose-body"
+                  placeholder="관찰한 패턴, 실험 근거, 재사용할 규칙이나 주의점을 간결하게 기록하세요..."
+                  value={body}
+                  onChange={(e) => {
+                    setBody(e.target.value);
+                    if (submitError) setSubmitError(null);
+                  }}
+                />
+
+                <input
+                  type="text"
+                  className="input-control mono"
+                  aria-label="태그 (쉼표로 구분)"
+                  data-testid="playbook-compose-tags"
+                  placeholder="태그 (쉼표 구분: json, schema, sonnet)"
+                  value={tagsText}
+                  onChange={(e) => setTagsText(e.target.value)}
+                />
+
+                {hasActiveContext && (
+                  <label className="row-inline type-micro">
+                    <input
+                      type="checkbox"
+                      data-testid="playbook-compose-link-context"
+                      checked={linkCurrentContext}
+                      onChange={(e) => setLinkCurrentContext(e.target.checked)}
+                    />
+                    <span>{`현재 컨텍스트 연결 (${contextLinkSummary})`}</span>
+                  </label>
+                )}
+
+                {submitError && (
+                  <div
+                    className="banner-notice fail"
+                    data-testid="playbook-submit-error"
+                  >
+                    {submitError}
+                  </div>
+                )}
+
+                <div className="row-between">
+                  <span className="type-micro muted">
+                    시간순 추가 전용으로 기록됩니다.
+                  </span>
+                  <div className="row-inline">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      data-testid="playbook-cancel-compose-btn"
+                      onClick={() => {
+                        setComposeOpen(false);
+                        setSubmitError(null);
+                      }}
+                    >
+                      <span>취소</span>
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn btn-sm btn-primary"
+                      data-testid="playbook-submit-note-btn"
+                      disabled={submitting || !title.trim() || !body.trim()}
+                    >
+                      <span>{submitting ? "저장 중..." : "노트 저장"}</span>
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </section>
+          )}
+
+          {/* Breathable 2-Column Notes Grid */}
           {loading && !playbook ? (
             <div className="skeleton-stack" aria-busy="true">
               <div className="skeleton-bar skeleton-bar-short" />
@@ -694,26 +788,38 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
             <div className="empty-state-box">
               <p className="prose muted">
                 {notes.length === 0
-                  ? "아직 기록된 플레이북 노트가 없습니다. 위 카드에서 첫 인사이트나 배운 규칙을 저장하거나, Playground 실행 결과에서 바로 노트를 축적해 보세요."
-                  : "선택한 카테고리 또는 검색어와 일치하는 노트가 없습니다."}
+                  ? "아직 기록된 노트가 없습니다. '+ 새 노트 기록' 버튼으로 첫 규칙이나 인사이트를 추가해 보세요."
+                  : "선택한 필터 또는 검색어와 일치하는 노트가 없습니다."}
               </p>
-              {(filterCategory !== "all" || searchQuery) && (
+              {notes.length === 0 ? (
                 <div>
                   <button
                     type="button"
-                    className="btn btn-sm"
-                    onClick={() => {
-                      setFilterCategory("all");
-                      setSearchQuery("");
-                    }}
+                    className="btn btn-sm btn-primary"
+                    onClick={() => setComposeOpen(true)}
                   >
-                    <span>필터 모두 해제</span>
+                    <span>+ 첫 노트 기록하기</span>
                   </button>
                 </div>
+              ) : (
+                isFiltered && (
+                  <div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => {
+                        setFilterCategory("all");
+                        setSearchQuery("");
+                      }}
+                    >
+                      <span>필터 초기화</span>
+                    </button>
+                  </div>
+                )
               )}
             </div>
           ) : (
-            <div className="stack-sm">
+            <div className="playbook-v2-grid" data-testid="playbook-notes-grid">
               {filteredNotes.map((note) => {
                 const meta = CATEGORY_META[note.category];
                 const verLabel = note.versionId
@@ -728,19 +834,18 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
                 return (
                   <article
                     key={note.id}
-                    className="ui-card stack-sm playbook-note-card"
+                    className="playbook-note-card"
+                    data-testid={`playbook-note-card-${note.id}`}
                   >
                     <div className="row-between">
-                      <div className="row-inline">
-                        <span
-                          className={`badge-mono${meta.badgeClass ? ` ${meta.badgeClass}` : ""}`}
-                        >
-                          {meta.label}
-                        </span>
+                      <div className="row-inline minw-0">
+                        <StatusBadge tone={meta.tone} dot>
+                          {meta.shortLabel}
+                        </StatusBadge>
                         <strong>{note.title}</strong>
                       </div>
                       <span className="type-micro mono muted">
-                        {formatTimestamp(note.createdAt)}
+                        {formatConciseTimestamp(note.createdAt)}
                       </span>
                     </div>
 
@@ -760,7 +865,7 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
                               title={`#${tag} 태그로 필터링`}
                               onClick={() => setSearchQuery(tag)}
                             >
-                              #{tag}
+                              {`#${tag}`}
                             </button>
                           ))}
                         </div>
@@ -770,43 +875,42 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
                             (onOpenVersion ? (
                               <button
                                 type="button"
-                                className="btn btn-sm btn-ghost mono"
+                                className="filter-chip mono"
+                                data-testid={`playbook-note-version-${note.id}`}
+                                title={`버전 ${verLabel} (${note.versionId.slice(0, 8)}) 열기`}
                                 onClick={() => onOpenVersion(note.versionId!)}
                               >
-                                <span>
-                                  버전: {verLabel} ({note.versionId.slice(0, 8)})
-                                </span>
+                                {`↗ ${verLabel}`}
                               </button>
                             ) : (
-                              <span className="badge-mono">
-                                버전: {verLabel}
-                              </span>
+                              <StatusBadge tone="neutral" mono>
+                                {verLabel}
+                              </StatusBadge>
                             ))}
 
                           {note.experimentId &&
                             (onOpenExperiment ? (
                               <button
                                 type="button"
-                                className="btn btn-sm btn-ghost mono"
+                                className="filter-chip mono"
+                                data-testid={`playbook-note-experiment-${note.id}`}
+                                title={`실험 ${expLabel} (${note.experimentId.slice(0, 8)}) 타임라인 열기`}
                                 onClick={() =>
                                   onOpenExperiment(note.experimentId!)
                                 }
                               >
-                                <span>
-                                  실험: {expLabel} (
-                                  {note.experimentId.slice(0, 8)})
-                                </span>
+                                {`⚡ ${expLabel}`}
                               </button>
                             ) : (
-                              <span className="badge-mono">
-                                실험: {expLabel}
-                              </span>
+                              <StatusBadge tone="neutral" mono>
+                                {expLabel}
+                              </StatusBadge>
                             ))}
 
                           {note.runId && (
-                            <span className="badge-mono">
-                              run {note.runId.slice(0, 8)}
-                            </span>
+                            <StatusBadge tone="neutral" mono>
+                              {`run:${note.runId.slice(0, 6)}`}
+                            </StatusBadge>
                           )}
                         </div>
                       </div>
@@ -816,284 +920,326 @@ export const PlaybookView: React.FC<PlaybookViewProps> = ({
               })}
             </div>
           )}
-        </section>
-
-        {/* Two-Column Bottom Evidence Grid */}
-        <div className="split-2 playbook-evidence-grid">
-          {/* Left: Prompt Evolution Ledger (v1 -> v2 -> v3) & A/B Win Rates */}
-          <div className="stack-md">
-            <section className="ui-card stack-sm playbook-card">
-              <div className="row-between">
-                <div className="row-inline">
-                  <h3 className="type-heading">
-                    Prompt Evolution Ledger ({versions.length})
-                  </h3>
-                  <HelpTip
-                    title="프롬프트 진화 계보 (v1 → v2 → v3)"
-                    body="각 버전이 어떤 부모 버전에서 어떤 방식(직접 수정, AI 제안, 린터 픽스, 가져오기)으로 파생되었는지 계보를 보여줍니다."
-                    impact="버전 항목을 클릭하면 해당 버전의 파일 내용을 에디터에서 바로 열어볼 수 있습니다."
-                    align="left"
-                  />
-                </div>
-                <span className="type-micro mono muted">v1 → v2 → v3</span>
-              </div>
-
-              {versions.length === 0 ? (
-                <p className="prose muted">
-                  아직 저장된 버전이 없습니다. Editor에서 첫 프롬프트를 저장해
-                  보세요.
-                </p>
-              ) : (
-                <div className="stack-sm">
-                  {versions.map((ver, idx) => {
-                    const parentLabel = ver.parentVersionId
-                      ? versionLabelById.get(ver.parentVersionId) ??
-                        ver.parentVersionId.slice(0, 8)
-                      : null;
-                    const isCurrent = activeVersion?.id === ver.id;
-                    return (
-                      <div key={ver.id} className="hairline-row stack-sm">
-                        <div className="row-between">
-                          <div className="row-inline">
-                            <span className="badge-mono">v{idx + 1}</span>
-                            <strong>{ver.label}</strong>
-                            <span className="badge-mono">{ver.originKind}</span>
-                            {isCurrent && (
-                              <span className="badge-mono pass">현재</span>
-                            )}
-                          </div>
-                          {onOpenVersion && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => onOpenVersion(ver.id)}
-                            >
-                              <span>열기</span>
-                            </button>
-                          )}
-                        </div>
-                        <div className="row-between type-micro mono muted">
-                          <span>
-                            {parentLabel
-                              ? `${parentLabel} → ${ver.label}`
-                              : "root version"}{" "}
-                            · {ver.id.slice(0, 8)}
-                          </span>
-                          <span>{formatTimestamp(ver.createdAt)}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            <section className="ui-card stack-sm playbook-card">
-              <div className="row-between">
-                <div className="row-inline">
-                  <h3 className="type-heading">
-                    A/B 실험 승률 기록 ({experiments.length})
-                  </h3>
-                  <HelpTip
-                    title="A/B 실험 승률 델타"
-                    body="각 실험에서 Arm A(기준 버전) 대비 Arm B(개선 버전)의 통과율과 실행 횟수, 그리고 변화폭(%p)을 요약합니다."
-                    impact="실험을 클릭하면 타임라인과 동기화 Diff 화면으로 이동해 정확히 어느 스텝에서 결과가 갈렸는지 분석할 수 있습니다."
-                    align="left"
-                  />
-                </div>
-              </div>
-
-              {experiments.length === 0 ? (
-                <p className="prose muted">
-                  아직 A/B 비교 실험이 없습니다. 버전이 2개 이상이면
-                  Playground의 1-Click v1 vs v2 비교를 실행해 보세요.
-                </p>
-              ) : (
-                <div className="stack-sm">
-                  {experiments.map((exp) => {
-                    const labelA =
-                      versionLabelById.get(exp.aVersionId) ??
-                      exp.aVersionId.slice(0, 8);
-                    const labelB =
-                      versionLabelById.get(exp.bVersionId) ??
-                      exp.bVersionId.slice(0, 8);
-                    const deltaPct = (exp.armBPassRate - exp.armAPassRate) * 100;
-                    const deltaClass =
-                      deltaPct > 0.05
-                        ? "pass"
-                        : deltaPct < -0.05
-                          ? "fail"
-                          : "";
-                    const deltaFormatted = `${deltaPct >= 0 ? "+" : ""}${deltaPct.toFixed(1)}%p`;
-
-                    return (
-                      <div key={exp.id} className="hairline-row stack-sm">
-                        <div className="row-between">
-                          <div className="row-inline">
-                            <strong>{exp.name}</strong>
-                            <span className="badge-mono">{exp.status}</span>
-                          </div>
-                          {onOpenExperiment && (
-                            <button
-                              type="button"
-                              className="btn btn-sm"
-                              onClick={() => onOpenExperiment(exp.id)}
-                            >
-                              <span>타임라인 보기</span>
-                            </button>
-                          )}
-                        </div>
-
-                        <div className="row-between type-micro mono">
-                          <span>
-                            A ({labelA}):{" "}
-                            <strong>{formatPassRatePct(exp.armAPassRate)}</strong>{" "}
-                            ({exp.armARuns} runs) vs B ({labelB}):{" "}
-                            <strong>{formatPassRatePct(exp.armBPassRate)}</strong>{" "}
-                            ({exp.armBRuns} runs)
-                          </span>
-                          <span
-                            className={`badge-mono${deltaClass ? ` ${deltaClass}` : ""}`}
-                          >
-                            Δ {deltaFormatted}
-                          </span>
-                        </div>
-
-                        <div className="row-between type-micro mono muted">
-                          <span>
-                            {exp.runner}/{exp.model}
-                          </span>
-                          <span>{formatTimestamp(exp.createdAt)}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+        </div>
+      ) : (
+        /* Tab 3: 가이드 & 클레임 (Compact Sub-Filter + Breathable Cards) */
+        <div className="stage-scroll stack-md">
+          {/* Compact Sub-Filter Bar */}
+          <div
+            className="row-between"
+            data-testid="playbook-evidence-subfilter"
+          >
+            <div
+              className="filter-group"
+              role="tablist"
+              aria-label="가이드 및 클레임 필터"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={evidenceFilter === "all"}
+                className={`filter-chip${evidenceFilter === "all" ? " active" : ""}`}
+                data-testid="playbook-evidence-filter-all"
+                onClick={() => setEvidenceFilter("all")}
+              >
+                {`전체 (${claims.length + guides.length + versions.length + experiments.length})`}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={evidenceFilter === "claims"}
+                className={`filter-chip${evidenceFilter === "claims" ? " active" : ""}`}
+                data-testid="playbook-evidence-filter-claims"
+                onClick={() => setEvidenceFilter("claims")}
+              >
+                {`클레임 (${claims.length})`}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={evidenceFilter === "guides"}
+                className={`filter-chip${evidenceFilter === "guides" ? " active" : ""}`}
+                data-testid="playbook-evidence-filter-guides"
+                onClick={() => setEvidenceFilter("guides")}
+              >
+                {`가이드 (${guides.length})`}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={evidenceFilter === "summaries"}
+                className={`filter-chip${evidenceFilter === "summaries" ? " active" : ""}`}
+                data-testid="playbook-evidence-filter-summaries"
+                onClick={() => setEvidenceFilter("summaries")}
+              >
+                {`버전·실험 요약 (${versions.length + experiments.length})`}
+              </button>
+            </div>
           </div>
 
-          {/* Right: Experiment-Verified Claims & Active Layered Guides */}
-          <div className="stack-md">
-            <section className="ui-card stack-sm playbook-card">
-              <div className="row-between">
-                <div className="row-inline">
-                  <h3 className="type-heading">
-                    Experiment-Verified Claims ({claims.length})
-                  </h3>
-                  <HelpTip
-                    title="실험 검증 Claim"
-                    body="A/B 실험 분석에서 도출된 가설(hypothesis)이 후속 실험으로 검증(verified)되거나 반박(refuted)된 상태를 추적합니다."
-                    impact="검증된 Claim은 단순 감이 아니라 실제 재현 데이터에 기반한 프롬프트 작성 규칙으로 축적됩니다."
-                    align="right"
-                  />
-                </div>
+          {/* 1. Experiment-Verified Claims */}
+          {showClaimsSection && (
+            <section
+              className="stack-sm"
+              aria-label="실험 검증 클레임"
+              data-testid="playbook-claims-section"
+            >
+              <div className="row-inline">
+                <h3 className="type-heading">실험 검증 클레임</h3>
+                <StatusBadge tone="neutral" mono>
+                  {claims.length}
+                </StatusBadge>
               </div>
 
               {claims.length === 0 ? (
-                <p className="prose muted">
-                  아직 도출된 Claim이 없습니다. A/B 실험 완료 후 우측
-                  Inspector의 Claims 탭에서 분석을 실행하면 이곳에 자동
-                  집계됩니다.
-                </p>
+                <div className="empty-state-box">
+                  <p className="prose muted">
+                    도출된 클레임이 없습니다. A/B 실험 완료 후 우측 Inspector
+                    Claims 분석을 실행하면 자동 집계됩니다.
+                  </p>
+                </div>
               ) : (
-                <div className="stack-sm">
+                <div
+                  className="playbook-v2-grid"
+                  data-testid="playbook-claims-grid"
+                >
                   {claims.map((claim) => (
-                    <div key={claim.id} className="hairline-row stack-sm">
+                    <article key={claim.id} className="playbook-note-card">
                       <div className="row-between">
-                        <span
-                          className={`badge-mono ${claimStatusBadgeClass(claim.status)}`}
+                        <StatusBadge
+                          tone={claimStatusToBadgeTone(claim.status)}
+                          dot
                         >
                           {claimStatusLabel(claim.status)}
-                        </span>
+                        </StatusBadge>
                         <span className="type-micro mono muted">
-                          인용 실행 {claim.citedRuns.length}건
-                          {claim.model ? ` · ${claim.model}` : ""}
+                          {`인용 ${claim.citedRuns.length}건${claim.model ? ` · ${claim.model}` : ""}`}
                         </span>
                       </div>
                       <p className="prose">{claim.text}</p>
                       <div className="row-between type-micro mono muted">
-                        <span>{formatTimestamp(claim.createdAt)}</span>
+                        <span>{formatConciseTimestamp(claim.createdAt)}</span>
                         {onOpenExperiment && (
                           <button
                             type="button"
-                            className="btn btn-sm btn-ghost mono"
+                            className="filter-chip mono"
                             onClick={() => onOpenExperiment(claim.experimentId)}
                           >
-                            <span>
-                              근거 실험 {claim.experimentId.slice(0, 8)}
-                            </span>
+                            {`⚡ ${experimentNameById.get(claim.experimentId) ?? claim.experimentId.slice(0, 8)}`}
                           </button>
                         )}
                       </div>
-                    </div>
+                    </article>
                   ))}
                 </div>
               )}
             </section>
+          )}
 
-            <section className="ui-card stack-sm playbook-card">
-              <div className="row-between">
-                <div className="row-inline">
-                  <h3 className="type-heading">
-                    Active Layered Guides ({guides.length})
-                  </h3>
-                  <HelpTip
-                    title="계층별 프롬프트 가이드 (common / vendor / model)"
-                    body="공통 원칙(common), 벤더별 가이드(vendor), 특정 모델 최적화 지침(model) 순으로 조합되어 리뷰와 AI 최적화에 근거로 제공됩니다."
-                    impact="가이드 항목을 등록해 두면 AI 최적화 시 공식 베스트 프랙티스가 자동으로 함께 전달됩니다."
-                    align="right"
-                  />
-                </div>
+          {/* 2. Active Layered Guides */}
+          {showGuidesSection && (
+            <section
+              className="stack-sm"
+              aria-label="계층형 프롬프트 가이드"
+              data-testid="playbook-guides-section"
+            >
+              <div className="row-inline">
+                <h3 className="type-heading">계층형 프롬프트 가이드</h3>
+                <StatusBadge tone="neutral" mono>
+                  {guides.length}
+                </StatusBadge>
               </div>
 
               {guides.length === 0 ? (
-                <p className="prose muted">
-                  등록된 가이드 항목이 아직 없습니다. Inspector의 Review 탭이나
-                  가이드 팩 플러그인으로 계층별 가이드를 불러올 수 있습니다.
-                </p>
+                <div className="empty-state-box">
+                  <p className="prose muted">
+                    등록된 가이드가 없습니다. Inspector Review 탭이나 가이드 팩
+                    플러그인으로 불러올 수 있습니다.
+                  </p>
+                </div>
               ) : (
-                <div className="stack-sm">
-                  {guides.map((guide) => {
-                    const layerCls = guideLayerBadgeClass(guide.layer);
-                    return (
-                      <div key={guide.hash} className="hairline-row stack-sm">
-                        <div className="row-between">
-                          <span
-                            className={`badge-mono${layerCls ? ` ${layerCls}` : ""}`}
-                          >
-                            {guide.layer}
-                          </span>
-                          <span className="type-micro mono muted">
-                            {guide.hash.slice(0, 8)}
-                          </span>
-                        </div>
-                        <p className="prose">{guideDisplayTitle(guide)}</p>
-                        {guide.sourceUrl && (
-                          <div className="type-micro mono muted">
-                            {isSafeHttpUrl(guide.sourceUrl) ? (
-                              <a
-                                href={guide.sourceUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="secondary"
-                              >
-                                {guide.sourceUrl}
-                              </a>
-                            ) : (
-                              <span>{guide.sourceUrl}</span>
-                            )}
-                          </div>
-                        )}
+                <div
+                  className="playbook-v2-grid"
+                  data-testid="playbook-guides-grid"
+                >
+                  {guides.map((guide) => (
+                    <article key={guide.hash} className="playbook-note-card">
+                      <div className="row-between">
+                        <StatusBadge
+                          tone={guideLayerToBadgeTone(guide.layer)}
+                          mono
+                        >
+                          {guide.layer}
+                        </StatusBadge>
+                        <span className="type-micro mono muted">
+                          {guide.hash.slice(0, 8)}
+                        </span>
                       </div>
-                    );
-                  })}
+                      <p className="prose">{guideDisplayTitle(guide)}</p>
+                      {guide.sourceUrl && (
+                        <div className="type-micro mono muted">
+                          {isSafeHttpUrl(guide.sourceUrl) ? (
+                            <a
+                              href={guide.sourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="secondary"
+                            >
+                              {guide.sourceUrl}
+                            </a>
+                          ) : (
+                            <span>{guide.sourceUrl}</span>
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  ))}
                 </div>
               )}
             </section>
-          </div>
+          )}
+
+          {/* 3. Version & Experiment Cross-Reference Summaries */}
+          {showSummariesSection && (
+            <div
+              className="playbook-v2-grid"
+              data-testid="playbook-summaries-grid"
+            >
+              {/* Versions Summary Card */}
+              <section
+                className="playbook-note-card"
+                aria-label="버전 요약"
+                data-testid="playbook-versions-summary"
+              >
+                <div className="row-between">
+                  <h3 className="type-heading">버전 요약</h3>
+                  <StatusBadge tone="neutral" mono>
+                    {versions.length}
+                  </StatusBadge>
+                </div>
+
+                {versions.length === 0 ? (
+                  <p className="prose muted">저장된 버전이 없습니다.</p>
+                ) : (
+                  <div>
+                    {versions.map((ver, idx) => {
+                      const parentLabel = ver.parentVersionId
+                        ? versionLabelById.get(ver.parentVersionId) ??
+                          ver.parentVersionId.slice(0, 8)
+                        : null;
+                      const isCurrent = activeVersion?.id === ver.id;
+                      return (
+                        <div key={ver.id} className="hairline-row stack-sm">
+                          <div className="row-between">
+                            <div className="row-inline minw-0">
+                              <StatusBadge
+                                tone={isCurrent ? "info" : "neutral"}
+                                mono
+                              >
+                                {`v${idx + 1}`}
+                              </StatusBadge>
+                              <strong>{ver.label}</strong>
+                              <StatusBadge tone="neutral" mono>
+                                {ver.originKind}
+                              </StatusBadge>
+                              {isCurrent && (
+                                <StatusBadge tone="pass">현재</StatusBadge>
+                              )}
+                            </div>
+                            {onOpenVersion && (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => onOpenVersion(ver.id)}
+                              >
+                                <span>열기</span>
+                              </button>
+                            )}
+                          </div>
+                          <div className="row-between type-micro mono muted">
+                            <span>
+                              {parentLabel
+                                ? `↳ ${parentLabel} · ${ver.id.slice(0, 8)}`
+                                : `root · ${ver.id.slice(0, 8)}`}
+                            </span>
+                            <span>{formatConciseTimestamp(ver.createdAt)}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {/* A/B Experiments Summary Card */}
+              <section
+                className="playbook-note-card"
+                aria-label="A/B 실험 요약"
+                data-testid="playbook-experiments-summary"
+              >
+                <div className="row-between">
+                  <h3 className="type-heading">A/B 실험 요약</h3>
+                  <StatusBadge tone="neutral" mono>
+                    {experiments.length}
+                  </StatusBadge>
+                </div>
+
+                {experiments.length === 0 ? (
+                  <p className="prose muted">실행된 A/B 실험이 없습니다.</p>
+                ) : (
+                  <div>
+                    {experiments.map((exp) => {
+                      const labelA =
+                        versionLabelById.get(exp.aVersionId) ??
+                        exp.aVersionId.slice(0, 8);
+                      const labelB =
+                        versionLabelById.get(exp.bVersionId) ??
+                        exp.bVersionId.slice(0, 8);
+                      const deltaPct =
+                        (exp.armBPassRate - exp.armAPassRate) * 100;
+                      const deltaTone: StatusBadgeTone =
+                        deltaPct > 0.05
+                          ? "pass"
+                          : deltaPct < -0.05
+                            ? "fail"
+                            : "neutral";
+                      const deltaFormatted = `${deltaPct >= 0 ? "+" : ""}${deltaPct.toFixed(1)}%p`;
+
+                      return (
+                        <div key={exp.id} className="hairline-row stack-sm">
+                          <div className="row-between">
+                            <div className="row-inline minw-0">
+                              <strong>{exp.name}</strong>
+                              <StatusBadge tone={deltaTone} mono>
+                                {`Δ ${deltaFormatted}`}
+                              </StatusBadge>
+                            </div>
+                            {onOpenExperiment && (
+                              <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => onOpenExperiment(exp.id)}
+                              >
+                                <span>타임라인</span>
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="row-between type-micro mono muted">
+                            <span>
+                              {`A(${labelA}) ${formatPassRatePct(exp.armAPassRate)} vs B(${labelB}) ${formatPassRatePct(exp.armBPassRate)}`}
+                            </span>
+                            <span>{`${exp.runner}/${exp.model}`}</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            </div>
+          )}
         </div>
-      </div>
       )}
     </div>
   );

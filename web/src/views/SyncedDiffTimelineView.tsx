@@ -18,7 +18,12 @@ import type {
   SyncedDiffBundleDTO,
   TraceStepDTO,
 } from "../api/schemas";
-import { HelpTip } from "../components/HelpTip";
+import {
+  StatusBadge,
+  type StatusBadgeTone,
+  UnderlineTabs,
+  type UnderlineTabItem,
+} from "../components/atoms";
 import { IconPlacement, IconPlaybook, IconSparkles } from "../components/Icons";
 import { PlacementDebuggerPanel } from "../components/PlacementDebuggerPanel";
 import { SandboxedArtifactFrame } from "../components/SandboxedArtifactFrame";
@@ -30,6 +35,9 @@ export type DiffNoiseFilter =
   | "word_sentence"
   | "structure"
   | "hide_format";
+
+type TimelinePrimaryTab = "diff" | "timeline" | "inspect" | "placement";
+type TimelineInspectSection = "verdicts" | "runs" | "output" | "context";
 
 export interface SyncedDiffTimelineViewProps {
   client?: ZooromptClient;
@@ -63,7 +71,42 @@ export interface SyncedDiffTimelineViewProps {
     experimentId?: string,
   ) => void;
   onOpenPlaygroundCompare?: () => void;
+  initialPrimaryTab?: TimelinePrimaryTab;
+  initialInspectSection?: TimelineInspectSection;
+  initialSpineOpen?: boolean;
 }
+
+const NOISE_FILTER_ITEMS: ReadonlyArray<{
+  id: DiffNoiseFilter;
+  label: string;
+  hint: string;
+}> = [
+  {
+    id: "all",
+    label: "All",
+    hint: "공백·서식을 포함한 모든 변경 단위를 표시합니다.",
+  },
+  {
+    id: "substantive",
+    label: "Substantive",
+    hint: "의미를 바꾼 핵심 수정(추가·삭제·수정)만 표시하고 서식 및 단순 순서 이동을 숨깁니다.",
+  },
+  {
+    id: "word_sentence",
+    label: "Word/Sentence",
+    hint: "단어·문장 범위의 실질 변경 단위만 표시합니다.",
+  },
+  {
+    id: "structure",
+    label: "Structure",
+    hint: "섹션·블록 구조 변경 및 재배치(reorder) 단위만 표시합니다.",
+  },
+  {
+    id: "hide_format",
+    label: "Hide Format",
+    hint: "서식 전용 노이즈만 숨기고 구조 재배치를 포함한 변경을 표시합니다.",
+  },
+];
 
 function detentGlyph(kind: ChangeUnitDTO["kind"]): string {
   switch (kind) {
@@ -78,6 +121,21 @@ function detentGlyph(kind: ChangeUnitDTO["kind"]): string {
     case "format":
       return "·";
   }
+}
+
+function resolveVerdictTone(
+  adoptionAllowed: boolean,
+  result: string,
+): StatusBadgeTone {
+  if (adoptionAllowed) return "pass";
+  if (result === "Tie") return "neutral";
+  return "warn";
+}
+
+function resolveRunStatusTone(status: string): StatusBadgeTone {
+  if (status === "passed") return "pass";
+  if (status === "env_failed") return "warn";
+  return "fail";
 }
 
 /**
@@ -139,12 +197,19 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
   onQuickOptimizeFromExperiment,
   onSaveFindingToPlaybook,
   onOpenPlaygroundCompare,
+  initialPrimaryTab = "diff",
+  initialInspectSection = "verdicts",
+  initialSpineOpen,
 }) => {
   const [noiseFilter, setNoiseFilter] = useState<DiffNoiseFilter>("substantive");
   const [selectedDiffFile, setSelectedDiffFile] = useState<string>("");
-  const [bottomTab, setBottomTab] = useState<
-    "timeline" | "verdicts" | "runs" | "output" | "context" | "placement"
-  >("timeline");
+  const [primaryTab, setPrimaryTab] =
+    useState<TimelinePrimaryTab>(initialPrimaryTab);
+  const [inspectSection, setInspectSection] =
+    useState<TimelineInspectSection>(initialInspectSection);
+  const [spineOpen, setSpineOpen] = useState<boolean>(
+    () => initialSpineOpen ?? selectedChangeUnitSeq !== null,
+  );
   const [exportBusy, setExportBusy] = useState<string | null>(null);
   const [playbookSavedFlash, setPlaybookSavedFlash] = useState(false);
   const mergeContainerRef = useRef<HTMLDivElement | null>(null);
@@ -157,13 +222,34 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
   const bContent = primaryFileDiff?.bContent ?? "";
 
   useEffect(() => {
-    if (fileDiffs.length > 0 && !fileDiffs.some((f) => f.path === selectedDiffFile)) {
+    if (
+      fileDiffs.length > 0 &&
+      !fileDiffs.some((f) => f.path === selectedDiffFile)
+    ) {
       setSelectedDiffFile(fileDiffs[0].path);
     }
   }, [fileDiffs, selectedDiffFile]);
 
+  // Auto-open Change-Unit Spine drawer and sync diffed file when a change unit is selected
+  useEffect(() => {
+    if (selectedChangeUnitSeq !== null) {
+      setSpineOpen(true);
+      if (bundle) {
+        const matched = bundle.changeUnits.find(
+          (u) => u.seq === selectedChangeUnitSeq,
+        );
+        if (matched && fileDiffs.some((fd) => fd.path === matched.file)) {
+          setSelectedDiffFile(matched.file);
+        }
+      }
+    }
+  }, [selectedChangeUnitSeq, bundle, fileDiffs]);
+
   // Mount real CodeMirror 6 MergeView (@codemirror/merge) WITH strict CSP style nonce (N-03)
   useEffect(() => {
+    if (primaryTab !== "diff" || !bundle || loading || Boolean(error)) {
+      return;
+    }
     const container = mergeContainerRef.current;
     if (!container) return;
 
@@ -196,7 +282,15 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
       mv.destroy();
       mergeViewRef.current = null;
     };
-  }, [aContent, bContent, primaryFileDiff?.path, Boolean(bundle), loading]);
+  }, [
+    aContent,
+    bContent,
+    primaryFileDiff?.path,
+    Boolean(bundle),
+    loading,
+    Boolean(error),
+    primaryTab,
+  ]);
 
   const visibleUnits = useMemo(
     () => filterChangeUnits(bundle?.changeUnits ?? [], noiseFilter),
@@ -208,7 +302,10 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
 
   // Dynamic causal change-unit jump (ZERO hardcoded #3!)
   const causalUnitSeq = useMemo(() => {
-    if (divergence?.linkedChangeUnitSeqs && divergence.linkedChangeUnitSeqs.length > 0) {
+    if (
+      divergence?.linkedChangeUnitSeqs &&
+      divergence.linkedChangeUnitSeqs.length > 0
+    ) {
       return divergence.linkedChangeUnitSeqs[0];
     }
     const units = bundle?.changeUnits ?? [];
@@ -226,13 +323,18 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
 
   const verdicts =
     experimentDetail?.verdicts ?? bundle?.verdictDelta?.verdicts ?? [];
+  const runsCount = experimentDetail?.runs.length ?? 0;
+
   const confoundWarnings = useMemo(() => {
     const set = new Set<string>([
       ...(experimentDetail?.confoundWarnings ?? []),
       ...(bundle?.verdictDelta?.confoundWarnings ?? []),
     ]);
     return Array.from(set);
-  }, [experimentDetail?.confoundWarnings, bundle?.verdictDelta?.confoundWarnings]);
+  }, [
+    experimentDetail?.confoundWarnings,
+    bundle?.verdictDelta?.confoundWarnings,
+  ]);
 
   const envFailuresTotal =
     experimentDetail?.envFailures ??
@@ -240,6 +342,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
 
   const handleTriggerExport = async (format: "csv" | "json" | "html") => {
     if (!activeExperimentId) return;
+    if (format === "html" && !htmlExportAllowed) return;
     setExportBusy(format);
     try {
       await onExportExperiment(format);
@@ -299,7 +402,7 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
 
     onSaveFindingToPlaybook?.(
       title,
-      lines.join("\n") || "Synced Diff & Decision Timeline 분석 메모",
+      lines.join("\n") || "Diff & Timeline 분석 메모",
       activeExperimentId,
     );
     setPlaybookSavedFlash(true);
@@ -337,29 +440,54 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
   }
 
   if (!bundle) {
+    const emptyActiveTab =
+      primaryTab === "placement" ? "placement" : "overview";
+    const emptyTabs: UnderlineTabItem[] = [
+      {
+        id: "overview",
+        label: "Overview",
+        testId: "timeline-tab-overview",
+      },
+      {
+        id: "placement",
+        label: "Placement Debugger",
+        testId: "timeline-tab-placement",
+      },
+    ];
+
     return (
       <div className="main-stage" data-testid="synced-diff-empty">
-        <div className="tab-strip">
-          <button
-            type="button"
-            className={`tab-btn${bottomTab !== "placement" ? " active" : ""}`}
-            onClick={() => setBottomTab("timeline")}
-          >
-            <span>Decision Timeline</span>
-          </button>
-          <button
-            type="button"
-            className={`tab-btn${bottomTab === "placement" ? " active" : ""}`}
-            onClick={() => setBottomTab("placement")}
-            data-testid="timeline-tab-placement"
-          >
-            <IconPlacement size={13} />
-            <span>Placement</span>
-          </button>
+        <div className="stage-header">
+          <div className="stage-header-group">
+            <StatusBadge
+              tone="info"
+              mono
+              title="두 프롬프트 버전의 변경 단위와 에이전트 실행 궤적 분기점을 동기화해 비교합니다."
+            >
+              Timeline
+            </StatusBadge>
+            <h2 className="type-heading">Diff &amp; Timeline</h2>
+          </div>
+        </div>
+
+        <div
+          className="tab-strip"
+          data-zone="timeline"
+          data-testid="timeline-primary-tabs"
+        >
+          <UnderlineTabs
+            tabs={emptyTabs}
+            activeId={emptyActiveTab}
+            onSelect={(id) =>
+              setPrimaryTab(id === "placement" ? "placement" : "diff")
+            }
+            accent="teal"
+            ariaLabel="Diff and Timeline empty-state navigation"
+          />
         </div>
 
         <div className="stage-scroll stack-md">
-          {bottomTab === "placement" ? (
+          {emptyActiveTab === "placement" ? (
             <section className="timeline-canvas stack-md">
               <PlacementDebuggerPanel
                 client={client}
@@ -372,57 +500,25 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
           ) : (
             <div className="empty-state-box">
               <div className="row-inline">
-                <span className="badge-mono" data-zone="timeline">
-                  Timeline
-                </span>
-                <h2 className="type-heading">
-                  Synced v1 ↔ v2 Diff &amp; Decision Timeline
-                </h2>
-                <HelpTip
-                  align="left"
-                  title="Synced Diff & Decision Timeline이란?"
-                  body="두 프롬프트 버전(v1 vs v2)의 문장 단위 수정(Change Units)과 실제 에이전트 실행 궤적(Arm A vs Arm B)을 한 화면에서 연결해 왜 성능이 달라졌는지 디버깅하는 공간입니다."
-                  impact="버전이 2개 이상이거나 A/B 비교 실험을 실행하면 즉시 활성화됩니다."
-                />
+                <h3 className="type-heading">
+                  프롬프트 변경과 실행 분기점 동기화 비교
+                </h3>
+                <StatusBadge tone="neutral" mono>
+                  Change-Unit Diff
+                </StatusBadge>
+                <StatusBadge tone="neutral" mono>
+                  Dual-Lane Divergence
+                </StatusBadge>
+                <StatusBadge tone="neutral" mono>
+                  Fisher &amp; Blind Vote
+                </StatusBadge>
               </div>
 
               <p className="prose">
-                아직 비교할 두 프롬프트 버전이나 실행된 A/B 실험이 없습니다. 에디터에서
-                새 버전을 저장한 뒤 <strong>Playground 빠른 비교</strong>를 실행하면
-                아래 3가지 디버깅 도구가 자동으로 연결됩니다. 단일 버전의 문단 위치
-                민감도는 상단 <strong>Placement</strong> 탭에서 바로 디버깅할 수
-                있습니다.
+                아직 비교할 버전 쌍이나 A/B 실험 기록이 없습니다. 에디터에서 새 버전을
+                저장하고 A/B 비교를 실행하면 문장·구조 Diff, 에이전트 행동 분기
+                타임라인, 통계 판정이 한 화면에서 연결됩니다.
               </p>
-
-              <div className="glossary-grid">
-                <div className="glossary-card">
-                  <strong className="type-heading">
-                    1. Change-Unit Spine (문장·구조 Diff)
-                  </strong>
-                  <p className="type-micro secondary">
-                    단순 줄바꿈 노이즈를 걸러내고 실제로 의미를 바꾼 한/영 문장·블록 수정만
-                    추출하여 CodeMirror MergeView와 동기화합니다.
-                  </p>
-                </div>
-                <div className="glossary-card">
-                  <strong className="type-heading">
-                    2. Dual-Lane Decision Timeline
-                  </strong>
-                  <p className="type-micro secondary">
-                    Arm A와 Arm B가 몇 번째 턴·어떤 도구 호출에서 처음 다른 선택(First
-                    Divergence)을 했는지 나란히 추적합니다.
-                  </p>
-                </div>
-                <div className="glossary-card">
-                  <strong className="type-heading">
-                    3. Fisher 통계 판정 &amp; 블라인드 평가
-                  </strong>
-                  <p className="type-micro secondary">
-                    Fisher 정확 검정 유의확률(p-value)과 라벨을 숨긴 블라인드 쌍대 투표로
-                    우연이 아닌 진짜 개선을 판정합니다.
-                  </p>
-                </div>
-              </div>
 
               <div className="row-inline">
                 <button
@@ -430,18 +526,20 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
                   className="btn btn-primary"
                   onClick={() => onOpenPlaygroundCompare?.()}
                   data-testid="empty-open-playground-compare"
+                  title="A/B Lab에서 두 프롬프트 버전을 비교 실행합니다"
                 >
                   <IconSparkles size={14} />
-                  <span>Playground에서 v1 vs v2 빠르게 비교하기</span>
+                  <span>A/B 비교 실험 열기</span>
                 </button>
                 <button
                   type="button"
                   className="btn"
-                  onClick={() => setBottomTab("placement")}
+                  onClick={() => setPrimaryTab("placement")}
                   data-testid="empty-open-placement-debugger"
+                  title="단일 프롬프트의 문단 배치 민감도(Primacy/Middle/Recency)를 분석합니다"
                 >
                   <IconPlacement size={14} />
-                  <span>구조적 배치(Placement) 디버거 열기</span>
+                  <span>Placement Debugger 열기</span>
                 </button>
               </div>
             </div>
@@ -452,51 +550,78 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
   }
 
   const topVerdict = verdicts[0];
+  const versionPairLabel = `${bundle.aVersionId.slice(0, 6)} → ${bundle.bVersionId.slice(0, 6)}`;
+  const primaryTabs: UnderlineTabItem[] = [
+    {
+      id: "diff",
+      label: "Synced Diff",
+      badge: visibleUnits.length,
+      testId: "timeline-tab-diff",
+    },
+    {
+      id: "timeline",
+      label: "Execution Timeline",
+      badge: firstDivergenceStep > 0 ? `#${firstDivergenceStep}` : undefined,
+      testId: "timeline-tab-execution",
+    },
+    {
+      id: "inspect",
+      label: "Verdicts & Runs",
+      badge:
+        verdicts.length > 0
+          ? verdicts.length
+          : runsCount > 0
+            ? runsCount
+            : undefined,
+      testId: "timeline-tab-inspect",
+    },
+    {
+      id: "placement",
+      label: "Placement Debugger",
+      testId: "timeline-tab-placement",
+    },
+  ];
 
   return (
     <div className="main-stage" data-testid="synced-diff-timeline-view">
-      {/* Header with Verdict Rollup, AI Optimize, Playbook Capture, Real Server Export & Blind Vote */}
+      {/* Crisp Single-Line Header: Title + Version-Pair Chip + Verdict + Grouped Actions */}
       <div className="stage-header">
         <div className="stage-header-group">
-          <span className="badge-mono" data-zone="timeline">
-            Timeline
-          </span>
-          <h2 className="type-heading">
-            Synced v1 ↔ v2 Diff &amp; Decision Timeline
-          </h2>
-          <HelpTip
-            align="left"
-            title="Synced Diff & Change Units (구조화 변경 단위)"
-            body="3-pass 한/영 분석기로 프롬프트 수정을 단어·문장·구조 단위의 Change Unit으로 분해하고 좌측 코드 비교 뷰 및 하단 실행 타임라인과 동기화합니다."
-            impact="Substantive 필터를 선택하면 서식 노이즈를 숨기고 모델 행동을 실제로 바꾼 핵심 문장 수정만 추적할 수 있습니다."
-          />
+          <h2 className="type-heading">Diff &amp; Timeline</h2>
+          <StatusBadge
+            tone="info"
+            mono
+            testId="timeline-version-pair-chip"
+            title={`비교 버전 쌍: Arm A (${bundle.aVersionId.slice(0, 8)}) → Arm B (${bundle.bVersionId.slice(0, 8)})`}
+          >
+            {versionPairLabel}
+          </StatusBadge>
+
           {topVerdict && (
-            <span className="row-inline mono type-micro">
-              <span
-                className={`dot ${
-                  topVerdict.adoptionAllowed ? "dot-pass" : "dot-warn"
-                }`}
-              />
-              <strong>{topVerdict.result}</strong>
-              <span className="muted">
-                A:{topVerdict.kA}/{topVerdict.nA} vs B:{topVerdict.kB}/
-                {topVerdict.nB} · p={topVerdict.fisherP.toFixed(3)}
-              </span>
-              <HelpTip
-                align="left"
-                title="Fisher Exact Verdict (통계적 승자 판정)"
-                body="다회차 반복 통과율(kA/nA vs kB/nB)과 Fisher 정확 검정 유의확률(p-value)로 우연한 노이즈와 재현 가능한 성능 향상을 구분합니다."
-                impact="환경 장애(env_failed)는 프롬프트 실패율에서 분리되며, 근거가 부족하면 Hold 또는 Tie, unstable로 성급한 채택을 방지합니다."
-              />
-            </span>
+            <StatusBadge
+              tone={resolveVerdictTone(
+                topVerdict.adoptionAllowed,
+                topVerdict.result,
+              )}
+              dot
+              mono
+              testId="timeline-verdict-badge"
+              title={`Fisher 정확 검정 판정: ${topVerdict.result} · Arm A ${topVerdict.kA}/${topVerdict.nA} vs Arm B ${topVerdict.kB}/${topVerdict.nB} · p=${topVerdict.fisherP.toFixed(4)} · 채택=${topVerdict.adoptionAllowed ? "allowed" : "hold"}`}
+            >
+              {topVerdict.result} · A:{topVerdict.kA}/{topVerdict.nA} B:
+              {topVerdict.kB}/{topVerdict.nB} (p=
+              {topVerdict.fisherP.toFixed(3)})
+            </StatusBadge>
           )}
+
           {envFailuresTotal > 0 && (
-            <span
-              className="badge-mono warn"
+            <StatusBadge
+              tone="warn"
+              mono
               title="환경 장애(env_failed)는 프롬프트 실패율 통계에서 엄격히 분리됩니다."
             >
               env_failed: {envFailuresTotal}
-            </span>
+            </StatusBadge>
           )}
         </div>
 
@@ -510,21 +635,21 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
                   onQuickOptimizeFromExperiment?.(activeExperimentId)
                 }
                 data-testid="timeline-quick-optimize-btn"
+                title="이 실험의 분기점과 판정 결과를 근거로 에디터에서 AI 개선안을 생성합니다"
               >
                 <IconSparkles size={13} />
-                <span>이 실험 결과로 AI 최적화</span>
+                <span>AI 최적화</span>
               </button>
               <button
                 type="button"
                 className="btn btn-sm"
                 onClick={handleSaveFinding}
                 data-testid="timeline-save-playbook-btn"
+                title="현재 버전 비교·판정·선택된 변경 단위 요약을 플레이북 인사이트 노트로 저장합니다"
               >
                 <IconPlaybook size={13} />
                 <span>
-                  {playbookSavedFlash
-                    ? "플레이북에 기록됨 ✓"
-                    : "발견 사항 플레이북에 기록"}
+                  {playbookSavedFlash ? "기록됨 ✓" : "플레이북 저장"}
                 </span>
               </button>
             </>
@@ -534,60 +659,58 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
                 type="button"
                 className="btn btn-sm"
                 onClick={onOpenPlaygroundCompare}
+                title="A/B Lab에서 두 프롬프트 버전을 비교 실행합니다"
               >
                 <IconSparkles size={13} />
-                <span>Playground에서 v1 vs v2 빠르게 비교하기</span>
+                <span>A/B 비교 실행</span>
               </button>
             )
           )}
 
-          <button
-            type="button"
-            className="btn btn-sm"
+          <select
+            aria-label="Export experiment results"
+            data-testid="timeline-export-select"
+            className="select-control select-compact"
+            value=""
             disabled={!activeExperimentId || exportBusy !== null}
-            onClick={() => void handleTriggerExport("csv")}
-            title="실험 결과를 CSV 파일로 내보내기"
-          >
-            <span>{exportBusy === "csv" ? "..." : "CSV"}</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={!activeExperimentId || exportBusy !== null}
-            onClick={() => void handleTriggerExport("json")}
-            title="실험 결과를 JSON 파일로 내보내기"
-          >
-            <span>{exportBusy === "json" ? "..." : "JSON"}</span>
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            disabled={
-              !activeExperimentId || !htmlExportAllowed || exportBusy !== null
-            }
-            onClick={() => void handleTriggerExport("html")}
             title={
-              htmlExportAllowed
-                ? "스크립트가 제거된 정적 HTML 리포트로 내보내기"
-                : `정적 HTML 리포트 내보내기는 shareable 등급에서만 허용됩니다 (현재: ${resolvedDataClass}).`
+              !activeExperimentId
+                ? "내보낼 실험을 먼저 선택하세요"
+                : htmlExportAllowed
+                  ? "실험 결과를 CSV, JSON, 또는 정적 HTML 리포트로 내보냅니다"
+                  : `CSV/JSON 내보내기 가능 (정적 HTML 리포트는 shareable 등급에서만 허용됨 · 현재: ${resolvedDataClass})`
             }
+            onChange={(e) => {
+              const fmt = e.target.value;
+              if (fmt === "csv" || fmt === "json" || fmt === "html") {
+                void handleTriggerExport(fmt);
+              }
+            }}
           >
-            <span>{exportBusy === "html" ? "..." : "HTML"}</span>
-          </button>
+            <option value="" disabled>
+              {exportBusy
+                ? `Export (${exportBusy.toUpperCase()}...)`
+                : "Export ▾"}
+            </option>
+            <option value="csv">CSV (.csv)</option>
+            <option value="json">JSON (.json)</option>
+            <option value="html" disabled={!htmlExportAllowed}>
+              {htmlExportAllowed
+                ? "HTML Report (.html)"
+                : `HTML (${resolvedDataClass} 제한)`}
+            </option>
+          </select>
+
           <button
             type="button"
             className="btn btn-sm btn-primary"
             disabled={!activeExperimentId}
             onClick={onOpenBlindVote}
+            data-testid="timeline-blind-vote-btn"
+            title="Arm A/B와 버전 라벨을 숨기고 좌·우 무작위 순서로 결과물만 비교하는 블라인드 쌍대 투표를 엽니다"
           >
-            <span>블라인드 평가 (Blind Vote)</span>
+            <span>Blind Vote</span>
           </button>
-          <HelpTip
-            align="right"
-            title="Blind Pairwise Vote (블라인드 쌍대 투표)"
-            body="서버가 Arm A/B와 버전 이름을 완전히 숨기고 좌·우 무작위 순서로 결과물만 보여 주어 확증 편향 없이 품질을 평가합니다."
-            impact="정규식 채점기만으로 측정하기 어려운 문체·설득력·완결성 차이를 사람이 공정하게 판정할 수 있습니다."
-          />
         </div>
       </div>
 
@@ -601,684 +724,774 @@ export const SyncedDiffTimelineView: React.FC<SyncedDiffTimelineViewProps> = ({
         </div>
       )}
 
-      {/* Distinct 5-Chip Noise Filter + Multi-File Diff Picker */}
-      <div className="filter-bar">
-        <div className="filter-group" role="group" aria-label="Change unit noise filter">
-          <span className="type-micro muted">변경 필터:</span>
-          {(
-            [
-              ["all", "All"],
-              ["substantive", "Substantive"],
-              ["word_sentence", "Word/Sentence"],
-              ["structure", "Structure"],
-              ["hide_format", "Hide Format"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className={`filter-chip${noiseFilter === id ? " active" : ""}`}
-              onClick={() => setNoiseFilter(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="row-inline">
-          {fileDiffs.length > 1 && (
-            <select
-              aria-label="Select diffed file"
-              className="select-control select-compact mono"
-              value={primaryFileDiff?.path ?? ""}
-              onChange={(e) => setSelectedDiffFile(e.target.value)}
-            >
-              {fileDiffs.map((fd) => (
-                <option key={fd.path} value={fd.path}>
-                  {fd.path} ({fd.status})
-                </option>
-              ))}
-            </select>
-          )}
-          <span className="type-micro mono muted">
-            {visibleUnits.length} / {bundle.changeUnits.length} units
-            {firstDivergenceStep > 0
-              ? ` · first divergence #${firstDivergenceStep}`
-              : ""}
-          </span>
-        </div>
+      {/* Clean 4-Tab Underline Navigation */}
+      <div
+        className="tab-strip"
+        data-zone="timeline"
+        data-testid="timeline-primary-tabs"
+      >
+        <UnderlineTabs
+          tabs={primaryTabs}
+          activeId={primaryTab}
+          onSelect={(id) => setPrimaryTab(id as TimelinePrimaryTab)}
+          accent="teal"
+          ariaLabel="Timeline primary workspace tabs"
+        />
       </div>
 
-      {/* Scrollable Split Workbench */}
-      <div className="stage-scroll stage-scroll-flush stack-md">
-        {/* Top: CodeMirror 6 MergeView + Centre Change-Unit Spine */}
-        <div className="diff-spine-grid">
-          <div
-            ref={mergeContainerRef}
-            className="cm-host cm-merge-host"
-            data-testid="cm6-merge-view"
-          />
-
-          <aside className="spine-rail" aria-label="Change unit spine">
-            <div className="explorer-section-head">
-              <span className="row-inline">
-                <span>Change-Unit Spine</span>
-                <HelpTip
-                  align="right"
-                  title="Synced Diff & Change Units"
-                  body="각 항목을 클릭하면 해당 변경이 포함된 파일과 위치가 선택되며 하단 타임라인의 분기 스텝과 인과관계를 대조할 수 있습니다."
-                  impact="+ 추가, - 삭제, ~ 수정, ⇅ 순서 변경, · 서식 변경으로 구분됩니다."
-                />
-              </span>
-              <span className="mono">{visibleUnits.length}</span>
-            </div>
-            {visibleUnits.length === 0 ? (
-              <p className="type-micro muted">No change units match this filter.</p>
-            ) : (
-              visibleUnits.map((unit) => {
-                const isSelected = selectedChangeUnitSeq === unit.seq;
-                return (
+      {/* Active Primary Tab Shell */}
+      <div className="timeline-v2-shell">
+        {/* Primary Tab 1: Synced Diff (Full-Width MergeView + Toggleable Change-Unit Spine Drawer) */}
+        {primaryTab === "diff" && (
+          <>
+            <div className="filter-bar">
+              <div
+                className="filter-group"
+                role="group"
+                aria-label="Change unit noise filter"
+              >
+                <span className="type-micro muted">변경 필터:</span>
+                {NOISE_FILTER_ITEMS.map(({ id, label, hint }) => (
                   <button
-                    key={`${unit.file}-${unit.seq}`}
+                    key={id}
                     type="button"
-                    className={`spine-detent${isSelected ? " active" : ""}`}
-                    onClick={() => {
-                      onSelectChangeUnit(isSelected ? null : unit.seq);
-                      if (
-                        fileDiffs.some((fd) => fd.path === unit.file) &&
-                        unit.file !== selectedDiffFile
-                      ) {
-                        setSelectedDiffFile(unit.file);
-                      }
-                    }}
+                    className={`filter-chip${noiseFilter === id ? " active" : ""}`}
+                    onClick={() => setNoiseFilter(id)}
+                    title={hint}
+                    data-testid={`timeline-noise-filter-${id}`}
                   >
-                    <span className="detent-glyph" data-kind={unit.kind}>
-                      {detentGlyph(unit.kind)}
-                    </span>
-                    <div className="minw-0">
-                      <div className="mono type-micro">
-                        #{unit.seq} {unit.kind} · {unit.scope}
-                      </div>
-                      <div className="type-micro secondary">
-                        {unit.bText ?? unit.aText ?? unit.file}
-                      </div>
-                      <div className="type-micro mono muted">
-                        {unit.aRange || "∅"} → {unit.bRange || "∅"}
-                      </div>
-                    </div>
+                    {label}
                   </button>
-                );
-              })
-            )}
-          </aside>
-        </div>
-
-        {/* Lower Synchronized Sub-Tabs */}
-        <div className="tab-strip">
-          <button
-            type="button"
-            className={`tab-btn${bottomTab === "timeline" ? " active" : ""}`}
-            onClick={() => setBottomTab("timeline")}
-          >
-            <span>Decision Timeline</span>
-          </button>
-          <button
-            type="button"
-            className={`tab-btn${bottomTab === "verdicts" ? " active" : ""}`}
-            onClick={() => setBottomTab("verdicts")}
-          >
-            <span>Verdicts ({verdicts.length})</span>
-          </button>
-          <button
-            type="button"
-            className={`tab-btn${bottomTab === "runs" ? " active" : ""}`}
-            onClick={() => setBottomTab("runs")}
-          >
-            <span>Runs ({experimentDetail?.runs.length ?? 0})</span>
-          </button>
-          <button
-            type="button"
-            className={`tab-btn${bottomTab === "output" ? " active" : ""}`}
-            onClick={() => setBottomTab("output")}
-          >
-            <span>Output Diff</span>
-          </button>
-          <button
-            type="button"
-            className={`tab-btn${bottomTab === "context" ? " active" : ""}`}
-            onClick={() => setBottomTab("context")}
-          >
-            <span>Context Deltas</span>
-          </button>
-          <button
-            type="button"
-            className={`tab-btn${bottomTab === "placement" ? " active" : ""}`}
-            onClick={() => setBottomTab("placement")}
-            data-testid="timeline-tab-placement"
-          >
-            <IconPlacement size={13} />
-            <span>Placement</span>
-          </button>
-        </div>
-
-        {/* Tab 1: Dual-Lane Arm A vs Arm B Visual Decision Timeline (F-40) */}
-        {bottomTab === "timeline" && (
-          <section className="timeline-canvas stack-md">
-            <div className="row-between">
-              <div className="stack-sm">
-                <div className="row-inline">
-                  <h3 className="type-heading">
-                    Dual-Lane Arm A vs Arm B Decision Timeline
-                  </h3>
-                  <HelpTip
-                    align="left"
-                    title="Dual-Lane Decision Timeline & Divergence"
-                    body="Arm A(기존 버전)와 Arm B(수정 버전)의 실행 스텝을 턴 단위로 정렬해 두 에이전트의 선택이 처음 달라진 지점(Diverged)을 강조 표시합니다."
-                    impact="스텝 셀을 클릭하면 우측 인스펙터에서 해당 스텝의 상세 컨텍스트와 입출력 로그를 바로 확인할 수 있습니다."
-                  />
-                </div>
-                <p className="prose">
-                  Aligned trace steps from{" "}
-                  <span className="mono">/api/runs/&#123;id&#125;/divergence</span>{" "}
-                  highlighting the exact turn and action where Arm A and Arm B diverged.
-                </p>
-              </div>
-              {causalUnitSeq !== null && firstDivergenceStep > 0 && (
-                <button
-                  type="button"
-                  className="btn btn-sm"
-                  onClick={() => onSelectChangeUnit(causalUnitSeq)}
-                >
-                  <span>Jump to Matched Change Unit (#{causalUnitSeq})</span>
-                </button>
-              )}
-            </div>
-
-            {divergence && divergence.alignedSteps.length > 0 ? (
-              <div className="dual-lane-grid" data-testid="dual-lane-timeline">
-                <div className="dual-lane-header">
-                  <span>Step</span>
-                  <span>
-                    Arm A ({divergence.armARunId.slice(0, 8)})
-                  </span>
-                  <span>
-                    Arm B ({divergence.armBRunId.slice(0, 8)})
-                  </span>
-                </div>
-                {divergence.alignedSteps.map((row) => (
-                  <div
-                    key={row.index}
-                    className={`dual-lane-row${row.isDivergence ? " divergence" : ""}`}
-                  >
-                    <div className="stack-sm mono type-micro muted">
-                      <span>#{row.index + 1}</span>
-                      <span>T{row.turnSeq}</span>
-                      {row.isDivergence && (
-                        <span className="divergence-tag">Diverged</span>
-                      )}
-                    </div>
-
-                    {row.armA ? (
-                      <button
-                        type="button"
-                        className={`dual-lane-cell${
-                          selectedStep?.stepSeq === row.armA.stepSeq &&
-                          selectedStep?.title === row.armA.title
-                            ? " active"
-                            : ""
-                        }`}
-                        onClick={() => onSelectStep(row.armA!)}
-                      >
-                        <div className="row-between">
-                          <strong className="type-ui">{row.armA.title}</strong>
-                          <span className="mono type-micro muted">
-                            {row.armA.durationMs}ms · {row.armA.tokens}t
-                          </span>
-                        </div>
-                        <span className="type-micro secondary">
-                          {row.armA.summary}
-                        </span>
-                      </button>
-                    ) : (
-                      <div className="dual-lane-cell muted type-micro mono">
-                        — (no step)
-                      </div>
-                    )}
-
-                    {row.armB ? (
-                      <button
-                        type="button"
-                        className={`dual-lane-cell${
-                          selectedStep?.stepSeq === row.armB.stepSeq &&
-                          selectedStep?.title === row.armB.title
-                            ? " active"
-                            : ""
-                        }`}
-                        onClick={() => onSelectStep(row.armB!)}
-                      >
-                        <div className="row-between">
-                          <strong className="type-ui">{row.armB.title}</strong>
-                          <span className="mono type-micro muted">
-                            {row.armB.durationMs}ms · {row.armB.tokens}t
-                          </span>
-                        </div>
-                        <span className="type-micro secondary">
-                          {row.armB.summary}
-                        </span>
-                      </button>
-                    ) : (
-                      <div className="dual-lane-cell muted type-micro mono">
-                        — (no step)
-                      </div>
-                    )}
-                  </div>
                 ))}
               </div>
-            ) : timeline && timeline.steps.length > 0 ? (
-              <div className="timeline-track-list">
-                {timeline.steps.map((step, idx) => {
-                  const isDiv =
-                    firstDivergenceStep > 0 &&
-                    step.stepSeq === firstDivergenceStep;
-                  const isSel = selectedStep?.stepSeq === step.stepSeq;
-                  const ringState = isDiv
-                    ? "divergence"
-                    : step.isError
-                      ? "fail"
-                      : "pass";
-                  return (
-                    <button
-                      key={step.stepSeq}
-                      type="button"
-                      className={`timeline-node${isSel ? " active" : ""}${isDiv ? " divergence" : ""}`}
-                      onClick={() => onSelectStep(step)}
+
+              <div className="row-inline">
+                {fileDiffs.length > 1 ? (
+                  <select
+                    aria-label="Select diffed file"
+                    className="select-control select-compact mono"
+                    value={primaryFileDiff?.path ?? ""}
+                    onChange={(e) => setSelectedDiffFile(e.target.value)}
+                  >
+                    {fileDiffs.map((fd) => (
+                      <option key={fd.path} value={fd.path}>
+                        {fd.path} ({fd.status})
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  primaryFileDiff && (
+                    <StatusBadge tone="neutral" mono>
+                      {primaryFileDiff.path}
+                    </StatusBadge>
+                  )
+                )}
+
+                {firstDivergenceStep > 0 && (
+                  <button
+                    type="button"
+                    className="filter-chip mono"
+                    onClick={() => setPrimaryTab("timeline")}
+                    title="클릭하여 Execution Timeline의 최초 행동 분기점으로 이동합니다"
+                  >
+                    Divergence #{firstDivergenceStep} →
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className={`btn btn-sm${spineOpen ? " active" : ""}`}
+                  aria-expanded={spineOpen}
+                  data-testid="timeline-toggle-spine-btn"
+                  onClick={() => setSpineOpen((prev) => !prev)}
+                  title="문장·단어·구조 변경 단위(Change-Unit Spine) 사이드 드로어를 여닫습니다"
+                >
+                  <span>Change Units ({visibleUnits.length})</span>
+                </button>
+              </div>
+            </div>
+
+            <div
+              className="timeline-diff-workspace"
+              data-spine-open={spineOpen ? "true" : "false"}
+            >
+              <div className="timeline-merge-pane">
+                <div
+                  ref={mergeContainerRef}
+                  className="cm-host cm-merge-host"
+                  data-testid="cm6-merge-view"
+                />
+              </div>
+
+              {spineOpen && (
+                <aside
+                  className="timeline-spine-drawer"
+                  data-testid="timeline-spine-drawer"
+                  aria-label="Change unit spine"
+                >
+                  <div className="row-between">
+                    <span
+                      className="type-micro mono muted"
+                      title="+ 추가, - 삭제, ~ 수정, ⇅ 순서 변경, · 서식 변경"
                     >
-                      <div className="timeline-rail-col">
-                        <span className="station-ring" data-state={ringState} />
-                        {idx < timeline.steps.length - 1 && (
-                          <span className="station-line" />
+                      CHANGE UNITS ({visibleUnits.length}/
+                      {bundle.changeUnits.length})
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-ghost"
+                      aria-label="Close change units drawer"
+                      onClick={() => setSpineOpen(false)}
+                      title="변경 단위 드로어 닫기"
+                    >
+                      <span>닫기</span>
+                    </button>
+                  </div>
+
+                  {visibleUnits.length === 0 ? (
+                    <p className="type-micro muted">
+                      No change units match this filter.
+                    </p>
+                  ) : (
+                    visibleUnits.map((unit) => {
+                      const isSelected = selectedChangeUnitSeq === unit.seq;
+                      return (
+                        <button
+                          key={`${unit.file}-${unit.seq}`}
+                          type="button"
+                          className={`spine-detent${isSelected ? " active" : ""}`}
+                          data-testid={`timeline-spine-unit-${unit.seq}`}
+                          onClick={() => {
+                            setSpineOpen(true);
+                            onSelectChangeUnit(isSelected ? null : unit.seq);
+                            if (
+                              fileDiffs.some((fd) => fd.path === unit.file) &&
+                              unit.file !== selectedDiffFile
+                            ) {
+                              setSelectedDiffFile(unit.file);
+                            }
+                          }}
+                        >
+                          <span className="detent-glyph" data-kind={unit.kind}>
+                            {detentGlyph(unit.kind)}
+                          </span>
+                          <div className="minw-0">
+                            <div className="mono type-micro">
+                              #{unit.seq} {unit.kind} · {unit.scope}
+                            </div>
+                            <div className="type-micro secondary">
+                              {unit.bText ?? unit.aText ?? unit.file}
+                            </div>
+                            <div className="type-micro mono muted">
+                              {unit.aRange || "∅"} → {unit.bRange || "∅"}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </aside>
+              )}
+            </div>
+          </>
+        )}
+
+        {/* Primary Tab 2: Execution Timeline (Dual-Lane Decision Timeline + Divergence Summary) */}
+        {primaryTab === "timeline" && (
+          <div className="stage-scroll">
+            <section className="stack-md">
+              <div className="row-between">
+                <div className="row-inline">
+                  <h3
+                    className="type-heading"
+                    title="Arm A와 Arm B의 실행 스텝을 턴 단위로 정렬해 선택이 처음 달라진 분기점을 추적합니다."
+                  >
+                    Dual-Lane Decision Timeline
+                  </h3>
+                  {firstDivergenceStep > 0 && (
+                    <StatusBadge
+                      tone="warn"
+                      dot
+                      mono
+                      title="Arm A와 Arm B가 처음 다른 행동을 선택한 스텝"
+                    >
+                      First Divergence: Step #{firstDivergenceStep}
+                    </StatusBadge>
+                  )}
+                </div>
+
+                {causalUnitSeq !== null && firstDivergenceStep > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    data-testid="timeline-jump-causal-unit-btn"
+                    onClick={() => {
+                      onSelectChangeUnit(causalUnitSeq);
+                      setSpineOpen(true);
+                      setPrimaryTab("diff");
+                    }}
+                    title="최초 행동 분기와 연결된 프롬프트 변경 단위(Change Unit)를 Synced Diff 드로어에서 엽니다"
+                  >
+                    <span>Jump to Matched Change Unit (#{causalUnitSeq})</span>
+                  </button>
+                )}
+              </div>
+
+              {divergence && divergence.alignedSteps.length > 0 ? (
+                <div className="dual-lane-grid" data-testid="dual-lane-timeline">
+                  <div className="dual-lane-header">
+                    <span>Step</span>
+                    <span>Arm A ({divergence.armARunId.slice(0, 8)})</span>
+                    <span>Arm B ({divergence.armBRunId.slice(0, 8)})</span>
+                  </div>
+                  {divergence.alignedSteps.map((row) => (
+                    <div
+                      key={row.index}
+                      className={`dual-lane-row${row.isDivergence ? " divergence" : ""}`}
+                    >
+                      <div className="stack-sm mono type-micro muted">
+                        <span>#{row.index + 1}</span>
+                        <span>T{row.turnSeq}</span>
+                        {row.isDivergence && (
+                          <span className="divergence-tag">Diverged</span>
                         )}
                       </div>
 
-                      <div className="stack-sm">
-                        <div className="row-inline">
-                          <strong>{step.title}</strong>
-                          <span className="type-micro mono muted">{step.kind}</span>
-                          {isDiv && (
-                            <span className="divergence-tag">
-                              First Divergence
+                      {row.armA ? (
+                        <button
+                          type="button"
+                          className={`dual-lane-cell${
+                            selectedStep?.stepSeq === row.armA.stepSeq &&
+                            selectedStep?.title === row.armA.title
+                              ? " active"
+                              : ""
+                          }`}
+                          onClick={() => onSelectStep(row.armA!)}
+                        >
+                          <div className="row-between">
+                            <strong className="type-ui">{row.armA.title}</strong>
+                            <span className="mono type-micro muted">
+                              {row.armA.durationMs}ms · {row.armA.tokens}t
                             </span>
+                          </div>
+                          <span className="type-micro secondary">
+                            {row.armA.summary}
+                          </span>
+                        </button>
+                      ) : (
+                        <div className="dual-lane-cell muted type-micro mono">
+                          — (no step)
+                        </div>
+                      )}
+
+                      {row.armB ? (
+                        <button
+                          type="button"
+                          className={`dual-lane-cell${
+                            selectedStep?.stepSeq === row.armB.stepSeq &&
+                            selectedStep?.title === row.armB.title
+                              ? " active"
+                              : ""
+                          }`}
+                          onClick={() => onSelectStep(row.armB!)}
+                        >
+                          <div className="row-between">
+                            <strong className="type-ui">{row.armB.title}</strong>
+                            <span className="mono type-micro muted">
+                              {row.armB.durationMs}ms · {row.armB.tokens}t
+                            </span>
+                          </div>
+                          <span className="type-micro secondary">
+                            {row.armB.summary}
+                          </span>
+                        </button>
+                      ) : (
+                        <div className="dual-lane-cell muted type-micro mono">
+                          — (no step)
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : timeline && timeline.steps.length > 0 ? (
+                <div className="timeline-track-list">
+                  {timeline.steps.map((step, idx) => {
+                    const isDiv =
+                      firstDivergenceStep > 0 &&
+                      step.stepSeq === firstDivergenceStep;
+                    const isSel = selectedStep?.stepSeq === step.stepSeq;
+                    const ringState = isDiv
+                      ? "divergence"
+                      : step.isError
+                        ? "fail"
+                        : "pass";
+                    return (
+                      <button
+                        key={step.stepSeq}
+                        type="button"
+                        className={`timeline-node${isSel ? " active" : ""}${isDiv ? " divergence" : ""}`}
+                        onClick={() => onSelectStep(step)}
+                      >
+                        <div className="timeline-rail-col">
+                          <span className="station-ring" data-state={ringState} />
+                          {idx < timeline.steps.length - 1 && (
+                            <span className="station-line" />
                           )}
                         </div>
-                        <p className="prose">{step.summary}</p>
-                      </div>
 
-                      <span className="mono type-micro muted">
-                        T{step.turnSeq} · {step.durationMs}ms · {step.tokens} tok
-                      </span>
+                        <div className="stack-sm">
+                          <div className="row-inline">
+                            <strong>{step.title}</strong>
+                            <span className="type-micro mono muted">
+                              {step.kind}
+                            </span>
+                            {isDiv && (
+                              <span className="divergence-tag">
+                                First Divergence
+                              </span>
+                            )}
+                          </div>
+                          <p className="prose">{step.summary}</p>
+                        </div>
+
+                        <span className="mono type-micro muted">
+                          T{step.turnSeq} · {step.durationMs}ms · {step.tokens}{" "}
+                          tok
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="empty-state-box">
+                  <p className="prose">
+                    이 버전 쌍에 대해 기록된 A/B 실행 궤적이 아직 없습니다. A/B
+                    비교 실험을 실행하면 턴별 행동 분기점(Divergence)이 여기에
+                    표시됩니다.
+                  </p>
+                  {onOpenPlaygroundCompare && (
+                    <div className="row-inline">
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        onClick={onOpenPlaygroundCompare}
+                      >
+                        <IconSparkles size={13} />
+                        <span>A/B 비교 실험 열기</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
+        {/* Primary Tab 3: Verdicts & Runs (Grouped Sub-Selector for Verdicts | Runs | Output | Context) */}
+        {primaryTab === "inspect" && (
+          <>
+            <div
+              className="filter-bar"
+              data-testid="timeline-inspect-subtabs"
+            >
+              <div
+                className="filter-group"
+                role="tablist"
+                aria-label="Verdicts and runs detail panels"
+              >
+                {(
+                  [
+                    ["verdicts", `Verdicts (${verdicts.length})`],
+                    ["runs", `Runs (${runsCount})`],
+                    ["output", "Output"],
+                    ["context", `Context (${bundle.contextDeltas.length})`],
+                  ] as const
+                ).map(([sectionId, sectionLabel]) => {
+                  const isActive = inspectSection === sectionId;
+                  return (
+                    <button
+                      key={sectionId}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      className={`filter-chip${isActive ? " active" : ""}`}
+                      data-testid={`timeline-inspect-${sectionId}`}
+                      onClick={() => setInspectSection(sectionId)}
+                    >
+                      {sectionLabel}
                     </button>
                   );
                 })}
               </div>
-            ) : (
-              <div className="empty-state-box">
-                <p className="prose">
-                  이 두 버전에 대해 아직 기록된 A/B 실행 궤적이 없습니다. Playground에서
-                  빠른 v1 vs v2 비교 실험을 실행하면 턴별 행동 분기점(Divergence)과
-                  통계 판정이 여기에 표시됩니다.
-                </p>
-                {onOpenPlaygroundCompare && (
-                  <div className="row-inline">
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-primary"
-                      onClick={onOpenPlaygroundCompare}
-                    >
-                      <IconSparkles size={13} />
-                      <span>Playground에서 v1 vs v2 빠르게 비교하기</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </section>
-        )}
 
-        {/* Tab 2: Full Case × Grader Verdict Matrix */}
-        {bottomTab === "verdicts" && (
-          <section className="timeline-canvas stack-md">
-            <div className="row-between">
               <div className="row-inline">
-                <h3 className="type-heading">
-                  Case × Grader Verdict Matrix (Fisher Exact)
-                </h3>
-                <HelpTip
-                  align="left"
-                  title="Fisher Verdict 판정표 읽는 법"
-                  body="각 테스트 케이스와 채점기(Grader) 조합별로 Arm A와 Arm B의 통과 횟수(k/N) 및 양측 Fisher 정확 검정 p-value를 계산합니다."
-                  impact="Adoption 컬럼이 allowed인 경우에만 새 버전이 기존 버전 대비 통계적으로 일관된 우위를 확보했음을 의미합니다."
-                />
+                <span className="mono type-micro muted">
+                  env_failures: {envFailuresTotal}
+                </span>
               </div>
-              <span className="mono type-micro muted">
-                env_failures total: {envFailuresTotal}
-              </span>
             </div>
-            {verdicts.length === 0 ? (
-              <p className="prose muted">
-                No formal verdicts computed yet for this experiment.
-              </p>
-            ) : (
-              <table className="hairline-table">
-                <thead>
-                  <tr>
-                    <th>Case</th>
-                    <th>Grader</th>
-                    <th>Arm A</th>
-                    <th>Arm B</th>
-                    <th>Env Fail</th>
-                    <th>Verdict</th>
-                    <th>Fisher p</th>
-                    <th>Adoption</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {verdicts.map((v, idx) => (
-                    <tr key={`${v.caseId}-${v.graderId}-${idx}`}>
-                      <td className="mono type-micro">{v.caseId.slice(0, 12)}</td>
-                      <td className="mono type-micro">{v.graderId || "overall"}</td>
-                      <td className="mono tnum">
-                        {v.kA}/{v.nA}
-                      </td>
-                      <td className="mono tnum">
-                        {v.kB}/{v.nB}
-                      </td>
-                      <td className="mono tnum">{v.envFailures}</td>
-                      <td className="mono">
-                        <strong>{v.result}</strong>
-                      </td>
-                      <td className="mono tnum">{v.fisherP.toFixed(4)}</td>
-                      <td className="mono type-micro">
-                        <span
-                          className={`badge-mono ${
-                            v.adoptionAllowed ? "pass" : "warn"
-                          }`}
-                        >
-                          {v.adoptionAllowed ? "allowed" : "hold"}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
-        )}
 
-        {/* Tab 3: Runs, Grader Results & 9 Behaviour Events (F-10, F-12) */}
-        {bottomTab === "runs" && (
-          <section className="timeline-canvas stack-md">
-            <div className="split-2">
-              <div className="stack-sm">
-                <h3 className="type-heading">
-                  Experiment Runs ({experimentDetail?.runs.length ?? 0})
-                </h3>
-                {!experimentDetail || experimentDetail.runs.length === 0 ? (
-                  <p className="prose muted">No runs recorded yet.</p>
-                ) : (
-                  <table className="hairline-table">
-                    <thead>
-                      <tr>
-                        <th>Run</th>
-                        <th>Arm</th>
-                        <th>Status</th>
-                        <th>Cost</th>
-                        <th>Dur</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {experimentDetail.runs.map((run) => (
-                        <tr
-                          key={run.id}
-                          onClick={() => onSelectRun(run.id)}
-                          className={
-                            activeRunId === run.id ? "active" : undefined
-                          }
-                        >
-                          <td>
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-ghost mono"
-                              onClick={() => onSelectRun(run.id)}
-                            >
-                              <span>{run.id.slice(0, 8)}</span>
-                            </button>
-                          </td>
-                          <td className="mono type-micro">
-                            {run.arm ?? "—"} #{run.repeat}
-                          </td>
-                          <td className="mono type-micro">
-                            <span
-                              className={`badge-mono ${
-                                run.status === "passed"
-                                  ? "pass"
-                                  : run.status === "env_failed"
-                                    ? "warn"
-                                    : "fail"
-                              }`}
-                            >
-                              {run.status}
-                            </span>
-                          </td>
-                          <td className="mono tnum type-micro">
-                            ${run.costUsd.toFixed(4)}
-                          </td>
-                          <td className="mono tnum type-micro">
-                            {run.durationMs}ms
-                          </td>
+            <div className="stage-scroll stack-md">
+              {/* Sub-panel 1: Full Case × Grader Verdict Matrix */}
+              {inspectSection === "verdicts" && (
+                <section className="stack-md">
+                  <div className="row-between">
+                    <h3
+                      className="type-heading"
+                      title="각 테스트 케이스·채점기별 통과율(k/N)과 양측 Fisher 정확 검정 유의확률(p-value) 판정표입니다."
+                    >
+                      Case × Grader Verdict Matrix (Fisher Exact)
+                    </h3>
+                    {activeExperimentId && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={onOpenBlindVote}
+                        title="블라인드 쌍대 투표 열기"
+                      >
+                        <span>Blind Vote 열기</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {verdicts.length === 0 ? (
+                    <p className="prose muted">
+                      No formal verdicts computed yet for this experiment.
+                    </p>
+                  ) : (
+                    <table className="hairline-table">
+                      <thead>
+                        <tr>
+                          <th>Case</th>
+                          <th>Grader</th>
+                          <th>Arm A</th>
+                          <th>Arm B</th>
+                          <th>Env Fail</th>
+                          <th>Verdict</th>
+                          <th>Fisher p</th>
+                          <th>Adoption</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
+                      </thead>
+                      <tbody>
+                        {verdicts.map((v, idx) => (
+                          <tr key={`${v.caseId}-${v.graderId}-${idx}`}>
+                            <td className="mono type-micro">
+                              {v.caseId.slice(0, 12)}
+                            </td>
+                            <td className="mono type-micro">
+                              {v.graderId || "overall"}
+                            </td>
+                            <td className="mono tnum">
+                              {v.kA}/{v.nA}
+                            </td>
+                            <td className="mono tnum">
+                              {v.kB}/{v.nB}
+                            </td>
+                            <td className="mono tnum">{v.envFailures}</td>
+                            <td className="mono">
+                              <strong>{v.result}</strong>
+                            </td>
+                            <td className="mono tnum">
+                              {v.fisherP.toFixed(4)}
+                            </td>
+                            <td className="mono type-micro">
+                              <StatusBadge
+                                tone={v.adoptionAllowed ? "pass" : "warn"}
+                                mono
+                              >
+                                {v.adoptionAllowed ? "allowed" : "hold"}
+                              </StatusBadge>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </section>
+              )}
 
-              <div className="stack-sm">
-                <h3 className="type-heading">
-                  Run Grader Results &amp; Behaviour Events
-                </h3>
-                {!activeRunDetail ? (
-                  <p className="prose muted">
-                    Click any run on the left to load full grader results,
-                    behaviour events, context ledger, and artifacts.
-                  </p>
-                ) : (
-                  <>
-                    <div className="kv-grid">
-                      <span className="kv-key">Run ID</span>
-                      <span className="kv-val mono">{activeRunDetail.id}</span>
-                      <span className="kv-key">Models</span>
-                      <span className="kv-val mono">
-                        {activeRunDetail.answeredModels.join(", ") || "—"}
-                      </span>
-                      <span className="kv-key">Capture</span>
-                      <span className="kv-val mono">
-                        {activeRunDetail.contextCaptureStatus}
-                      </span>
-                      {activeRunDetail.envFailureReason && (
+              {/* Sub-panel 2: Runs, Grader Results & Behaviour Events (F-10, F-12) */}
+              {inspectSection === "runs" && (
+                <section className="stack-md">
+                  <div className="split-2">
+                    <div className="stack-sm">
+                      <h3 className="type-heading">
+                        Experiment Runs ({runsCount})
+                      </h3>
+                      {!experimentDetail || runsCount === 0 ? (
+                        <p className="prose muted">No runs recorded yet.</p>
+                      ) : (
+                        <table className="hairline-table">
+                          <thead>
+                            <tr>
+                              <th>Run</th>
+                              <th>Arm</th>
+                              <th>Status</th>
+                              <th>Cost</th>
+                              <th>Dur</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {experimentDetail.runs.map((run) => (
+                              <tr
+                                key={run.id}
+                                onClick={() => onSelectRun(run.id)}
+                                className={
+                                  activeRunId === run.id ? "active" : undefined
+                                }
+                              >
+                                <td>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm btn-ghost mono"
+                                    onClick={() => onSelectRun(run.id)}
+                                  >
+                                    <span>{run.id.slice(0, 8)}</span>
+                                  </button>
+                                </td>
+                                <td className="mono type-micro">
+                                  {run.arm ?? "—"} #{run.repeat}
+                                </td>
+                                <td className="mono type-micro">
+                                  <StatusBadge
+                                    tone={resolveRunStatusTone(run.status)}
+                                    mono
+                                  >
+                                    {run.status}
+                                  </StatusBadge>
+                                </td>
+                                <td className="mono tnum type-micro">
+                                  ${run.costUsd.toFixed(4)}
+                                </td>
+                                <td className="mono tnum type-micro">
+                                  {run.durationMs}ms
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+
+                    <div className="stack-sm">
+                      <h3 className="type-heading">
+                        Run Grader Results &amp; Behaviour Events
+                      </h3>
+                      {!activeRunDetail ? (
+                        <p className="prose muted">
+                          Click any run on the left to load full grader results,
+                          behaviour events, context ledger, and artifacts.
+                        </p>
+                      ) : (
                         <>
-                          <span className="kv-key">Env Failure</span>
-                          <span className="kv-val mono">
-                            {activeRunDetail.envFailureReason}
-                          </span>
+                          <div className="kv-grid">
+                            <span className="kv-key">Run ID</span>
+                            <span className="kv-val mono">
+                              {activeRunDetail.id}
+                            </span>
+                            <span className="kv-key">Models</span>
+                            <span className="kv-val mono">
+                              {activeRunDetail.answeredModels.join(", ") || "—"}
+                            </span>
+                            <span className="kv-key">Capture</span>
+                            <span className="kv-val mono">
+                              {activeRunDetail.contextCaptureStatus}
+                            </span>
+                            {activeRunDetail.envFailureReason && (
+                              <>
+                                <span className="kv-key">Env Failure</span>
+                                <span className="kv-val mono">
+                                  {activeRunDetail.envFailureReason}
+                                </span>
+                              </>
+                            )}
+                          </div>
+
+                          <div className="stack-sm">
+                            <span className="type-micro muted">
+                              Grader Results (
+                              {activeRunDetail.graderResults.length})
+                            </span>
+                            {activeRunDetail.graderResults.length === 0 ? (
+                              <span className="type-micro muted">
+                                None recorded.
+                              </span>
+                            ) : (
+                              activeRunDetail.graderResults.map((gr, idx) => (
+                                <div key={idx} className="hairline-row stack-sm">
+                                  <div className="row-between mono type-micro">
+                                    <strong>{gr.graderId}</strong>
+                                    <StatusBadge
+                                      tone={
+                                        gr.result === "pass" ? "pass" : "fail"
+                                      }
+                                      mono
+                                    >
+                                      {gr.result}
+                                    </StatusBadge>
+                                  </div>
+                                  <p className="type-micro secondary">
+                                    {gr.reason}
+                                  </p>
+                                </div>
+                              ))
+                            )}
+                          </div>
+
+                          <div className="stack-sm">
+                            <span className="type-micro muted">
+                              Behaviour Events (
+                              {activeRunDetail.behaviourEvents.length})
+                            </span>
+                            {activeRunDetail.behaviourEvents.length === 0 ? (
+                              <span className="type-micro muted">
+                                Zero behaviour events recorded.
+                              </span>
+                            ) : (
+                              activeRunDetail.behaviourEvents.map((ev) => (
+                                <div
+                                  key={ev.seq}
+                                  className="hairline-row row-between mono type-micro"
+                                >
+                                  <span>
+                                    <span
+                                      className={`dot ${
+                                        ev.isError ? "dot-fail" : "dot-focus"
+                                      }`}
+                                    />{" "}
+                                    {ev.kind}: {ev.subject}
+                                  </span>
+                                  <span className="muted">#{ev.seq}</span>
+                                </div>
+                              ))
+                            )}
+                          </div>
                         </>
                       )}
                     </div>
+                  </div>
+                </section>
+              )}
 
-                    <div className="stack-sm">
-                      <span className="type-micro muted">
-                        Grader Results ({activeRunDetail.graderResults.length})
-                      </span>
-                      {activeRunDetail.graderResults.length === 0 ? (
-                        <span className="type-micro muted">None recorded.</span>
-                      ) : (
-                        activeRunDetail.graderResults.map((gr, idx) => (
-                          <div key={idx} className="hairline-row stack-sm">
-                            <div className="row-between mono type-micro">
-                              <strong>{gr.graderId}</strong>
-                              <span
-                                className={`badge-mono ${
-                                  gr.result === "pass" ? "pass" : "fail"
-                                }`}
-                              >
-                                {gr.result}
-                              </span>
-                            </div>
-                            <p className="type-micro secondary">{gr.reason}</p>
-                          </div>
-                        ))
-                      )}
+              {/* Sub-panel 3: Output & Artifact Diff (F-14, N-10) */}
+              {inspectSection === "output" && (
+                <section className="stack-md">
+                  {bundle.replyDiff ? (
+                    <div className="split-2">
+                      <div className="stack-sm">
+                        <h3 className="type-heading">
+                          Arm A Reply ({bundle.replyDiff.aRunId.slice(0, 8)})
+                        </h3>
+                        <pre className="code-block">
+                          {bundle.replyDiff.aText}
+                        </pre>
+                      </div>
+                      <div className="stack-sm">
+                        <h3 className="type-heading">
+                          Arm B Reply ({bundle.replyDiff.bRunId.slice(0, 8)})
+                        </h3>
+                        <pre className="code-block">
+                          {bundle.replyDiff.bText}
+                        </pre>
+                      </div>
                     </div>
-
-                    <div className="stack-sm">
-                      <span className="type-micro muted">
-                        Behaviour Events ({activeRunDetail.behaviourEvents.length})
-                      </span>
-                      {activeRunDetail.behaviourEvents.length === 0 ? (
-                        <span className="type-micro muted">
-                          Zero behaviour events recorded.
-                        </span>
-                      ) : (
-                        activeRunDetail.behaviourEvents.map((ev) => (
-                          <div
-                            key={ev.seq}
-                            className="hairline-row row-between mono type-micro"
-                          >
-                            <span>
-                              <span
-                                className={`dot ${
-                                  ev.isError ? "dot-fail" : "dot-focus"
-                                }`}
-                              />{" "}
-                              {ev.kind}: {ev.subject}
-                            </span>
-                            <span className="muted">#{ev.seq}</span>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
-            </div>
-          </section>
-        )}
-
-        {/* Tab 4: Output & Artifact Diff (F-14, N-10) */}
-        {bottomTab === "output" && (
-          <section className="timeline-canvas stack-md">
-            {bundle.replyDiff ? (
-              <div className="split-2">
-                <div className="stack-sm">
-                  <h3 className="type-heading">
-                    Arm A Reply ({bundle.replyDiff.aRunId.slice(0, 8)})
-                  </h3>
-                  <pre className="code-block">{bundle.replyDiff.aText}</pre>
-                </div>
-                <div className="stack-sm">
-                  <h3 className="type-heading">
-                    Arm B Reply ({bundle.replyDiff.bRunId.slice(0, 8)})
-                  </h3>
-                  <pre className="code-block">{bundle.replyDiff.bText}</pre>
-                </div>
-              </div>
-            ) : (
-              <p className="prose muted">
-                No paired run reply diff available for this version pair yet.
-              </p>
-            )}
-
-            {bundle.writtenFileDiffs.map((wf) => (
-              <div key={wf.path} className="stack-sm">
-                <div className="row-between">
-                  <h3 className="type-heading mono">
-                    Written Artifact: {wf.path} ({wf.status})
-                  </h3>
-                  <span className="type-micro mono muted">
-                    격리 샌드박스 미리보기 (스크립트 차단됨)
-                  </span>
-                </div>
-                {(wf.bContent ?? wf.aContent) && (
-                  <SandboxedArtifactFrame
-                    title={wf.path}
-                    content={wf.bContent ?? wf.aContent ?? ""}
-                    contentType="text/html; charset=utf-8"
-                  />
-                )}
-              </div>
-            ))}
-          </section>
-        )}
-
-        {/* Tab 5: Per-Turn Outbound Context Deltas (F-47) */}
-        {bottomTab === "context" && (
-          <section className="timeline-canvas stack-md">
-            <h3 className="type-heading">Per-Turn Outbound Context Deltas</h3>
-            {bundle.contextDeltas.length === 0 ? (
-              <p className="prose muted">
-                No paired context turn deltas recorded for this comparison yet.
-              </p>
-            ) : (
-              <table className="hairline-table">
-                <thead>
-                  <tr>
-                    <th>Turn</th>
-                    <th>Segment</th>
-                    <th>Arm A (tok)</th>
-                    <th>Arm B (tok)</th>
-                    <th>Delta</th>
-                    <th>System / Tools</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {bundle.contextDeltas.flatMap((td) =>
-                    td.segmentDeltas.map((sd, idx) => (
-                      <tr key={`${td.turnSeq}-${sd.kind}-${idx}`}>
-                        <td className="mono">T{td.turnSeq}</td>
-                        <td className="mono">{sd.kind}</td>
-                        <td className="mono tnum">{sd.aEstTokens}</td>
-                        <td className="mono tnum">{sd.bEstTokens}</td>
-                        <td className="mono tnum">
-                          {sd.deltaEstTokens >= 0
-                            ? `+${sd.deltaEstTokens}`
-                            : sd.deltaEstTokens}
-                        </td>
-                        <td className="mono type-micro muted">
-                          sys:{td.systemPromptChanged ? "changed" : "same"} ·
-                          tools:{td.toolsChanged ? "changed" : "same"}
-                        </td>
-                      </tr>
-                    )),
+                  ) : (
+                    <p className="prose muted">
+                      No paired run reply diff available for this version pair
+                      yet.
+                    </p>
                   )}
-                </tbody>
-              </table>
-            )}
-          </section>
+
+                  {bundle.writtenFileDiffs.map((wf) => (
+                    <div key={wf.path} className="stack-sm">
+                      <div className="row-between">
+                        <h3 className="type-heading mono">
+                          Written Artifact: {wf.path} ({wf.status})
+                        </h3>
+                        <span className="type-micro mono muted">
+                          격리 샌드박스 미리보기 (스크립트 차단됨)
+                        </span>
+                      </div>
+                      {(wf.bContent ?? wf.aContent) && (
+                        <SandboxedArtifactFrame
+                          title={wf.path}
+                          content={wf.bContent ?? wf.aContent ?? ""}
+                          contentType="text/html; charset=utf-8"
+                        />
+                      )}
+                    </div>
+                  ))}
+                </section>
+              )}
+
+              {/* Sub-panel 4: Per-Turn Outbound Context Deltas (F-47) */}
+              {inspectSection === "context" && (
+                <section className="stack-md">
+                  <h3 className="type-heading">
+                    Per-Turn Outbound Context Deltas
+                  </h3>
+                  {bundle.contextDeltas.length === 0 ? (
+                    <p className="prose muted">
+                      No paired context turn deltas recorded for this comparison
+                      yet.
+                    </p>
+                  ) : (
+                    <table className="hairline-table">
+                      <thead>
+                        <tr>
+                          <th>Turn</th>
+                          <th>Segment</th>
+                          <th>Arm A (tok)</th>
+                          <th>Arm B (tok)</th>
+                          <th>Delta</th>
+                          <th>System / Tools</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {bundle.contextDeltas.flatMap((td) =>
+                          td.segmentDeltas.map((sd, idx) => (
+                            <tr key={`${td.turnSeq}-${sd.kind}-${idx}`}>
+                              <td className="mono">T{td.turnSeq}</td>
+                              <td className="mono">{sd.kind}</td>
+                              <td className="mono tnum">{sd.aEstTokens}</td>
+                              <td className="mono tnum">{sd.bEstTokens}</td>
+                              <td className="mono tnum">
+                                {sd.deltaEstTokens >= 0
+                                  ? `+${sd.deltaEstTokens}`
+                                  : sd.deltaEstTokens}
+                              </td>
+                              <td className="mono type-micro muted">
+                                sys:{td.systemPromptChanged ? "changed" : "same"}{" "}
+                                · tools:{td.toolsChanged ? "changed" : "same"}
+                              </td>
+                            </tr>
+                          )),
+                        )}
+                      </tbody>
+                    </table>
+                  )}
+                </section>
+              )}
+            </div>
+          </>
         )}
 
-        {/* Tab 6: Structural Placement & Positional Impact Debugger (F-51) */}
-        {bottomTab === "placement" && (
-          <section className="timeline-canvas stack-md">
+        {/* Primary Tab 4: Structural Placement & Positional Impact Debugger (F-51) */}
+        {primaryTab === "placement" && (
+          <div className="stage-scroll stack-md">
             <PlacementDebuggerPanel
               client={client}
               projectId={projectId}
               activeVersionId={
                 activeVersionId ?? bundle.bVersionId ?? bundle.aVersionId
               }
-              activeFilePath={activeFilePath || primaryFileDiff?.path || "SKILL.md"}
+              activeFilePath={
+                activeFilePath || primaryFileDiff?.path || "SKILL.md"
+              }
               fallbackText={bContent || aContent || undefined}
               onSweepVersionsCreated={onSweepVersionsCreated}
             />
-          </section>
+          </div>
         )}
       </div>
     </div>
