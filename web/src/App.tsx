@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { ApiError, apiClient, type GraderSpecInput } from "./api/client";
 import type {
+  AgentConfigDTO,
+  AgentProviderDTO,
   AnalysisDTO,
   AuditEntryDTO,
   BackupConfigDTO,
@@ -27,7 +29,6 @@ import type {
   ReviewDTO,
   RuleEvidenceSummaryDTO,
   RunDetailDTO,
-  RunnerConfigDTO,
   RunnerDetailDTO,
   RunnerInfoDTO,
   ScenarioDTO,
@@ -38,7 +39,7 @@ import type {
   WorkshopDTO,
 } from "./api/schemas";
 import { ZooromptWSClient, buildLocalWSUrl } from "./api/ws";
-import { AgentConnectModal } from "./components/AgentConnectModal";
+import { AgentCenterModal } from "./components/agent";
 import { BottomTelemetryStrip } from "./components/BottomTelemetryStrip";
 import { BrandLockup } from "./components/BrandMark";
 import {
@@ -164,8 +165,10 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
   const [workshops, setWorkshops] = useState<WorkshopDTO[]>([]);
   const [runners, setRunners] = useState<RunnerInfoDTO[]>([]);
   const [runnerDetails, setRunnerDetails] = useState<RunnerDetailDTO[]>([]);
-  const [runnerConfig, setRunnerConfig] = useState<RunnerConfigDTO | null>(null);
   const [runnerDetailsLoading, setRunnerDetailsLoading] = useState(false);
+  const [agentProviders, setAgentProviders] = useState<AgentProviderDTO[]>([]);
+  const [agentConfig, setAgentConfig] = useState<AgentConfigDTO | null>(null);
+  const [agentProvidersLoading, setAgentProvidersLoading] = useState(false);
   const [playbook, setPlaybook] = useState<ProjectPlaybookDTO | null>(null);
   const [playbookLoading, setPlaybookLoading] = useState(false);
   const [latestPlaygroundRun, setLatestPlaygroundRun] =
@@ -316,8 +319,69 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
   );
 
   const autoPickedRunnerRef = useRef(false);
+  const autoSyncedAgentRef = useRef(false);
   const activeProjectIdRef = useRef<string | null>(ws.activeProjectId);
   activeProjectIdRef.current = ws.activeProjectId;
+  const selectedRunnerRef = useRef<string>(ws.selectedRunner);
+  selectedRunnerRef.current = ws.selectedRunner;
+  const selectedEffortRef = useRef(ws.selectedEffort);
+  selectedEffortRef.current = ws.selectedEffort;
+
+  const refreshAgentProviders = useCallback(async () => {
+    setAgentProvidersLoading(true);
+    try {
+      const res = await apiClient.listAgentProviders();
+      setAgentProviders(res.items);
+      setAgentConfig(res.config);
+
+      const currentId = selectedRunnerRef.current;
+      const currentItem = res.items.find((p) => p.id === currentId);
+      const defaultItem = res.config.defaultProviderId
+        ? res.items.find((p) => p.id === res.config.defaultProviderId)
+        : undefined;
+      const firstVerified = [...res.items]
+        .sort((a, b) => a.priority - b.priority)
+        .find((p) => p.verified);
+
+      const resolvedEffort =
+        res.config.defaultEffort === "low" ||
+        res.config.defaultEffort === "medium" ||
+        res.config.defaultEffort === "high"
+          ? res.config.defaultEffort
+          : selectedEffortRef.current;
+
+      const shouldAutoSync = !autoSyncedAgentRef.current || !currentItem?.verified;
+      if (!autoSyncedAgentRef.current) {
+        autoSyncedAgentRef.current = true;
+      }
+      if (shouldAutoSync) {
+        if (defaultItem && defaultItem.verified) {
+          dispatch({
+            type: "SET_RUNNER",
+            runner: defaultItem.id,
+            model:
+              res.config.defaultModel ||
+              defaultItem.verifiedModel ||
+              defaultItem.defaultModel,
+            mode: defaultItem.supportsHarness ? "harness" : "controlled",
+            effort: resolvedEffort,
+          });
+        } else if (firstVerified && !currentItem?.verified) {
+          dispatch({
+            type: "SET_RUNNER",
+            runner: firstVerified.id,
+            model: firstVerified.verifiedModel || firstVerified.defaultModel,
+            mode: firstVerified.supportsHarness ? "harness" : "controlled",
+            effort: resolvedEffort,
+          });
+        }
+      }
+    } catch (err) {
+      console.warn("[zoorompt] refreshAgentProviders failed:", err);
+    } finally {
+      setAgentProvidersLoading(false);
+    }
+  }, []);
 
   const refreshRunnerDetails = useCallback(async () => {
     setRunnerDetailsLoading(true);
@@ -342,7 +406,6 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         detailsRes.status === "fulfilled" ? detailsRes.value : [];
       const cfg = cfgRes.status === "fulfilled" ? cfgRes.value : null;
       if (detailsRes.status === "fulfilled") setRunnerDetails(details);
-      if (cfgRes.status === "fulfilled") setRunnerConfig(cfg);
 
       // Auto-select persisted default or highest-priority available & auth-ready agent once on startup.
       if (!autoPickedRunnerRef.current && details.length > 0) {
@@ -385,6 +448,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
   }, []);
 
   const refreshSystemState = useCallback(async () => {
+    void refreshAgentProviders();
     void refreshRunnerDetails();
     void refreshThemes();
     const [
@@ -486,7 +550,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     } else {
       handleApiError(projectsRes.reason, "Failed to load projects");
     }
-  }, [handleApiError, refreshRunnerDetails, refreshThemes]);
+  }, [handleApiError, refreshAgentProviders, refreshRunnerDetails, refreshThemes]);
 
   // Boot & Auth State Machine (D-18, RT-01)
   const startBootstrap = useCallback(
@@ -1412,9 +1476,12 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     }
   };
 
+  const selectedAgentProvider =
+    agentProviders.find((p) => p.id === ws.selectedRunner) ?? null;
   const selectedRunnerDetail =
     runnerDetails.find((r) => r.id === ws.selectedRunner) ?? null;
   const hasReadyOAuthOrLocalRunner =
+    agentProviders.some((p) => p.verified || (p.available && p.authReady)) ||
     runnerDetails.some((r) => r.available && r.authReady) ||
     runners.some(
       (r) =>
@@ -1423,12 +1490,16 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
           r.id === "antigravity" ||
           r.id === "ollama"),
     );
-  const selectedReady = selectedRunnerDetail
-    ? selectedRunnerDetail.available && selectedRunnerDetail.authReady
-    : hasReadyOAuthOrLocalRunner;
+  const selectedReady = selectedAgentProvider
+    ? selectedAgentProvider.verified ||
+      (selectedAgentProvider.available && selectedAgentProvider.authReady)
+    : selectedRunnerDetail
+      ? selectedRunnerDetail.available && selectedRunnerDetail.authReady
+      : hasReadyOAuthOrLocalRunner;
   const effectiveOfflineMode =
     ws.capabilities.offlineMode ||
     (!runnerDetailsLoading &&
+      !agentProvidersLoading &&
       ws.offlineMode &&
       !selectedReady &&
       !hasReadyOAuthOrLocalRunner);
@@ -1448,6 +1519,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         activeProject={activeProject}
         runners={runners}
         runnerDetails={runnerDetails}
+        agentProviders={agentProviders}
         selectedRunner={ws.selectedRunner}
         selectedModel={ws.selectedModel}
         selectedMode={ws.selectedMode}
@@ -1479,6 +1551,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         onSetUIMode={(mode) => dispatch({ type: "SET_UI_MODE", mode })}
         onOpenAgentCenter={() => {
           dispatch({ type: "SET_AGENT_MODAL_OPEN", open: true });
+          void refreshAgentProviders();
           void refreshRunnerDetails();
         }}
         onOpenCommandPalette={() =>
@@ -1600,6 +1673,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
               onSelectFile={(path) => dispatch({ type: "SELECT_FILE", path })}
               onOpenAgentCenter={() => {
                 dispatch({ type: "SET_AGENT_MODAL_OPEN", open: true });
+                void refreshAgentProviders();
                 void refreshRunnerDetails();
               }}
               onOpenTutorials={() =>
@@ -2471,6 +2545,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
                     type: "SET_SECRETS_STATUS",
                     secretsStatus: res.providers,
                   });
+                  await refreshAgentProviders();
                   showToast(
                     "pass",
                     `Stored ${provider} in non-synced OS Keychain (N-08).`,
@@ -2488,6 +2563,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
                     type: "SET_SECRETS_STATUS",
                     secretsStatus: res.providers,
                   });
+                  await refreshAgentProviders();
                   showToast(
                     "info",
                     `Removed ${provider} from OS Keychain.`,
@@ -2872,57 +2948,54 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
       />
 
       {/* AI Agent Connection Center Modal */}
-      <AgentConnectModal
+      <AgentCenterModal
         open={ws.agentModalOpen}
-        runnerDetails={runnerDetails}
-        runnerConfig={runnerConfig}
-        secretsStatus={secretsStatus}
-        selectedRunner={ws.selectedRunner}
+        providers={agentProviders}
+        agentConfig={agentConfig}
+        selectedProviderId={ws.selectedRunner}
         selectedModel={ws.selectedModel}
-        selectedEffort={ws.selectedEffort}
-        loading={runnerDetailsLoading}
+        loading={agentProvidersLoading}
         onClose={() => dispatch({ type: "SET_AGENT_MODAL_OPEN", open: false })}
-        onRefresh={refreshRunnerDetails}
-        onSelectAgent={(runner, model, effort) => {
-          const detail = runnerDetails.find((r) => r.id === runner);
+        onRefresh={refreshAgentProviders}
+        onSaveConfig={async (cfg) => {
+          const saved = await apiClient.saveAgentConfig(cfg);
+          setAgentConfig(saved);
+          await refreshAgentProviders();
+          return saved;
+        }}
+        onTestConnection={async (req) => {
+          const res = await apiClient.testAgentConnection(req);
+          await refreshAgentProviders();
+          return res;
+        }}
+        onCheckWorkspace={async (path, createIfMissing) =>
+          apiClient.checkAgentWorkspace({ path, createIfMissing })
+        }
+        onSaveSecret={async (secretKeyName, secretValue) => {
+          await apiClient.setSecret(secretKeyName, secretValue);
+          const st = await apiClient.getSecretsStatus();
+          setSecretsStatus(st.providers);
+          dispatch({
+            type: "SET_SECRETS_STATUS",
+            secretsStatus: st.providers,
+          });
+          await refreshAgentProviders();
+        }}
+        onSelectActiveProvider={(providerId, model) => {
+          const nextMode =
+            providerId === "claudecode" ||
+            providerId === "antigravity" ||
+            providerId === "codex"
+              ? ws.selectedMode
+              : "controlled";
           dispatch({
             type: "SET_RUNNER",
-            runner,
+            runner: providerId,
             model,
-            mode: detail?.supportsHarness === false ? "controlled" : ws.selectedMode,
-            effort: effort ?? ws.selectedEffort,
+            mode: nextMode,
+            effort: ws.selectedEffort,
           });
-          showToast("pass", `AI Agent를 ${runner} (${model})로 전환했습니다.`);
-        }}
-        onTestRunner={(runner, model, effort) =>
-          apiClient.testRunner({ runner, model, effort })
-        }
-        onSaveConfig={async (cfg) => {
-          try {
-            const saved = await apiClient.saveRunnerConfig(cfg);
-            setRunnerConfig(saved);
-            await refreshRunnerDetails();
-            showToast("pass", "AI Agent 설정을 저장했습니다.");
-            return saved;
-          } catch (err) {
-            handleApiError(err, "AI Agent 설정 저장 실패");
-            return null;
-          }
-        }}
-        onSaveSecret={async (provider, value) => {
-          try {
-            await apiClient.setSecret(provider, value);
-            const res = await apiClient.getSecretsStatus();
-            setSecretsStatus(res.providers);
-            dispatch({
-              type: "SET_SECRETS_STATUS",
-              secretsStatus: res.providers,
-            });
-            await refreshRunnerDetails();
-            showToast("pass", `${provider} 키를 OS Keychain에 저장했습니다 (N-08).`);
-          } catch (err) {
-            handleApiError(err, `API 키 저장(${provider}) 실패`);
-          }
+          showToast("pass", `활성 에이전트 변경: ${providerId} (${model})`);
         }}
       />
 

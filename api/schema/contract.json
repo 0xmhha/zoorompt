@@ -4140,6 +4140,307 @@
         "authorConfirmedConsent": { "type": "boolean" }
       },
       "description": "POST /api/attestation/submit Row 27 consent-confirmed attestation egress request (F-56, D-24, D-26)."
+    },
+    "AgentCategory": {
+      "type": "string",
+      "enum": ["client", "api"],
+      "description": "Unified AgentManager provider category distinguishing local CLI AI Agent Clients from direct LLM HTTP APIs."
+    },
+    "AgentAuthKind": {
+      "type": "string",
+      "enum": ["cli_session", "api_key", "hf_token", "loopback_local", "none"],
+      "description": "Authentication mechanism required by an AgentManager provider."
+    },
+    "AgentModelOptionDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "tier", "recommended"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "tier": { "type": "string" },
+        "recommended": { "type": "boolean" }
+      },
+      "description": "Selectable model option advertised or dynamically discovered for an AgentManager provider."
+    },
+    "AgentProviderSettingsDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "binaryPath": { "type": "string" },
+        "clientConfigDir": { "type": "string" },
+        "baseUrl": { "type": "string" },
+        "defaultModel": { "type": "string" },
+        "endpointMode": { "type": "string" }
+      },
+      "description": "Non-secret per-provider overrides persisted in agent_config.json (N-08)."
+    },
+    "ClientHomeInspectionDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "configuredPath",
+        "resolvedPath",
+        "exists",
+        "readable",
+        "instructionFiles",
+        "skillsCount",
+        "pluginsCount",
+        "statusNote"
+      ],
+      "properties": {
+        "configuredPath": { "type": "string" },
+        "resolvedPath": { "type": "string" },
+        "exists": { "type": "boolean" },
+        "readable": { "type": "boolean" },
+        "instructionFiles": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "skillsCount": { "type": "integer", "minimum": 0 },
+        "pluginsCount": { "type": "integer", "minimum": 0 },
+        "statusNote": { "type": "string" }
+      },
+      "description": "Read-only metadata inspection of a CLI agent client home directory (~/.claude, ~/.codex, ~/.gemini)."
+    },
+    "WorkspaceCheckResultDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "configuredPath",
+        "resolvedPath",
+        "exists",
+        "writable",
+        "created",
+        "isDefault",
+        "statusNote"
+      ],
+      "properties": {
+        "configuredPath": { "type": "string" },
+        "resolvedPath": { "type": "string" },
+        "exists": { "type": "boolean" },
+        "writable": { "type": "boolean" },
+        "created": { "type": "boolean" },
+        "isDefault": { "type": "boolean" },
+        "statusNote": { "type": "string" }
+      },
+      "description": "Validation result for the user's prompt authoring workspace directory (default ~/.zoorompt)."
+    },
+    "VerifiedConnectionRecordDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "providerId",
+        "category",
+        "verified",
+        "verifiedAt",
+        "model",
+        "answeredModel",
+        "version",
+        "latencyMs",
+        "replyPreview",
+        "configFingerprint",
+        "workspaceDir"
+      ],
+      "properties": {
+        "providerId": { "type": "string", "minLength": 1 },
+        "category": { "$ref": "#/$defs/AgentCategory" },
+        "verified": { "type": "boolean" },
+        "verifiedAt": { "type": "string" },
+        "model": { "type": "string" },
+        "answeredModel": { "type": "string" },
+        "version": { "type": "string" },
+        "latencyMs": { "type": "integer", "minimum": 0 },
+        "replyPreview": { "type": "string" },
+        "configFingerprint": { "type": "string" },
+        "workspaceDir": { "type": "string" },
+        "clientConfigDir": { "type": "string" }
+      },
+      "description": "Persisted record of a passing live provider connection test bound to a deterministic configFingerprint."
+    },
+    "AgentConfigDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "defaultCategory",
+        "defaultProviderId",
+        "defaultModel",
+        "defaultEffort",
+        "workspaceDir",
+        "providers",
+        "verifiedConnections",
+        "updatedAt"
+      ],
+      "properties": {
+        "defaultCategory": { "$ref": "#/$defs/AgentCategory" },
+        "defaultProviderId": { "type": "string" },
+        "defaultModel": { "type": "string" },
+        "defaultEffort": { "type": "string" },
+        "workspaceDir": { "type": "string" },
+        "providers": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/AgentProviderSettingsDTO" }
+        },
+        "verifiedConnections": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/VerifiedConnectionRecordDTO" }
+        },
+        "updatedAt": { "type": "string" }
+      },
+      "description": "GET/PUT /api/agents/config non-secret unified AgentManager configuration (agent_config.json, mode 0600)."
+    },
+    "AgentProviderDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "category",
+        "priority",
+        "description",
+        "available",
+        "version",
+        "resolvedPath",
+        "authReady",
+        "authKind",
+        "authHint",
+        "authModes",
+        "secretKeyName",
+        "secretConfigured",
+        "defaultModel",
+        "recommendedModels",
+        "supportsHarness",
+        "supportsControlled",
+        "supportsCustomEndpoint",
+        "loopbackOnly",
+        "binaryPath",
+        "defaultBinary",
+        "clientConfigDir",
+        "defaultClientConfigDir",
+        "baseUrl",
+        "defaultBaseUrl",
+        "endpointMode",
+        "verified",
+        "configFingerprint"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "category": { "$ref": "#/$defs/AgentCategory" },
+        "priority": { "type": "integer" },
+        "description": { "type": "string" },
+        "available": { "type": "boolean" },
+        "version": { "type": "string" },
+        "resolvedPath": { "type": "string" },
+        "authReady": { "type": "boolean" },
+        "authKind": { "$ref": "#/$defs/AgentAuthKind" },
+        "authHint": { "type": "string" },
+        "authModes": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "secretKeyName": { "type": "string" },
+        "secretConfigured": { "type": "boolean" },
+        "defaultModel": { "type": "string" },
+        "recommendedModels": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AgentModelOptionDTO" }
+        },
+        "supportsHarness": { "type": "boolean" },
+        "supportsControlled": { "type": "boolean" },
+        "supportsCustomEndpoint": { "type": "boolean" },
+        "loopbackOnly": { "type": "boolean" },
+        "binaryPath": { "type": "string" },
+        "defaultBinary": { "type": "string" },
+        "clientConfigDir": { "type": "string" },
+        "defaultClientConfigDir": { "type": "string" },
+        "baseUrl": { "type": "string" },
+        "defaultBaseUrl": { "type": "string" },
+        "endpointMode": { "type": "string" },
+        "verified": { "type": "boolean" },
+        "verifiedAt": { "type": "string" },
+        "verifiedModel": { "type": "string" },
+        "verifiedLatencyMs": { "type": "integer", "minimum": 0 },
+        "configFingerprint": { "type": "string" },
+        "clientHome": { "$ref": "#/$defs/ClientHomeInspectionDTO" },
+        "remediation": { "type": "string" }
+      },
+      "description": "Unified status view for one AI Agent Client or LLM Model API provider."
+    },
+    "AgentProviderListResponseDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items", "config", "verifiedCount", "clientCount", "apiCount"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AgentProviderDTO" }
+        },
+        "config": { "$ref": "#/$defs/AgentConfigDTO" },
+        "verifiedCount": { "type": "integer", "minimum": 0 },
+        "clientCount": { "type": "integer", "minimum": 0 },
+        "apiCount": { "type": "integer", "minimum": 0 }
+      },
+      "description": "GET /api/agents/providers unified response with counts and active AgentConfig."
+    },
+    "AgentTestConnectionRequestDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["providerId"],
+      "properties": {
+        "providerId": { "type": "string", "minLength": 1 },
+        "model": { "type": "string" },
+        "effort": { "type": "string" },
+        "binaryPath": { "type": "string" },
+        "clientConfigDir": { "type": "string" },
+        "baseUrl": { "type": "string" },
+        "endpointMode": { "type": "string" },
+        "workspaceDir": { "type": "string" }
+      },
+      "description": "POST /api/agents/test live round-trip connection test request."
+    },
+    "AgentConnectionTestResultDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ok",
+        "providerId",
+        "category",
+        "model",
+        "answeredModel",
+        "version",
+        "latencyMs",
+        "replyPreview",
+        "verified"
+      ],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "providerId": { "type": "string", "minLength": 1 },
+        "category": { "$ref": "#/$defs/AgentCategory" },
+        "model": { "type": "string" },
+        "answeredModel": { "type": "string" },
+        "version": { "type": "string" },
+        "latencyMs": { "type": "integer", "minimum": 0 },
+        "replyPreview": { "type": "string" },
+        "verified": { "type": "boolean" },
+        "verifiedAt": { "type": "string" },
+        "configFingerprint": { "type": "string" },
+        "clientHome": { "$ref": "#/$defs/ClientHomeInspectionDTO" },
+        "workspace": { "$ref": "#/$defs/WorkspaceCheckResultDTO" },
+        "error": { "type": "string" },
+        "remediation": { "type": "string" }
+      },
+      "description": "POST /api/agents/test structured connection probe and verification outcome."
+    },
+    "AgentWorkspaceCheckRequestDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": { "type": "string" },
+        "createIfMissing": { "type": "boolean" }
+      },
+      "description": "POST /api/agents/workspace/check validation and optional directory creation request."
     }
   }
 }

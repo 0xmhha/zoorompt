@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/0xmhha/zoorompt/internal/agent/contracts"
 	"github.com/0xmhha/zoorompt/internal/diff"
 	"github.com/0xmhha/zoorompt/internal/egress"
 	"github.com/0xmhha/zoorompt/internal/engine"
@@ -138,10 +139,25 @@ func (s *Server) handleOptimizeVersion(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Model == "" {
-		if req.Runner != "" {
-			req.Model = defaultModelForRunner(req.Runner)
-		} else {
-			req.Model = s.loadRunnerConfig().DefaultModel
+		if req.Runner != "" && s.agentManager != nil {
+			if p, ok := s.agentManager.ResolveProvider(req.Runner); ok {
+				cfg := s.agentManager.GetConfig()
+				if ps, has := cfg.Providers[p.ID()]; has && strings.TrimSpace(ps.DefaultModel) != "" {
+					req.Model = strings.TrimSpace(ps.DefaultModel)
+				} else if dm := strings.TrimSpace(p.Metadata().DefaultModel); dm != "" {
+					req.Model = dm
+				}
+			}
+		}
+		if req.Model == "" {
+			if req.Runner != "" {
+				req.Model = defaultModelForRunner(req.Runner)
+			} else if s.agentManager != nil {
+				req.Model = s.agentManager.ResolveDefaultTarget(ctx).Model
+			}
+			if req.Model == "" {
+				req.Model = s.loadRunnerConfig().DefaultModel
+			}
 		}
 	}
 	if req.Model == "" {
@@ -220,7 +236,19 @@ func (s *Server) handleOptimizeVersion(w http.ResponseWriter, r *http.Request) {
 
 	// Determine loopback status and enforce egress.Gate.Prepare (D-10a, D-12, INF-15).
 	isLoopback := req.Runner == runners.RunnerOllama
-	if req.Runner != "" && s.deps.Runners != nil {
+	if req.Runner != "" && s.agentManager != nil {
+		if p, ok := s.agentManager.ResolveProvider(req.Runner); ok {
+			if ap, isAPI := p.(contracts.ModelAPIProvider); isAPI {
+				cfg := s.agentManager.GetConfig()
+				if ap.IsLoopbackOnly(cfg.Providers[p.ID()].BaseURL) {
+					isLoopback = true
+				}
+			} else if p.Capabilities().LoopbackOnly {
+				isLoopback = true
+			}
+		}
+	}
+	if !isLoopback && req.Runner != "" && s.deps.Runners != nil {
 		if rnr, ok := s.deps.Runners.Get(req.Runner); ok && rnr.Capabilities().LocalLoopbackOnly {
 			isLoopback = true
 		}
@@ -568,7 +596,48 @@ func (s *Server) invokeOptimizeModel(
 	systemPrompt, userPrompt string,
 	confirmProvider bool,
 ) (text, usedRunner, answeredModel string, err error) {
-	// 1. Prefer selected runner's DirectModelClient when runnerID is specified.
+	// 1. Route through unified AgentManager FIRST when available and either:
+	//    - runnerID resolves in AgentManager, OR
+	//    - runnerID is empty and no test ReviewLLM mock is injected.
+	if s.agentManager != nil {
+		normalizedID := strings.TrimSpace(runnerID)
+		_, resolvesInManager := s.agentManager.ResolveProvider(normalizedID)
+		if resolvesInManager || (normalizedID == "" && s.deps.ReviewLLM == nil) {
+			targetLabel := normalizedID
+			if targetLabel == "" {
+				targetLabel = "default"
+			}
+			resp, cErr := s.agentManager.Complete(ctx, contracts.CompleteRequest{
+				ProviderID:             normalizedID,
+				Model:                  model,
+				Effort:                 effort,
+				SystemPrompt:           systemPrompt,
+				UserPrompt:             userPrompt,
+				MaxTokens:              4096,
+				JSONMode:               true,
+				Purpose:                egress.PurposeReview,
+				DataClass:              dataClass,
+				Actor:                  "author",
+				Target:                 "optimize:" + targetLabel,
+				AuthorConfirmedConsent: confirmProvider,
+				PreAuthorized:          true,
+			})
+			if cErr == nil {
+				used := strings.TrimSpace(resp.ProviderID)
+				if used == "" {
+					used = normalizedID
+				}
+				return resp.Text, used, resp.AnsweredModel, nil
+			}
+			if resolvesInManager {
+				if s.deps.ReviewLLM == nil || !errors.Is(cErr, runners.ErrRunnerNotFound) {
+					return "", normalizedID, "", cErr
+				}
+			}
+		}
+	}
+
+	// 2. Fallback to selected runner's DirectModelClient (e.g., RunnerFake in unit tests).
 	if runnerID != "" && s.deps.Runners != nil {
 		if rnr, ok := s.deps.Runners.Get(runnerID); ok {
 			if dmc, ok := rnr.(runners.DirectModelClient); ok {
@@ -594,7 +663,7 @@ func (s *Server) invokeOptimizeModel(
 		}
 	}
 
-	// 2. Fallback to configured ReviewLLM completer.
+	// 3. Fallback to configured ReviewLLM completer.
 	if s.deps.ReviewLLM != nil {
 		provider := runnerID
 		if provider == "" {
@@ -616,7 +685,7 @@ func (s *Server) invokeOptimizeModel(
 		return resp.Text, provider, resp.AnsweredModel, nil
 	}
 
-	// 3. Last resort: if runnerID was empty, try any registered DirectModelClient (claudeapi -> ollama -> openai -> fake).
+	// 4. Last resort: if runnerID was empty, try any registered DirectModelClient (claudeapi -> ollama -> openai -> fake).
 	if s.deps.Runners != nil {
 		for _, candidate := range []string{runners.RunnerClaudeAPI, runners.RunnerOllama, runners.RunnerOpenAI, runners.RunnerFake} {
 			if rnr, ok := s.deps.Runners.Get(candidate); ok {

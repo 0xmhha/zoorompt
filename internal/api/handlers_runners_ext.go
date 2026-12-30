@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/0xmhha/zoorompt/internal/agent/contracts"
+	agentmanager "github.com/0xmhha/zoorompt/internal/agent/manager"
 	"github.com/0xmhha/zoorompt/internal/egress"
 	"github.com/0xmhha/zoorompt/internal/osx"
 	"github.com/0xmhha/zoorompt/internal/review"
@@ -881,9 +883,50 @@ func (s *Server) handleSaveRunnerConfig(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// Sync default runner/model/effort and binary overrides into unified AgentManager (if present).
+	// AgentManager.SaveConfig applies live binary overrides to registered AgentClients once;
+	// apply directly to s.deps.Runners only for runners not managed by AgentManager.Clients().
+	handledByAgentMgr := make(map[string]bool, len(rawKeys))
+	if s.agentManager != nil {
+		agentCfg := s.agentManager.GetConfig()
+		defID := agentmanager.NormalizeProviderID(cfg.DefaultRunner)
+		if defID != "" {
+			agentCfg.DefaultProviderID = defID
+			if p, ok := s.agentManager.ResolveProvider(defID); ok {
+				agentCfg.DefaultCategory = p.Category()
+			}
+		}
+		agentCfg.DefaultModel = cfg.DefaultModel
+		agentCfg.DefaultEffort = cfg.DefaultEffort
+		if agentCfg.Providers == nil {
+			agentCfg.Providers = map[string]contracts.ProviderSettings{}
+		}
+		for _, rid := range rawKeys {
+			pid := agentmanager.NormalizeProviderID(rid)
+			if pid == "" {
+				continue
+			}
+			ps := agentCfg.Providers[pid]
+			ps.BinaryPath = cfg.BinaryOverrides[rid]
+			agentCfg.Providers[pid] = ps
+			if s.agentManager.Clients() != nil {
+				if _, ok := s.agentManager.Clients().Get(pid); ok {
+					handledByAgentMgr[rid] = true
+				}
+			}
+		}
+		// Leave VerifiedConnections nil so Store.Save preserves unchanged verified records
+		// while pruning records whose binaryPath changed.
+		agentCfg.VerifiedConnections = nil
+		_, _ = s.agentManager.SaveConfig(agentCfg)
+	}
+
 	// Apply overrides (including cleared empty overrides) live without server restart when supported.
 	if s.deps.Runners != nil {
 		for _, rid := range rawKeys {
+			if handledByAgentMgr[rid] {
+				continue
+			}
 			overridePath := cfg.BinaryOverrides[rid]
 			if err := applyLiveBinaryOverride(s.deps.Runners, rid, overridePath); err != nil {
 				writeError(w, r, http.StatusBadRequest, CodeValidationError, fmt.Sprintf("failed to apply binary override for %q: %s", rid, err.Error()), nil)
