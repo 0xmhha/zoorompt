@@ -67,6 +67,7 @@ import {
 import { V1_CONTENT, V2_CONTENT } from "./state/demoFixtures";
 import {
   createInitialWorkspaceState,
+  navSupportsExplorer,
   workspaceReducer,
   type NavDestination,
 } from "./state/workspaceReducer";
@@ -1437,6 +1438,7 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
           (p) => p.installId === ws.activePluginInstallId,
         ) ?? null
       : null;
+  const explorerSupported = navSupportsExplorer(ws.nav);
 
   return (
     <div className="app-shell" data-testid="zoorompt-workbench">
@@ -1458,7 +1460,8 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         themes={ws.themes}
         activeThemeId={ws.activeThemeId}
         offlineMode={effectiveOfflineMode}
-        explorerOpen={ws.explorerOpen}
+        explorerSupported={explorerSupported}
+        explorerOpen={ws.explorerOpen && explorerSupported}
         inspectorOpen={ws.inspectorOpen}
         onSelectProject={(projectId) =>
           dispatch({ type: "SELECT_PROJECT", projectId })
@@ -1505,8 +1508,10 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
           onToggleCollapsed={() => dispatch({ type: "TOGGLE_RAIL" })}
         />
 
-        {ws.explorerOpen && (
+        {ws.explorerOpen && explorerSupported && (
           <SecondaryExplorer
+            activeNav={ws.nav}
+            onClose={() => dispatch({ type: "TOGGLE_EXPLORER" })}
             hasActiveProject={activeProject !== null}
             loading={projectLoading}
             versions={ws.versions}
@@ -1983,6 +1988,8 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
               activeRunId={ws.activeRunId}
               playbook={playbook}
               loading={playbookLoading}
+              explorerOpen={ws.explorerOpen}
+              onToggleExplorer={() => dispatch({ type: "TOGGLE_EXPLORER" })}
               onRefresh={async () => {
                 if (activeProject) await refreshPlaybook(activeProject.id);
               }}
