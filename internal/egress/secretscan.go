@@ -36,6 +36,10 @@ var secretPatterns = []secretPattern{
 		re: regexp.MustCompile(`(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,})`),
 	},
 	{
+		id: "huggingface_token",
+		re: regexp.MustCompile(`\bhf_[A-Za-z0-9]{20,}\b`),
+	},
+	{
 		id: "aws_access_key",
 		re: regexp.MustCompile(`AKIA[0-9A-Z]{16}`),
 	},

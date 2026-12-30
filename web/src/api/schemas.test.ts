@@ -6,6 +6,16 @@ import { ApiError, ZooromptClient } from "./client";
 import {
   AcademyCheckResultDTOSchema,
   AcademyTracksResponseDTOSchema,
+  AgentAuthKindSchema,
+  AgentCategorySchema,
+  AgentConfigDTOSchema,
+  AgentConnectionTestResultDTOSchema,
+  AgentModelOptionDTOSchema,
+  AgentProviderDTOSchema,
+  AgentProviderListResponseDTOSchema,
+  AgentProviderSettingsDTOSchema,
+  AgentTestConnectionRequestSchema,
+  AgentWorkspaceCheckRequestSchema,
   AnchorCommitmentDTOSchema,
   ArenaAttemptListResponseDTOSchema,
   ArenaOverviewDTOSchema,
@@ -17,6 +27,7 @@ import {
   AuthExchangeResponseSchema,
   BlindPairDTOSchema,
   BuildAttestationMerkleBatchRequestSchema,
+  ClientHomeInspectionDTOSchema,
   ContributionPreviewDTOSchema,
   ContributionReceiptDTOSchema,
   ContributionReceiptListResponseDTOSchema,
@@ -46,9 +57,11 @@ import {
   UICardDTOSchema,
   ULIDSchema,
   VerificationReportDTOSchema,
+  VerifiedConnectionRecordDTOSchema,
   VerifyAttestationRequestSchema,
   WSClientMessagesFixtureSchema,
   WSEventEnvelopeSchema,
+  WorkspaceCheckResultDTOSchema,
 } from "./schemas";
 import { ZooromptWSClient } from "./ws";
 import { getCSPNonce } from "../utils/cspNonce";
@@ -1861,5 +1874,511 @@ describe("Phase 3 Cryptographic Attestation schemas (F-56, D-26)", () => {
     expect(submitted.destination).toBe("attestation");
     expect(mockFetch.mock.calls[5][0]).toBe("/api/attestation/submit");
     expect(mockFetch.mock.calls[5][1]?.method).toBe("POST");
+  });
+});
+
+describe("Unified AgentManager schemas (Client vs API, Verified Connections, HuggingFace/Ollama)", () => {
+  const sampleFingerprint = "a".repeat(64);
+  const hfFingerprint = "b".repeat(64);
+  const ollamaFingerprint = "c".repeat(64);
+
+  const validClientHome = {
+    configuredPath: "~/.claude",
+    resolvedPath: "/Users/author/.claude",
+    exists: true,
+    readable: true,
+    instructionFiles: ["CLAUDE.md"],
+    skillsCount: 3,
+    pluginsCount: 2,
+    statusNote: "Client home inspected read-only",
+  };
+
+  const validWorkspace = {
+    configuredPath: "~/.zoorompt",
+    resolvedPath: "/Users/author/.zoorompt",
+    exists: true,
+    writable: true,
+    created: false,
+    isDefault: true,
+    statusNote: "workspace directory exists and is writable",
+  };
+
+  const validVerifiedClaude = {
+    providerId: "claudecode",
+    category: "client" as const,
+    verified: true,
+    verifiedAt: "2026-12-30T01:00:00Z",
+    model: "sonnet",
+    answeredModel: "claude-sonnet-4-6",
+    version: "1.0.42",
+    latencyMs: 310,
+    replyPreview: "OK",
+    configFingerprint: sampleFingerprint,
+    workspaceDir: "~/.zoorompt",
+    clientConfigDir: "~/.claude",
+  };
+
+  const validAgentConfig = {
+    defaultCategory: "client" as const,
+    defaultProviderId: "claudecode",
+    defaultModel: "sonnet",
+    defaultEffort: "medium",
+    workspaceDir: "~/.zoorompt",
+    providers: {
+      claudecode: {
+        binaryPath: "/usr/local/bin/claude",
+        clientConfigDir: "~/.claude",
+        defaultModel: "sonnet",
+      },
+      huggingface: {
+        baseUrl: "https://router.huggingface.co/v1",
+        defaultModel: "Qwen/Qwen2.5-72B-Instruct",
+        endpointMode: "router",
+      },
+      ollama: {
+        baseUrl: "http://127.0.0.1:11434",
+        defaultModel: "qwen2.5:14b",
+        endpointMode: "local_loopback",
+      },
+    },
+    verifiedConnections: {
+      claudecode: validVerifiedClaude,
+    },
+    updatedAt: "2026-12-30T01:05:00Z",
+  };
+
+  const validClaudeProvider = {
+    id: "claudecode",
+    name: "Claude Code",
+    category: "client" as const,
+    priority: 1,
+    description: "Anthropic Claude Code CLI agent harness",
+    available: true,
+    version: "1.0.42",
+    resolvedPath: "/usr/local/bin/claude",
+    authReady: true,
+    authKind: "cli_session" as const,
+    authHint: "Signed in via local Claude CLI session",
+    authModes: ["cli_session"],
+    secretKeyName: "",
+    secretConfigured: false,
+    defaultModel: "sonnet",
+    recommendedModels: [
+      {
+        id: "sonnet",
+        label: "Claude Sonnet 4.6",
+        tier: "balanced",
+        recommended: true,
+      },
+    ],
+    supportsHarness: true,
+    supportsControlled: false,
+    supportsCustomEndpoint: false,
+    loopbackOnly: false,
+    binaryPath: "/usr/local/bin/claude",
+    defaultBinary: "claude",
+    clientConfigDir: "~/.claude",
+    defaultClientConfigDir: "~/.claude",
+    baseUrl: "",
+    defaultBaseUrl: "",
+    endpointMode: "",
+    verified: true,
+    verifiedAt: "2026-12-30T01:00:00Z",
+    verifiedModel: "sonnet",
+    verifiedLatencyMs: 310,
+    configFingerprint: sampleFingerprint,
+    clientHome: validClientHome,
+  };
+
+  const validHuggingFaceProvider = {
+    id: "huggingface",
+    name: "Hugging Face Inference",
+    category: "api" as const,
+    priority: 40,
+    description: "OpenAI-compatible Hugging Face Router & Dedicated Inference Endpoints",
+    available: true,
+    version: "openai-compat-v1",
+    resolvedPath: "",
+    authReady: true,
+    authKind: "hf_token" as const,
+    authHint: "Set HF_TOKEN in OS Keychain",
+    authModes: ["hf_token"],
+    secretKeyName: "huggingface",
+    secretConfigured: true,
+    defaultModel: "Qwen/Qwen2.5-72B-Instruct",
+    recommendedModels: [
+      {
+        id: "Qwen/Qwen2.5-72B-Instruct",
+        label: "Qwen 2.5 72B Instruct",
+        tier: "flagship",
+        recommended: true,
+      },
+    ],
+    supportsHarness: false,
+    supportsControlled: true,
+    supportsCustomEndpoint: true,
+    loopbackOnly: false,
+    binaryPath: "",
+    defaultBinary: "",
+    clientConfigDir: "",
+    defaultClientConfigDir: "",
+    baseUrl: "https://router.huggingface.co/v1",
+    defaultBaseUrl: "https://router.huggingface.co/v1",
+    endpointMode: "router",
+    verified: false,
+    configFingerprint: hfFingerprint,
+  };
+
+  const validOllamaProvider = {
+    id: "ollama",
+    name: "Ollama (Local)",
+    category: "api" as const,
+    priority: 30,
+    description: "Local loopback Ollama server for zero-egress model execution",
+    available: true,
+    version: "0.6.2",
+    resolvedPath: "",
+    authReady: true,
+    authKind: "loopback_local" as const,
+    authHint: "No API key needed on 127.0.0.1 loopback",
+    authModes: ["loopback_local", "none"],
+    secretKeyName: "",
+    secretConfigured: false,
+    defaultModel: "qwen2.5:14b",
+    recommendedModels: [
+      {
+        id: "qwen2.5:14b",
+        label: "Qwen 2.5 14B",
+        tier: "local",
+        recommended: true,
+      },
+    ],
+    supportsHarness: false,
+    supportsControlled: true,
+    supportsCustomEndpoint: true,
+    loopbackOnly: true,
+    binaryPath: "",
+    defaultBinary: "",
+    clientConfigDir: "",
+    defaultClientConfigDir: "",
+    baseUrl: "http://127.0.0.1:11434",
+    defaultBaseUrl: "http://127.0.0.1:11434",
+    endpointMode: "local_loopback",
+    verified: false,
+    configFingerprint: ollamaFingerprint,
+  };
+
+  const validProviderListResponse = {
+    items: [validClaudeProvider, validHuggingFaceProvider, validOllamaProvider],
+    config: validAgentConfig,
+    verifiedCount: 1,
+    clientCount: 1,
+    apiCount: 2,
+  };
+
+  const validConnectionTestPass = {
+    ok: true,
+    providerId: "claudecode",
+    category: "client" as const,
+    model: "sonnet",
+    answeredModel: "claude-sonnet-4-6",
+    version: "1.0.42",
+    latencyMs: 285,
+    replyPreview: "OK",
+    verified: true,
+    verifiedAt: "2026-12-30T01:10:00Z",
+    configFingerprint: sampleFingerprint,
+    clientHome: validClientHome,
+    workspace: validWorkspace,
+  };
+
+  const validConnectionTestFail = {
+    ok: false,
+    providerId: "huggingface",
+    category: "api" as const,
+    model: "Qwen/Qwen2.5-72B-Instruct",
+    answeredModel: "",
+    version: "",
+    latencyMs: 95,
+    replyPreview: "",
+    verified: false,
+    error: "HTTP 401 Unauthorized",
+    remediation: "Store a valid HF_TOKEN in Settings -> API Keys",
+  };
+
+  it("parses valid AgentProviderListResponse (claudecode clientHome + huggingface hf_token + ollama loopback), AgentConfig, ConnectionTestResult, WorkspaceCheckResult, and Request schemas", () => {
+    expect(AgentCategorySchema.parse("client")).toBe("client");
+    expect(AgentCategorySchema.parse("api")).toBe("api");
+    expect(AgentAuthKindSchema.parse("hf_token")).toBe("hf_token");
+    expect(AgentAuthKindSchema.parse("loopback_local")).toBe("loopback_local");
+    expect(AgentAuthKindSchema.parse("cli_session")).toBe("cli_session");
+    expect(AgentAuthKindSchema.parse("api_key")).toBe("api_key");
+    expect(AgentAuthKindSchema.parse("none")).toBe("none");
+
+    expect(
+      AgentModelOptionDTOSchema.parse(validClaudeProvider.recommendedModels[0])
+        .recommended,
+    ).toBe(true);
+    expect(
+      AgentProviderSettingsDTOSchema.parse(
+        validAgentConfig.providers.huggingface,
+      ).endpointMode,
+    ).toBe("router");
+
+    const parsedList = AgentProviderListResponseDTOSchema.parse(
+      validProviderListResponse,
+    );
+    expect(parsedList.items).toHaveLength(3);
+    expect(parsedList.verifiedCount).toBe(1);
+    expect(parsedList.clientCount).toBe(1);
+    expect(parsedList.apiCount).toBe(2);
+    expect(parsedList.items[0].clientHome?.instructionFiles).toEqual([
+      "CLAUDE.md",
+    ]);
+    expect(parsedList.items[1].authKind).toBe("hf_token");
+    expect(parsedList.items[1].supportsCustomEndpoint).toBe(true);
+    expect(parsedList.items[2].authKind).toBe("loopback_local");
+    expect(parsedList.items[2].loopbackOnly).toBe(true);
+
+    const parsedConfig = AgentConfigDTOSchema.parse(validAgentConfig);
+    expect(parsedConfig.workspaceDir).toBe("~/.zoorompt");
+    expect(parsedConfig.verifiedConnections.claudecode.verified).toBe(true);
+
+    const parsedPass = AgentConnectionTestResultDTOSchema.parse(
+      validConnectionTestPass,
+    );
+    expect(parsedPass.ok).toBe(true);
+    expect(parsedPass.verified).toBe(true);
+    expect(parsedPass.clientHome?.skillsCount).toBe(3);
+    expect(parsedPass.workspace?.writable).toBe(true);
+
+    const parsedFail = AgentConnectionTestResultDTOSchema.parse(
+      validConnectionTestFail,
+    );
+    expect(parsedFail.ok).toBe(false);
+    expect(parsedFail.error).toContain("401");
+    expect(parsedFail.remediation).toContain("HF_TOKEN");
+
+    const parsedWorkspace = WorkspaceCheckResultDTOSchema.parse(validWorkspace);
+    expect(parsedWorkspace.isDefault).toBe(true);
+
+    expect(
+      AgentTestConnectionRequestSchema.parse({
+        providerId: "huggingface",
+        model: "Qwen/Qwen2.5-72B-Instruct",
+        baseUrl: "https://router.huggingface.co/v1",
+        endpointMode: "router",
+        workspaceDir: "~/.zoorompt",
+      }).providerId,
+    ).toBe("huggingface");
+
+    expect(
+      AgentWorkspaceCheckRequestSchema.parse({
+        path: "~/.zoorompt",
+        createIfMissing: true,
+      }).createIfMissing,
+    ).toBe(true);
+  });
+
+  it("enforces .strict() unknown-field rejection to block secret leakage (N-08) across all AgentManager schemas", () => {
+    // Rejects apiKey leaked into AgentConfigDTOSchema
+    expect(
+      AgentConfigDTOSchema.safeParse({
+        ...validAgentConfig,
+        apiKey: "sk-ant-leaked-secret",
+      }).success,
+    ).toBe(false);
+
+    // Rejects secret injected inside nested provider settings
+    expect(
+      AgentConfigDTOSchema.safeParse({
+        ...validAgentConfig,
+        providers: {
+          ...validAgentConfig.providers,
+          huggingface: {
+            ...validAgentConfig.providers.huggingface,
+            hfToken: "hf_leaked_token",
+          },
+        },
+      }).success,
+    ).toBe(false);
+
+    // Rejects rawSecret leaked into ClientHomeInspectionDTOSchema
+    expect(
+      ClientHomeInspectionDTOSchema.safeParse({
+        ...validClientHome,
+        rawSecret: "oauth-token-should-never-appear",
+      }).success,
+    ).toBe(false);
+
+    // Rejects unknown fields on AgentProviderDTOSchema, VerifiedConnectionRecordDTOSchema,
+    // AgentProviderListResponseDTOSchema, AgentConnectionTestResultDTOSchema, WorkspaceCheckResultDTOSchema, and requests
+    expect(
+      AgentProviderDTOSchema.safeParse({
+        ...validHuggingFaceProvider,
+        secretValue: "hf_secret",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      VerifiedConnectionRecordDTOSchema.safeParse({
+        ...validVerifiedClaude,
+        sessionToken: "secret",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      AgentProviderListResponseDTOSchema.safeParse({
+        ...validProviderListResponse,
+        extraMeta: true,
+      }).success,
+    ).toBe(false);
+
+    expect(
+      AgentConnectionTestResultDTOSchema.safeParse({
+        ...validConnectionTestPass,
+        rawHeaders: { Authorization: "Bearer secret" },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      WorkspaceCheckResultDTOSchema.safeParse({
+        ...validWorkspace,
+        envDump: {},
+      }).success,
+    ).toBe(false);
+
+    expect(
+      AgentTestConnectionRequestSchema.safeParse({
+        providerId: "openai",
+        apiKey: "sk-never-send-in-test-body",
+      }).success,
+    ).toBe(false);
+
+    expect(
+      AgentWorkspaceCheckRequestSchema.safeParse({
+        path: "~/.zoorompt",
+        forceDelete: true,
+      }).success,
+    ).toBe(false);
+
+    // Rejects invalid enum values
+    expect(AgentCategorySchema.safeParse("hybrid").success).toBe(false);
+    expect(AgentAuthKindSchema.safeParse("oauth_plaintext").success).toBe(false);
+  });
+
+  it("ZooromptClient invokes all 5 Unified AgentManager endpoints with exact URLs, methods, bodies, and strict parsing", async () => {
+    const mockFetch = vi.fn<typeof fetch>();
+    mockFetch
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validProviderListResponse), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validProviderListResponse), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validAgentConfig), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validAgentConfig), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validConnectionTestPass), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(validWorkspace), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ ...validAgentConfig, apiKey: "leaked" }),
+          {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          },
+        ),
+      );
+
+    const client = new ZooromptClient("", mockFetch);
+
+    // 1a. listAgentProviders() without query params
+    const allProviders = await client.listAgentProviders();
+    expect(allProviders.items).toHaveLength(3);
+    expect(mockFetch.mock.calls[0][0]).toBe("/api/agents/providers");
+    expect(mockFetch.mock.calls[0][1]?.method).toBe("GET");
+
+    // 1b. listAgentProviders({ category, verifiedOnly }) with query params
+    const filteredProviders = await client.listAgentProviders({
+      category: "api",
+      verifiedOnly: true,
+    });
+    expect(filteredProviders.apiCount).toBe(2);
+    expect(mockFetch.mock.calls[1][0]).toBe(
+      "/api/agents/providers?category=api&verifiedOnly=true",
+    );
+    expect(mockFetch.mock.calls[1][1]?.method).toBe("GET");
+
+    // 2. getAgentConfig()
+    const cfg = await client.getAgentConfig();
+    expect(cfg.defaultProviderId).toBe("claudecode");
+    expect(mockFetch.mock.calls[2][0]).toBe("/api/agents/config");
+    expect(mockFetch.mock.calls[2][1]?.method).toBe("GET");
+
+    // 3. saveAgentConfig(cfg)
+    const saved = await client.saveAgentConfig(validAgentConfig);
+    expect(saved.workspaceDir).toBe("~/.zoorompt");
+    expect(mockFetch.mock.calls[3][0]).toBe("/api/agents/config");
+    expect(mockFetch.mock.calls[3][1]?.method).toBe("PUT");
+    expect(JSON.parse(String(mockFetch.mock.calls[3][1]?.body))).toEqual(
+      validAgentConfig,
+    );
+
+    // 4. testAgentConnection(req)
+    const testReq = {
+      providerId: "claudecode",
+      model: "sonnet",
+      effort: "medium",
+      clientConfigDir: "~/.claude",
+      workspaceDir: "~/.zoorompt",
+    };
+    const testRes = await client.testAgentConnection(testReq);
+    expect(testRes.ok).toBe(true);
+    expect(testRes.verified).toBe(true);
+    expect(mockFetch.mock.calls[4][0]).toBe("/api/agents/test");
+    expect(mockFetch.mock.calls[4][1]?.method).toBe("POST");
+    expect(JSON.parse(String(mockFetch.mock.calls[4][1]?.body))).toEqual(
+      testReq,
+    );
+
+    // 5. checkAgentWorkspace(req)
+    const wsReq = { path: "~/.zoorompt", createIfMissing: true };
+    const wsRes = await client.checkAgentWorkspace(wsReq);
+    expect(wsRes.writable).toBe(true);
+    expect(mockFetch.mock.calls[5][0]).toBe("/api/agents/workspace/check");
+    expect(mockFetch.mock.calls[5][1]?.method).toBe("POST");
+    expect(JSON.parse(String(mockFetch.mock.calls[5][1]?.body))).toEqual(wsReq);
+
+    // Strict schema mismatch detection if backend ever leaks unknown field
+    await expect(client.getAgentConfig()).rejects.toMatchObject({
+      name: "ApiError",
+      code: "SCHEMA_MISMATCH",
+    } satisfies Partial<ApiError>);
   });
 });

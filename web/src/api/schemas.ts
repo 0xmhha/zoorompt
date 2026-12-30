@@ -3161,3 +3161,209 @@ export type SystemAndPluginsFixture = z.infer<typeof SystemAndPluginsFixtureSche
 
 export const WSClientMessagesFixtureSchema = z.array(WSClientMessageSchema);
 export type WSClientMessagesFixture = z.infer<typeof WSClientMessagesFixtureSchema>;
+
+// ============================================================================
+// 21. Unified AgentManager DTOs (Client vs API, Verified Connections, Workspace)
+// ============================================================================
+
+export const AgentCategorySchema = z.enum(["client", "api"]);
+export type AgentCategory = z.infer<typeof AgentCategorySchema>;
+
+export const AgentAuthKindSchema = z.enum([
+  "cli_session",
+  "api_key",
+  "hf_token",
+  "loopback_local",
+  "none",
+]);
+export type AgentAuthKind = z.infer<typeof AgentAuthKindSchema>;
+
+export const AgentModelOptionDTOSchema = z
+  .object({
+    id: z.string(),
+    label: z.string(),
+    tier: z.string(),
+    recommended: z.boolean(),
+  })
+  .strict();
+export type AgentModelOptionDTO = z.infer<typeof AgentModelOptionDTOSchema>;
+
+export const AgentProviderSettingsDTOSchema = z
+  .object({
+    binaryPath: z.string().optional(),
+    clientConfigDir: z.string().optional(),
+    baseUrl: z.string().optional(),
+    defaultModel: z.string().optional(),
+    endpointMode: z.string().optional(),
+  })
+  .strict();
+export type AgentProviderSettingsDTO = z.infer<
+  typeof AgentProviderSettingsDTOSchema
+>;
+
+export const ClientHomeInspectionDTOSchema = z
+  .object({
+    configuredPath: z.string(),
+    resolvedPath: z.string(),
+    exists: z.boolean(),
+    readable: z.boolean(),
+    instructionFiles: z.array(z.string()),
+    skillsCount: z.number().int().min(0),
+    pluginsCount: z.number().int().min(0),
+    statusNote: z.string(),
+  })
+  .strict();
+export type ClientHomeInspectionDTO = z.infer<
+  typeof ClientHomeInspectionDTOSchema
+>;
+
+export const WorkspaceCheckResultDTOSchema = z
+  .object({
+    configuredPath: z.string(),
+    resolvedPath: z.string(),
+    exists: z.boolean(),
+    writable: z.boolean(),
+    created: z.boolean(),
+    isDefault: z.boolean(),
+    statusNote: z.string(),
+  })
+  .strict();
+export type WorkspaceCheckResultDTO = z.infer<
+  typeof WorkspaceCheckResultDTOSchema
+>;
+
+export const VerifiedConnectionRecordDTOSchema = z
+  .object({
+    providerId: z.string().min(1),
+    category: AgentCategorySchema,
+    verified: z.boolean(),
+    verifiedAt: z.string(),
+    model: z.string(),
+    answeredModel: z.string(),
+    version: z.string(),
+    latencyMs: z.number().int().min(0),
+    replyPreview: z.string(),
+    configFingerprint: z.string(),
+    workspaceDir: z.string(),
+    clientConfigDir: z.string().optional(),
+  })
+  .strict();
+export type VerifiedConnectionRecordDTO = z.infer<
+  typeof VerifiedConnectionRecordDTOSchema
+>;
+
+export const AgentConfigDTOSchema = z
+  .object({
+    defaultCategory: AgentCategorySchema,
+    defaultProviderId: z.string(),
+    defaultModel: z.string(),
+    defaultEffort: z.string(),
+    workspaceDir: z.string(),
+    providers: z.record(z.string(), AgentProviderSettingsDTOSchema),
+    verifiedConnections: z.record(z.string(), VerifiedConnectionRecordDTOSchema),
+    updatedAt: z.string(),
+  })
+  .strict();
+export type AgentConfigDTO = z.infer<typeof AgentConfigDTOSchema>;
+
+export const AgentProviderDTOSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    category: AgentCategorySchema,
+    priority: z.number().int(),
+    description: z.string(),
+    available: z.boolean(),
+    version: z.string(),
+    resolvedPath: z.string(),
+    authReady: z.boolean(),
+    authKind: AgentAuthKindSchema,
+    authHint: z.string(),
+    authModes: z.array(z.string()),
+    secretKeyName: z.string(),
+    secretConfigured: z.boolean(),
+    defaultModel: z.string(),
+    recommendedModels: z.array(AgentModelOptionDTOSchema),
+    supportsHarness: z.boolean(),
+    supportsControlled: z.boolean(),
+    supportsCustomEndpoint: z.boolean(),
+    loopbackOnly: z.boolean(),
+    binaryPath: z.string(),
+    defaultBinary: z.string(),
+    clientConfigDir: z.string(),
+    defaultClientConfigDir: z.string(),
+    baseUrl: z.string(),
+    defaultBaseUrl: z.string(),
+    endpointMode: z.string(),
+    verified: z.boolean(),
+    verifiedAt: z.string().optional(),
+    verifiedModel: z.string().optional(),
+    verifiedLatencyMs: z.number().int().min(0).optional(),
+    configFingerprint: z.string(),
+    clientHome: ClientHomeInspectionDTOSchema.optional(),
+    remediation: z.string().optional(),
+  })
+  .strict();
+export type AgentProviderDTO = z.infer<typeof AgentProviderDTOSchema>;
+
+export const AgentProviderListResponseDTOSchema = z
+  .object({
+    items: z.array(AgentProviderDTOSchema),
+    config: AgentConfigDTOSchema,
+    verifiedCount: z.number().int().min(0),
+    clientCount: z.number().int().min(0),
+    apiCount: z.number().int().min(0),
+  })
+  .strict();
+export type AgentProviderListResponseDTO = z.infer<
+  typeof AgentProviderListResponseDTOSchema
+>;
+
+export const AgentConnectionTestResultDTOSchema = z
+  .object({
+    ok: z.boolean(),
+    providerId: z.string().min(1),
+    category: AgentCategorySchema,
+    model: z.string(),
+    answeredModel: z.string(),
+    version: z.string(),
+    latencyMs: z.number().int().min(0),
+    replyPreview: z.string(),
+    verified: z.boolean(),
+    verifiedAt: z.string().optional(),
+    configFingerprint: z.string().optional(),
+    clientHome: ClientHomeInspectionDTOSchema.optional(),
+    workspace: WorkspaceCheckResultDTOSchema.optional(),
+    error: z.string().optional(),
+    remediation: z.string().optional(),
+  })
+  .strict();
+export type AgentConnectionTestResultDTO = z.infer<
+  typeof AgentConnectionTestResultDTOSchema
+>;
+
+export const AgentTestConnectionRequestSchema = z
+  .object({
+    providerId: z.string().min(1),
+    model: z.string().optional(),
+    effort: z.string().optional(),
+    binaryPath: z.string().optional(),
+    clientConfigDir: z.string().optional(),
+    baseUrl: z.string().optional(),
+    endpointMode: z.string().optional(),
+    workspaceDir: z.string().optional(),
+  })
+  .strict();
+export type AgentTestConnectionRequest = z.infer<
+  typeof AgentTestConnectionRequestSchema
+>;
+
+export const AgentWorkspaceCheckRequestSchema = z
+  .object({
+    path: z.string(),
+    createIfMissing: z.boolean().optional(),
+  })
+  .strict();
+export type AgentWorkspaceCheckRequest = z.infer<
+  typeof AgentWorkspaceCheckRequestSchema
+>;

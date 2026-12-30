@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import type {
+  AgentProviderDTO,
   DataClass,
   ProjectDTO,
   RecommendedModelDTO,
@@ -14,6 +15,7 @@ import type {
   ThemeMode,
   UIExperienceMode,
 } from "../state/workspaceReducer";
+import { VerifiedAgentSelector } from "./agent";
 import { BrandLockup } from "./BrandMark";
 import { HelpTip } from "./HelpTip";
 import {
@@ -30,6 +32,7 @@ export interface TopBarProps {
   activeProject: ProjectDTO | null;
   runners: RunnerInfoDTO[];
   runnerDetails?: RunnerDetailDTO[];
+  agentProviders?: AgentProviderDTO[];
   selectedRunner: string;
   selectedModel: string;
   selectedMode: RunnerHarnessMode;
@@ -111,6 +114,11 @@ const FALLBACK_RECOMMENDED_MODELS: Record<string, RecommendedModelDTO[]> = {
     { id: "gpt-5", label: "GPT-5", tier: "flagship", recommended: true },
     { id: "codex-mini-latest", label: "Codex Mini", tier: "fast", recommended: false },
   ],
+  huggingface: [
+    { id: "Qwen/Qwen2.5-72B-Instruct", label: "Qwen 2.5 72B Instruct", tier: "flagship", recommended: true },
+    { id: "meta-llama/Llama-3.3-70B-Instruct", label: "Llama 3.3 70B Instruct", tier: "flagship", recommended: true },
+    { id: "mistralai/Mistral-Small-24B-Instruct-2501", label: "Mistral Small 24B", tier: "balanced", recommended: false },
+  ],
 };
 
 function privacyClassDescription(dc: DataClass): string {
@@ -139,6 +147,8 @@ export function defaultModelForRunner(runnerId: string): string {
       return "o4-mini";
     case "ollama":
       return "llama3.2:latest";
+    case "huggingface":
+      return "Qwen/Qwen2.5-72B-Instruct";
     default:
       return "sonnet";
   }
@@ -168,6 +178,7 @@ export const TopBar: React.FC<TopBarProps> = ({
   activeProject,
   runners,
   runnerDetails = [],
+  agentProviders = [],
   selectedRunner,
   selectedModel,
   selectedMode,
@@ -286,16 +297,33 @@ export const TopBar: React.FC<TopBarProps> = ({
     ];
   }, [runnerDetails, runners, selectedRunner]);
 
+  const hasAgentProviders = agentProviders.length > 0;
+  const activeAgentProvider = useMemo(
+    () => agentProviders.find((p) => p.id === selectedRunner) ?? null,
+    [agentProviders, selectedRunner],
+  );
+  const verifiedCount = useMemo(
+    () => agentProviders.filter((p) => p.verified).length,
+    [agentProviders],
+  );
+  const activeAgentVerified = Boolean(activeAgentProvider?.verified);
+
   const activeRunnerOpt =
     runnerOptions.find((r) => r.id === selectedRunner) ?? runnerOptions[0];
 
   const activeModels = useMemo<RecommendedModelDTO[]>(() => {
+    if (
+      activeAgentProvider &&
+      activeAgentProvider.recommendedModels.length > 0
+    ) {
+      return activeAgentProvider.recommendedModels;
+    }
     const models =
       activeRunnerOpt?.recommendedModels ??
       FALLBACK_RECOMMENDED_MODELS[selectedRunner] ??
       [];
     return models;
-  }, [activeRunnerOpt, selectedRunner]);
+  }, [activeAgentProvider, activeRunnerOpt, selectedRunner]);
 
   const isKnownModel = activeModels.some((m) => m.id === selectedModel);
   const showCustomInput =
@@ -308,9 +336,14 @@ export const TopBar: React.FC<TopBarProps> = ({
   }, [selectedRunner, isKnownModel]);
 
   const activeRunnerAvailable = Boolean(activeRunnerOpt?.available);
-  const activeAgentHealthy = Boolean(
-    activeRunnerOpt?.available && activeRunnerOpt?.authReady,
-  );
+  const activeAgentHealthy = hasAgentProviders
+    ? verifiedCount > 0
+    : Boolean(activeRunnerOpt?.available && activeRunnerOpt?.authReady);
+  const agentsButtonTitle = hasAgentProviders
+    ? verifiedCount > 0
+      ? `검증된 연결 ${verifiedCount}개 · Agent 연결 센터 열기`
+      : "연결 테스트 필요 · Agent 연결 센터 열기"
+    : "AI Agent Connection Center 열기 — 로컬 CLI·API 연결 상태 확인 및 테스트";
   const isAdvanced = uiMode === "advanced";
   const showCostMeter = isAdvanced || spentUsd > 0 || costCap > 0;
 
@@ -400,43 +433,78 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       <div className="topbar-center">
-        <div className="mode-chip">
-          <span
-            className={`dot ${activeRunnerAvailable ? "dot-pass" : "dot-warn"}`}
-            aria-label={
-              activeRunnerAvailable ? "Runner available" : "Runner unavailable"
-            }
-          />
-          <label htmlFor="topbar-runner-select" className="sr-only">
-            Runner
-          </label>
-          <select
-            id="topbar-runner-select"
-            aria-label="Execution runner"
-            className="select-ghost mono topbar-runner-select"
-            value={selectedRunner}
-            onChange={(e) => {
-              const nextRunner = e.target.value;
-              const nextOpt = runnerOptions.find((r) => r.id === nextRunner);
-              const nextModel =
-                nextOpt?.defaultModel || defaultModelForRunner(nextRunner);
-              setCustomModelMode(false);
-              onSelectRunner(
-                nextRunner,
-                nextModel,
-                selectedMode,
-                selectedEffort,
-              );
-            }}
-          >
-            {runnerOptions.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.id}
-                {r.loopbackOnly ? " (local)" : ""}
-                {r.available ? "" : " [unavailable]"}
-              </option>
-            ))}
-          </select>
+        <div
+          className="mode-chip"
+          data-verified={
+            hasAgentProviders ? String(activeAgentVerified) : undefined
+          }
+        >
+          {hasAgentProviders ? (
+            <VerifiedAgentSelector
+              providers={agentProviders}
+              selectedProviderId={selectedRunner}
+              selectedModel={selectedModel}
+              onSelectProvider={(providerId, defaultModel) => {
+                setCustomModelMode(false);
+                const nextMode =
+                  providerId === "claudecode" ||
+                  providerId === "antigravity" ||
+                  providerId === "codex"
+                    ? selectedMode
+                    : "controlled";
+                onSelectRunner(
+                  providerId,
+                  defaultModel,
+                  nextMode,
+                  selectedEffort,
+                );
+              }}
+              onOpenAgentCenter={() => onOpenAgentCenter?.()}
+            />
+          ) : (
+            <>
+              <span
+                className={`dot ${activeRunnerAvailable ? "dot-pass" : "dot-warn"}`}
+                aria-label={
+                  activeRunnerAvailable
+                    ? "Runner available"
+                    : "Runner unavailable"
+                }
+              />
+              <label htmlFor="topbar-runner-select" className="sr-only">
+                Runner
+              </label>
+              <select
+                id="topbar-runner-select"
+                aria-label="Execution runner"
+                className="select-ghost mono topbar-runner-select"
+                value={selectedRunner}
+                onChange={(e) => {
+                  const nextRunner = e.target.value;
+                  const nextOpt = runnerOptions.find(
+                    (r) => r.id === nextRunner,
+                  );
+                  const nextModel =
+                    nextOpt?.defaultModel || defaultModelForRunner(nextRunner);
+                  setCustomModelMode(false);
+                  onSelectRunner(
+                    nextRunner,
+                    nextModel,
+                    selectedMode,
+                    selectedEffort,
+                  );
+                }}
+              >
+                {runnerOptions.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.id}
+                    {r.loopbackOnly ? " (local)" : ""}
+                    {r.available ? "" : " [unavailable]"}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
 
           <label htmlFor="topbar-model-select" className="sr-only">
             Model selection
@@ -549,7 +617,7 @@ export const TopBar: React.FC<TopBarProps> = ({
           className="btn btn-sm pill"
           data-testid="topbar-agents-btn"
           onClick={() => onOpenAgentCenter?.()}
-          title="AI Agent Connection Center 열기 — 로컬 CLI·API 연결 상태 확인 및 테스트"
+          title={agentsButtonTitle}
         >
           <IconAgent size={13} />
           <span

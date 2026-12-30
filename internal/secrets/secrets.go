@@ -18,12 +18,13 @@ const DefaultService = "zoorompt"
 type Key string
 
 const (
-	AnthropicAPIKey   Key = "anthropic_api_key"
-	OpenAIAPIKey      Key = "openai_api_key"
-	GitHubToken       Key = "github_token"
-	CloudPostgresURL  Key = "cloud_postgres_url"
-	CloudS3AccessKey  Key = "cloud_s3_access_key"
-	CloudS3SecretKey  Key = "cloud_s3_secret_key"
+	AnthropicAPIKey       Key = "anthropic_api_key"
+	OpenAIAPIKey          Key = "openai_api_key"
+	HuggingFaceToken      Key = "huggingface_token"
+	GitHubToken           Key = "github_token"
+	CloudPostgresURL      Key = "cloud_postgres_url"
+	CloudS3AccessKey      Key = "cloud_s3_access_key"
+	CloudS3SecretKey      Key = "cloud_s3_secret_key"
 	GoogleDriveToken      Key = "google_drive_token"
 	BackupAgeIdentity     Key = "backup_age_identity"
 	AttestationSigningKey Key = "attestation_signing_key"
@@ -33,6 +34,7 @@ const (
 var AllKeys = []Key{
 	AnthropicAPIKey,
 	OpenAIAPIKey,
+	HuggingFaceToken,
 	GitHubToken,
 	CloudPostgresURL,
 	CloudS3AccessKey,

@@ -457,6 +457,8 @@ func resolveSecretKey(provider string) (secrets.Key, bool) {
 		return secrets.AnthropicAPIKey, true
 	case "openai":
 		return secrets.OpenAIAPIKey, true
+	case "huggingface", "huggingface_token", "hf_token", "hf":
+		return secrets.HuggingFaceToken, true
 	case "github":
 		return secrets.GitHubToken, true
 	case "cloud-postgres", "cloud_postgres", "postgres":
@@ -523,6 +525,9 @@ func (s *Server) handleSetSecret(w http.ResponseWriter, r *http.Request) {
 		mapDomainError(w, r, err)
 		return
 	}
+	if s.agentManager != nil {
+		_, _ = s.agentManager.InvalidateBySecretKey(string(key))
+	}
 	if s.deps.Store != nil {
 		_, _ = s.deps.Store.AppendAudit(r.Context(), store.AuditEntry{
 			Actor:       "author",
@@ -557,6 +562,9 @@ func (s *Server) handleDeleteSecret(w http.ResponseWriter, r *http.Request) {
 	if err := s.deps.Secrets.Delete(r.Context(), key); err != nil {
 		mapDomainError(w, r, err)
 		return
+	}
+	if s.agentManager != nil {
+		_, _ = s.agentManager.InvalidateBySecretKey(string(key))
 	}
 	if s.deps.Store != nil {
 		_, _ = s.deps.Store.AppendAudit(r.Context(), store.AuditEntry{

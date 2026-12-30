@@ -3,6 +3,9 @@ import {
   AcademyCheckResultDTOSchema,
   AcademyTracksResponseDTOSchema,
   ActiveThemeConfigDTOSchema,
+  AgentConfigDTOSchema,
+  AgentConnectionTestResultDTOSchema,
+  AgentProviderListResponseDTOSchema,
   AnalysisDTOSchema,
   ArenaAttemptListResponseDTOSchema,
   ArenaOverviewDTOSchema,
@@ -86,10 +89,17 @@ import {
   VersionDTOSchema,
   WSTicketResponseSchema,
   WorkshopDTOSchema,
+  WorkspaceCheckResultDTOSchema,
   makePaginatedSchema,
   type AcademyCheckResultDTO,
   type AcademyTracksResponseDTO,
   type ActiveThemeConfigDTO,
+  type AgentCategory,
+  type AgentConfigDTO,
+  type AgentConnectionTestResultDTO,
+  type AgentProviderListResponseDTO,
+  type AgentTestConnectionRequest,
+  type AgentWorkspaceCheckRequest,
   type AnalysisDTO,
   type ArenaAttemptListResponseDTO,
   type ArenaOverviewDTO,
@@ -168,6 +178,7 @@ import {
   type VersionDTO,
   type WSTicketResponse,
   type WorkshopDTO,
+  type WorkspaceCheckResultDTO,
 } from "./schemas";
 
 export class ApiError extends Error {
@@ -2003,6 +2014,54 @@ export class ZooromptClient {
     return this.request(
       "/api/attestation/submit",
       ContributionReceiptDTOSchema,
+      { method: "POST", body: req },
+    );
+  }
+
+  // ---- Unified AgentManager (Client vs API, Verified Connections, Workspace) ----
+
+  listAgentProviders(opts?: {
+    category?: AgentCategory;
+    verifiedOnly?: boolean;
+  }): Promise<AgentProviderListResponseDTO> {
+    const qs = new URLSearchParams();
+    if (opts?.category) qs.set("category", opts.category);
+    if (opts?.verifiedOnly !== undefined) {
+      qs.set("verifiedOnly", String(opts.verifiedOnly));
+    }
+    return this.request(
+      withQuery("/api/agents/providers", qs),
+      AgentProviderListResponseDTOSchema,
+    );
+  }
+
+  getAgentConfig(): Promise<AgentConfigDTO> {
+    return this.request("/api/agents/config", AgentConfigDTOSchema);
+  }
+
+  saveAgentConfig(cfg: AgentConfigDTO): Promise<AgentConfigDTO> {
+    return this.request("/api/agents/config", AgentConfigDTOSchema, {
+      method: "PUT",
+      body: cfg,
+    });
+  }
+
+  testAgentConnection(
+    req: AgentTestConnectionRequest,
+  ): Promise<AgentConnectionTestResultDTO> {
+    return this.request(
+      "/api/agents/test",
+      AgentConnectionTestResultDTOSchema,
+      { method: "POST", body: req },
+    );
+  }
+
+  checkAgentWorkspace(
+    req: AgentWorkspaceCheckRequest,
+  ): Promise<WorkspaceCheckResultDTO> {
+    return this.request(
+      "/api/agents/workspace/check",
+      WorkspaceCheckResultDTOSchema,
       { method: "POST", body: req },
     );
   }

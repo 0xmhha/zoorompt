@@ -403,6 +403,80 @@ func TestGate_INF15_SecretPreflightScanner(t *testing.T) {
 	}
 }
 
+func TestScanSecrets_HuggingFaceToken(t *testing.T) {
+	// Synthetic token assembled dynamically so repo scanners never confuse it with a live credential (N-08).
+	fakeHF := "hf_" + "AbCdEfGhIjKlMnOpQrStUvWxYz123456"
+	prefix := "Authorization: Bearer "
+	payload := []byte(prefix + fakeHF + " trailing")
+
+	findings := ScanSecrets(payload)
+	var hfFinding *SecretFinding
+	for i := range findings {
+		if findings[i].RuleID == "huggingface_token" {
+			hfFinding = &findings[i]
+			break
+		}
+	}
+	if hfFinding == nil {
+		t.Fatalf("expected huggingface_token finding, got %+v", findings)
+	}
+	if hfFinding.Offset != len(prefix) || hfFinding.MatchLength != len(fakeHF) {
+		t.Fatalf("unexpected finding span: got offset=%d len=%d, want offset=%d len=%d",
+			hfFinding.Offset, hfFinding.MatchLength, len(prefix), len(fakeHF))
+	}
+	if strings.Contains(fmt.Sprintf("%+v", findings), fakeHF) {
+		t.Fatalf("SECURITY VIOLATION (N-08): raw token exposed in ScanSecrets findings: %+v", findings)
+	}
+
+	// Verify Gate.Prepare blocks outbound payloads containing the token without leaking it into errors or audit logs.
+	ctx := context.Background()
+	st, err := store.OpenMemory(t.TempDir())
+	if err != nil {
+		t.Fatalf("OpenMemory: %v", err)
+	}
+	defer st.Close()
+
+	gate := NewGate(st, nil, nil)
+	_, err = gate.Prepare(ctx, Request{
+		Actor:       "author",
+		Target:      "ver-hf",
+		Destination: "github:0xmhha/prompts",
+		DestKind:    DestGitHub,
+		Purpose:     PurposePublish,
+		DataClass:   store.ClassShareable,
+	}, []byte("token="+fakeHF))
+	if !errors.Is(err, ErrSecretDetected) {
+		t.Fatalf("expected ErrSecretDetected for huggingface_token, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "huggingface_token") {
+		t.Fatalf("expected huggingface_token rule ID in error, got %v", err)
+	}
+	if strings.Contains(err.Error(), fakeHF) {
+		t.Fatalf("SECURITY VIOLATION (N-08): raw token exposed in Gate error: %v", err)
+	}
+	entries, err := st.QueryAudit(ctx, 10)
+	if err != nil {
+		t.Fatalf("QueryAudit: %v", err)
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Outcome, fakeHF) {
+			t.Fatalf("SECURITY VIOLATION (N-08): raw token leaked into audit outcome: %s", e.Outcome)
+		}
+	}
+
+	// Short/normal words starting with hf_ must NOT trigger false positives.
+	benign := []string{
+		"hf_test",
+		"use hf_test and hf_short123 in documentation",
+		"my_hf_AbCdEfGhIjKlMnOpQrStUvWxYz123456",
+	}
+	for _, text := range benign {
+		if got := ScanSecrets([]byte(text)); len(got) != 0 {
+			t.Fatalf("expected no findings for benign input %q, got %+v", text, got)
+		}
+	}
+}
+
 type staticResolver map[string][]net.IP
 
 func (r staticResolver) LookupIPAddr(_ context.Context, host string) ([]net.IPAddr, error) {

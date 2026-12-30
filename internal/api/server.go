@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 
+	agentclient "github.com/0xmhha/zoorompt/internal/agent/client"
+	agentmanager "github.com/0xmhha/zoorompt/internal/agent/manager"
 	"github.com/0xmhha/zoorompt/internal/analyse"
 	"github.com/0xmhha/zoorompt/internal/backup"
 	"github.com/0xmhha/zoorompt/internal/egress"
@@ -45,6 +47,7 @@ type Dependencies struct {
 	Gate               *egress.Gate
 	Secrets            *secrets.Store
 	Runners            *runners.Registry
+	AgentManager       *agentmanager.AgentManager
 	Engine             *engine.Engine
 	Plugins            *plugins.Host
 	PluginInvoker      plugins.PluginInvoker
@@ -105,9 +108,10 @@ type scannedPluginRecord struct {
 
 // Server is the hardened 127.0.0.1 local HTTP REST + WebSocket server mounting the embedded Web UI.
 type Server struct {
-	deps    Dependencies
-	clock   func() time.Time
-	codeTTL time.Duration
+	deps         Dependencies
+	agentManager *agentmanager.AgentManager
+	clock        func() time.Time
+	codeTTL      time.Duration
 
 	sessionID   string
 	hub         *WSHub
@@ -163,11 +167,33 @@ func NewServer(deps Dependencies) (*Server, error) {
 		}
 	}
 
+	agentMgr := deps.AgentManager
+	if agentMgr == nil {
+		cliMgr := agentclient.NewEmptyManager()
+		agentMgr = agentmanager.New(agentmanager.Options{
+			DataDir:       deps.DataDir,
+			Runners:       deps.Runners,
+			Gate:          deps.Gate,
+			Secrets:       deps.Secrets,
+			Clock:         deps.Clock,
+			ClientManager: cliMgr,
+		})
+		cliMgr.Register(agentclient.NewClaudeCodeClient(deps.Runners))
+		cliMgr.Register(agentclient.NewAntigravityClient(deps.Runners))
+		cliMgr.Register(agentclient.NewCodexClient(deps.Runners))
+		for id, ps := range agentMgr.GetConfig().Providers {
+			if strings.TrimSpace(ps.BinaryPath) != "" {
+				cliMgr.ApplyBinaryOverride(id, ps.BinaryPath)
+			}
+		}
+	}
+
 	sessionID := store.NewULID()
 	hub := NewWSHub(sessionID, deps.WSAuthDeadline, deps.WSTicketTTL, deps.Clock)
 
 	s := &Server{
 		deps:               deps,
+		agentManager:       agentMgr,
 		clock:              deps.Clock,
 		codeTTL:            codeTTL,
 		sessionID:          sessionID,
@@ -443,6 +469,9 @@ func (s *Server) Addr() string {
 // Hub exposes the WebSocket event hub for publishing live events or inspecting telemetry.
 func (s *Server) Hub() *WSHub { return s.hub }
 
+// AgentManager exposes the unified AgentManager facade composing AI Agent Clients and LLM API providers.
+func (s *Server) AgentManager() *agentmanager.AgentManager { return s.agentManager }
+
 // PublishPluginProgress forwards a plugin $/progress notification onto the live WebSocket stream.
 func (s *Server) PublishPluginProgress(up plugins.ProgressUpdate) WSEventEnvelope {
 	return s.hub.Publish("plugin.progress", WSPluginProgressPayload{
@@ -650,6 +679,14 @@ func (s *Server) registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/runners/test", s.handleTestRunner)
 	mux.HandleFunc("GET /api/runners/config", s.handleGetRunnerConfig)
 	mux.HandleFunc("PUT /api/runners/config", s.handleSaveRunnerConfig)
+
+	// --- Unified Agent Manager (AI Agent Clients vs LLM APIs, Verified-Only) ---
+	mux.HandleFunc("GET /api/agents/providers", s.handleListAgentProviders)
+	mux.HandleFunc("GET /api/agents/config", s.handleGetAgentConfig)
+	mux.HandleFunc("PUT /api/agents/config", s.handleSaveAgentConfig)
+	mux.HandleFunc("POST /api/agents/test", s.handleTestAgentConnection)
+	mux.HandleFunc("POST /api/agents/workspace/check", s.handleCheckAgentWorkspace)
+
 	mux.HandleFunc("GET /api/environments", s.handleListEnvironments)
 	mux.HandleFunc("GET /api/secrets/status", s.handleSecretsStatus)
 	mux.HandleFunc("PUT /api/secrets/{provider}", s.handleSetSecret)
