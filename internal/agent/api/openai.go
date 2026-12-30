@@ -20,11 +20,13 @@ const (
 )
 
 var openaiStarterModels = []contracts.ModelOption{
-	{ID: "gpt-4o", Label: "GPT-4o", Tier: "balanced", Recommended: true},
+	{ID: "gpt-5.4", Label: "GPT-5.4", Tier: "flagship", Recommended: true},
 	{ID: "gpt-5", Label: "GPT-5", Tier: "flagship", Recommended: true},
-	{ID: "gpt-4.1", Label: "GPT-4.1", Tier: "flagship", Recommended: false},
+	{ID: "gpt-4.1", Label: "GPT-4.1", Tier: "balanced", Recommended: false},
 	{ID: "gpt-4.1-mini", Label: "GPT-4.1 mini", Tier: "fast", Recommended: false},
+	{ID: "gpt-4o", Label: "GPT-4o", Tier: "balanced", Recommended: true},
 	{ID: "o4-mini", Label: "o4-mini", Tier: "reasoning", Recommended: false},
+	{ID: "o3", Label: "o3", Tier: "flagship", Recommended: false},
 }
 
 // OpenAIAPIProvider implements contracts.ModelAPIProvider for OpenAI API and custom

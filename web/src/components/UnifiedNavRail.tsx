@@ -206,7 +206,7 @@ export const UnifiedNavRail: React.FC<UnifiedNavRailProps> = ({
 
         <button
           type="button"
-          className="nav-item"
+          className="nav-item nav-rail-collapse-btn"
           title={collapsed ? "Expand sidebar (⌘\\)" : "Collapse sidebar (⌘\\)"}
           aria-label={
             collapsed ? "Expand navigation rail" : "Collapse navigation rail"

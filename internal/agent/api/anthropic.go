@@ -20,8 +20,10 @@ const (
 )
 
 var anthropicStarterModels = []contracts.ModelOption{
-	{ID: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6", Tier: "balanced", Recommended: true},
 	{ID: "claude-opus-4-6", Label: "Claude Opus 4.6", Tier: "flagship", Recommended: true},
+	{ID: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6", Tier: "balanced", Recommended: true},
+	{ID: "claude-opus-4-5", Label: "Claude Opus 4.5", Tier: "flagship", Recommended: false},
+	{ID: "claude-sonnet-4-5", Label: "Claude Sonnet 4.5", Tier: "balanced", Recommended: false},
 	{ID: "claude-haiku-4-5", Label: "Claude Haiku 4.5", Tier: "fast", Recommended: false},
 }
 

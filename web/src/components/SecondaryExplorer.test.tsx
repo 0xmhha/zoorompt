@@ -15,6 +15,8 @@ import type { NavDestination } from "../state/workspaceReducer";
 import {
   getExplorerConfig,
   HISTORY_PREVIEW_LIMIT,
+  resolveExperimentVerdictTone,
+  resolveHistoryBadgeTone,
   SecondaryExplorer,
   type SecondaryExplorerProps,
 } from "./SecondaryExplorer";
@@ -278,5 +280,146 @@ describe("SecondaryExplorer SSR contextual rendering (CS-UNIT-05)", () => {
       const html = renderExplorer(tab);
       expect(html).not.toContain('style="');
     }
+  });
+});
+
+describe("Atomic SecondaryExplorer Stage 1 polish (P0-UNIT-03)", () => {
+  it("renders file icon card and 2-line hierarchical Version Lineage cards with accentBar in editor & playground", () => {
+    const editorHtml = renderExplorer("editor");
+
+    expect(editorHtml).toContain('viewBox="0 0 16 16"');
+    expect(editorHtml).toContain("SKILL.md");
+    expect(editorHtml).toContain("has-accent-bar");
+    expect(editorHtml).toContain("is-multiline");
+    expect(editorHtml).toContain("v1 baseline");
+    expect(editorHtml).toContain("v1 · import");
+    expect(editorHtml).toContain("↳ v2 strict-stdlib");
+    expect(editorHtml).toContain("v2 · fix");
+    expect(editorHtml).toContain('aria-current="true"');
+
+    const playgroundHtml = renderExplorer("playground");
+    expect(playgroundHtml).toContain("has-accent-bar");
+    expect(playgroundHtml).toContain("is-multiline");
+    expect(playgroundHtml).toContain('data-tone="info"');
+    expect(playgroundHtml).toContain("v2·fix");
+    expect(playgroundHtml).toContain(">case<");
+    expect(playgroundHtml).toContain(">2T<");
+  });
+
+  it("renders 2-row non-truncated ExplorerCompareCompact on timeline (no single-row squeeze)", () => {
+    const timelineHtml = renderExplorer("timeline");
+
+    expect(timelineHtml).toContain('class="explorer-compare-stack"');
+    expect(timelineHtml).toContain(
+      'class="select-control select-compact mono explorer-compare-select"',
+    );
+    expect(timelineHtml).toContain('aria-label="Compare baseline version"');
+    expect(timelineHtml).toContain("v1 baseline (a11111)");
+    expect(timelineHtml).toContain('class="explorer-compare-target-row"');
+    expect(timelineHtml).toContain(
+      'class="explorer-compare-target mono" title="v2 strict-stdlib"',
+    );
+    expect(timelineHtml).not.toContain('class="explorer-compare-compact"');
+  });
+
+  it("collapses 상세 필터 by default and progressively discloses model filter & Include tutorials with zero feature loss", () => {
+    const collapsedHtml = renderExplorer("timeline");
+
+    expect(collapsedHtml).toContain(
+      'data-testid="explorer-history-adv-filter-toggle"',
+    );
+    expect(collapsedHtml).toContain("상세 필터");
+    expect(collapsedHtml).toContain('aria-expanded="false"');
+    expect(collapsedHtml).not.toContain('data-testid="explorer-history-adv-box"');
+    expect(collapsedHtml).not.toContain('aria-label="Filter by model"');
+    expect(collapsedHtml).not.toContain("Include tutorials");
+    expect(collapsedHtml).not.toContain(
+      'data-testid="explorer-history-adv-active-dot"',
+    );
+
+    const activeCollapsedHtml = renderExplorer("timeline", {
+      initialHistoryModelFilter: "claude-sonnet-4-6",
+    });
+    expect(activeCollapsedHtml).toContain(
+      'data-testid="explorer-history-adv-active-dot"',
+    );
+
+    const expandedHtml = renderExplorer("timeline", {
+      defaultAdvFiltersOpen: true,
+    });
+    expect(expandedHtml).toContain('data-testid="explorer-history-adv-box"');
+    expect(expandedHtml).toContain('aria-label="Filter by model"');
+    expect(expandedHtml).toContain("Include tutorials");
+    expect(expandedHtml).not.toContain('style="');
+  });
+
+  it("maps semantic StatusBadge tones for experiment verdicts and history change kinds", () => {
+    expect(resolveExperimentVerdictTone("B wins")).toBe("pass");
+    expect(resolveExperimentVerdictTone("A wins")).toBe("pass");
+    expect(resolveExperimentVerdictTone("passed")).toBe("pass");
+    expect(resolveExperimentVerdictTone("completed")).toBe("pass");
+    expect(resolveExperimentVerdictTone("Tie")).toBe("neutral");
+    expect(resolveExperimentVerdictTone("draft")).toBe("warn");
+    expect(resolveExperimentVerdictTone("running")).toBe("warn");
+    expect(resolveExperimentVerdictTone("paused")).toBe("warn");
+    expect(resolveExperimentVerdictTone("failed")).toBe("fail");
+    expect(resolveExperimentVerdictTone("loss")).toBe("fail");
+    expect(resolveExperimentVerdictTone("error")).toBe("fail");
+
+    expect(resolveHistoryBadgeTone("add")).toBe("pass");
+    expect(resolveHistoryBadgeTone("modify")).toBe("info");
+    expect(resolveHistoryBadgeTone("remove")).toBe("fail");
+    expect(resolveHistoryBadgeTone("reorder")).toBe("warn");
+    expect(resolveHistoryBadgeTone("format")).toBe("neutral");
+    expect(resolveHistoryBadgeTone("Tie")).toBe("neutral");
+
+    const richExperiments: ExperimentSummaryDTO[] = [
+      DEMO_EXPERIMENTS[0], // "B wins" -> pass
+      {
+        ...DEMO_EXPERIMENTS[0],
+        id: "01JF9Z0004EXP0000000000010",
+        name: "draft-exp",
+        status: "running",
+        verdicts: [],
+      },
+      {
+        ...DEMO_EXPERIMENTS[0],
+        id: "01JF9Z0004EXP0000000000011",
+        name: "tie-exp",
+        verdicts: [{ ...DEMO_EXPERIMENTS[0].verdicts[0], result: "Tie" }],
+      },
+      {
+        ...DEMO_EXPERIMENTS[0],
+        id: "01JF9Z0004EXP0000000000012",
+        name: "cancelled-exp",
+        status: "cancelled",
+        verdicts: [],
+      },
+    ];
+
+    const mixedHistory: HistorySearchItemDTO[] = [
+      { ...TWENTY_HISTORY_ITEMS[0], kind: "modify", bText: "mod-item" },
+      { ...TWENTY_HISTORY_ITEMS[1], kind: "add", bText: "add-item" },
+      { ...TWENTY_HISTORY_ITEMS[2], kind: "remove", bText: "rem-item" },
+      { ...TWENTY_HISTORY_ITEMS[3], kind: "reorder", bText: "reo-item" },
+      { ...TWENTY_HISTORY_ITEMS[4], kind: "format", bText: "fmt-item" },
+    ];
+
+    const html = renderExplorer("timeline", {
+      experiments: richExperiments,
+      historyItems: mixedHistory,
+    });
+
+    expect(html).toContain('data-tone="pass"');
+    expect(html).toContain('data-tone="info"');
+    expect(html).toContain('data-tone="warn"');
+    expect(html).toContain('data-tone="fail"');
+    expect(html).toContain('data-tone="neutral"');
+    expect(html).toContain(">modify<");
+    expect(html).toContain(">add<");
+    expect(html).toContain(">remove<");
+    expect(html).toContain(">reorder<");
+    expect(html).toContain(">format<");
+    expect(html).not.toContain('style="');
   });
 });

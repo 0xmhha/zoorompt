@@ -583,8 +583,8 @@ func TestAntigravityClient_ModelsAndProbe(t *testing.T) {
 
 	ag := NewAntigravityClientWithRunner(stub)
 	models, err := ag.ListModels(ctx, contracts.ProviderSettings{})
-	if err != nil || len(models) != 6 {
-		t.Fatalf("expected 6 canonical antigravity models, got len=%d err=%v", len(models), err)
+	if err != nil || len(models) != 21 {
+		t.Fatalf("expected 21 canonical antigravity models, got len=%d err=%v", len(models), err)
 	}
 	if models[0].ID != "gemini-4-neon-high" || !models[0].Recommended {
 		t.Fatalf("unexpected default antigravity model: %+v", models[0])
@@ -617,11 +617,11 @@ func TestCodexClient_VersionFallbackProbeAndModels(t *testing.T) {
 	}
 
 	models, err := cx.ListModels(ctx, contracts.ProviderSettings{})
-	if err != nil || len(models) != 3 {
-		t.Fatalf("expected 3 codex models, got len=%d err=%v", len(models), err)
+	if err != nil || len(models) != 11 {
+		t.Fatalf("expected 11 codex models, got len=%d err=%v", len(models), err)
 	}
-	if models[0].ID != "o4-mini" || !models[0].Recommended {
-		t.Fatalf("unexpected default codex model: %+v", models[0])
+	if models[0].ID != "gpt-5.4" || !models[0].Recommended {
+		t.Fatalf("unexpected primary codex model: %+v", models[0])
 	}
 	if cx.Capabilities().SupportsDirectComplete {
 		t.Fatalf("expected SupportsDirectComplete=false for version-only codex runner")
@@ -647,6 +647,212 @@ func TestCodexClient_VersionFallbackProbeAndModels(t *testing.T) {
 	})
 	if err != nil || failRes.OK || failRes.Remediation == "" {
 		t.Fatalf("expected codex probe failure with remediation, got res=%+v err=%v", failRes, err)
+	}
+}
+
+type stubAntigravityModelListerRunner struct {
+	*stubDirectRunner
+	liveModels []runners.ModelOption
+}
+
+func (s *stubAntigravityModelListerRunner) ListModels(_ context.Context) []runners.ModelOption {
+	out := make([]runners.ModelOption, len(s.liveModels))
+	copy(out, s.liveModels)
+	return out
+}
+
+func assertExactModelsNoDuplicates(t *testing.T, clientName string, got, want []contracts.ModelOption) {
+	t.Helper()
+	seen := make(map[string]struct{}, len(got))
+	byID := make(map[string]contracts.ModelOption, len(got))
+	for _, m := range got {
+		key := strings.ToLower(strings.TrimSpace(m.ID))
+		if key == "" {
+			t.Fatalf("%s returned model with empty ID: %+v", clientName, m)
+		}
+		if _, dup := seen[key]; dup {
+			t.Fatalf("%s returned duplicate model ID %q (case-insensitive)", clientName, m.ID)
+		}
+		seen[key] = struct{}{}
+		byID[m.ID] = m
+	}
+	if len(got) != len(want) {
+		t.Fatalf("%s model count = %d, want %d; got=%+v", clientName, len(got), len(want), got)
+	}
+	for _, w := range want {
+		g, ok := byID[w.ID]
+		if !ok {
+			t.Fatalf("%s missing required model %q", clientName, w.ID)
+		}
+		if g.Label != w.Label || g.Tier != w.Tier || g.Recommended != w.Recommended {
+			t.Fatalf("%s model %q = %+v, want %+v", clientName, w.ID, g, w)
+		}
+	}
+}
+
+func TestClientModelCatalogs_CompleteAndNoDuplicates(t *testing.T) {
+	ctx := context.Background()
+
+	wantClaude := []contracts.ModelOption{
+		{ID: "opus", Label: "Claude Opus (Latest)", Tier: "flagship", Recommended: true},
+		{ID: "sonnet", Label: "Claude Sonnet (Latest)", Tier: "balanced", Recommended: true},
+		{ID: "haiku", Label: "Claude Haiku (Latest)", Tier: "fast", Recommended: true},
+		{ID: "opusplan", Label: "Claude Opus Plan + Sonnet", Tier: "flagship", Recommended: false},
+		{ID: "claude-opus-4-6", Label: "Claude Opus 4.6", Tier: "flagship", Recommended: false},
+		{ID: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6", Tier: "balanced", Recommended: false},
+		{ID: "claude-opus-4-5", Label: "Claude Opus 4.5", Tier: "flagship", Recommended: false},
+		{ID: "claude-sonnet-4-5", Label: "Claude Sonnet 4.5", Tier: "balanced", Recommended: false},
+		{ID: "claude-haiku-4-5", Label: "Claude Haiku 4.5", Tier: "fast", Recommended: false},
+	}
+	cc := NewClaudeCodeClient(nil)
+	ccModels, err := cc.ListModels(ctx, contracts.ProviderSettings{})
+	if err != nil {
+		t.Fatalf("ClaudeCodeClient.ListModels: %v", err)
+	}
+	assertExactModelsNoDuplicates(t, "ClaudeCodeClient.ListModels", ccModels, wantClaude)
+	assertExactModelsNoDuplicates(t, "ClaudeCodeClient.Metadata", cc.Metadata().RecommendedModels, wantClaude)
+
+	wantCodex := []contracts.ModelOption{
+		{ID: "gpt-5.4", Label: "GPT-5.4", Tier: "flagship", Recommended: true},
+		{ID: "gpt-5.3-codex", Label: "GPT-5.3 Codex", Tier: "flagship", Recommended: true},
+		{ID: "gpt-5.2-codex", Label: "GPT-5.2 Codex", Tier: "flagship", Recommended: false},
+		{ID: "gpt-5.2", Label: "GPT-5.2", Tier: "balanced", Recommended: false},
+		{ID: "gpt-5.1-codex", Label: "GPT-5.1 Codex", Tier: "balanced", Recommended: false},
+		{ID: "gpt-5.1-codex-mini", Label: "GPT-5.1 Codex Mini", Tier: "fast", Recommended: false},
+		{ID: "gpt-5", Label: "GPT-5", Tier: "flagship", Recommended: false},
+		{ID: "o4-mini", Label: "o4-mini", Tier: "balanced", Recommended: true},
+		{ID: "o3", Label: "o3", Tier: "flagship", Recommended: false},
+		{ID: "codex-mini-latest", Label: "Codex Mini (Latest)", Tier: "fast", Recommended: false},
+		{ID: "gpt-4.1", Label: "GPT-4.1", Tier: "balanced", Recommended: false},
+	}
+	cx := NewCodexClient(nil)
+	cxModels, err := cx.ListModels(ctx, contracts.ProviderSettings{})
+	if err != nil {
+		t.Fatalf("CodexClient.ListModels: %v", err)
+	}
+	assertExactModelsNoDuplicates(t, "CodexClient.ListModels", cxModels, wantCodex)
+	assertExactModelsNoDuplicates(t, "CodexClient.Metadata", cx.Metadata().RecommendedModels, wantCodex)
+
+	wantAntigravity := []contracts.ModelOption{
+		{ID: "gemini-4-neon-high", Label: "Gemini Neon (High)", Tier: "flagship", Recommended: true},
+		{ID: "gemini-4-neon-xhigh", Label: "Gemini Neon (XHigh)", Tier: "flagship", Recommended: false},
+		{ID: "gemini-4-neon-medium", Label: "Gemini Neon (Medium)", Tier: "balanced", Recommended: false},
+		{ID: "gemini-4-neon-low", Label: "Gemini Neon (Low)", Tier: "fast", Recommended: false},
+		{ID: "gemini-4-carbon-high", Label: "Gemini Carbon (High)", Tier: "flagship", Recommended: true},
+		{ID: "gemini-4-carbon-medium", Label: "Gemini Carbon (Medium)", Tier: "balanced", Recommended: false},
+		{ID: "gemini-4-carbon-low", Label: "Gemini Carbon (Low)", Tier: "fast", Recommended: false},
+		{ID: "gemini-4-helium-xhigh", Label: "Gemini Helium (XHigh)", Tier: "flagship", Recommended: false},
+		{ID: "gemini-4-helium-high", Label: "Gemini Helium (High)", Tier: "balanced", Recommended: false},
+		{ID: "gemini-4-helium-medium", Label: "Gemini Helium (Medium)", Tier: "balanced", Recommended: false},
+		{ID: "gemini-4-helium-low", Label: "Gemini Helium (Low)", Tier: "fast", Recommended: false},
+		{ID: "gemini-4-hydrogen-xhigh", Label: "Gemini Hydrogen (XHigh)", Tier: "balanced", Recommended: false},
+		{ID: "gemini-4-hydrogen-high", Label: "Gemini Hydrogen (High)", Tier: "balanced", Recommended: true},
+		{ID: "gemini-4-hydrogen-medium", Label: "Gemini Hydrogen (Medium)", Tier: "fast", Recommended: false},
+		{ID: "gemini-4-hydrogen-low", Label: "Gemini Hydrogen (Low)", Tier: "fast", Recommended: false},
+		{ID: "orchestrator-neon", Label: "Orchestrator (Neon)", Tier: "flagship", Recommended: false},
+		{ID: "orchestrator-carbon", Label: "Orchestrator (Carbon)", Tier: "flagship", Recommended: false},
+		{ID: "gemini-4-neon", Label: "Gemini 4 Neon (Explicit Effort)", Tier: "flagship", Recommended: false},
+		{ID: "gemini-4-carbon", Label: "Gemini 4 Carbon (Explicit Effort)", Tier: "flagship", Recommended: false},
+		{ID: "gemini-4-helium", Label: "Gemini 4 Helium (Explicit Effort)", Tier: "balanced", Recommended: false},
+		{ID: "gemini-4-hydrogen", Label: "Gemini 4 Hydrogen (Explicit Effort)", Tier: "fast", Recommended: false},
+	}
+	ag := NewAntigravityClientWithRunner(&stubDirectRunner{
+		name:       runners.RunnerAntigravity,
+		binaryPath: filepath.Join(t.TempDir(), "nonexistent-agy"),
+	})
+	agModels, err := ag.ListModels(ctx, contracts.ProviderSettings{})
+	if err != nil {
+		t.Fatalf("AntigravityClient.ListModels: %v", err)
+	}
+	assertExactModelsNoDuplicates(t, "AntigravityClient.ListModels(fallback)", agModels, wantAntigravity)
+	assertExactModelsNoDuplicates(t, "AntigravityClient.Metadata", ag.Metadata().RecommendedModels, wantAntigravity)
+}
+
+func TestAntigravityClient_ListModelsMergesLiveAndCuratedCaseInsensitive(t *testing.T) {
+	ctx := context.Background()
+
+	// 1. Live executable probe via real *runners.AntigravityRunner returning partial + custom + mixed-case models.
+	mockAgy := filepath.Join(t.TempDir(), "mock-agy")
+	script := `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "agy 1.7.0"; exit 0; fi
+echo '["gemini-4-argon-preview","GEMINI-4-NEON-HIGH","gemini-4-carbon-high"]'
+`
+	if err := os.WriteFile(mockAgy, []byte(script), 0o700); err != nil {
+		t.Fatalf("write mock agy: %v", err)
+	}
+
+	realRunner := runners.NewAntigravityRunner(runners.AntigravityConfig{
+		BinaryPath: mockAgy,
+	})
+	agLive := NewAntigravityClientWithRunner(realRunner)
+	merged, err := agLive.ListModels(ctx, contracts.ProviderSettings{BinaryPath: mockAgy})
+	if err != nil {
+		t.Fatalf("AntigravityClient.ListModels(live): %v", err)
+	}
+
+	// Expect 1 extra live model ("gemini-4-argon-preview") + all 21 curated models = 22 unique models.
+	if len(merged) != 22 {
+		t.Fatalf("merged len = %d, want 22; got=%+v", len(merged), merged)
+	}
+	// Live discovered order MUST come first!
+	if merged[0].ID != "gemini-4-argon-preview" || merged[1].ID != "GEMINI-4-NEON-HIGH" || merged[2].ID != "gemini-4-carbon-high" {
+		t.Fatalf("live discovered order not preserved first: got [%q, %q, %q]", merged[0].ID, merged[1].ID, merged[2].ID)
+	}
+
+	seenLower := make(map[string]struct{}, len(merged))
+	for _, m := range merged {
+		k := strings.ToLower(m.ID)
+		if _, dup := seenLower[k]; dup {
+			t.Fatalf("case-insensitive duplicate %q in merged models", m.ID)
+		}
+		seenLower[k] = struct{}{}
+	}
+	for _, mustHave := range []string{
+		"gemini-4-argon-preview",
+		"gemini-4-neon-high",
+		"gemini-4-neon-xhigh",
+		"gemini-4-neon-low",
+		"gemini-4-carbon-medium",
+		"gemini-4-helium-xhigh",
+		"gemini-4-hydrogen-xhigh",
+		"orchestrator-neon",
+		"orchestrator-carbon",
+		"gemini-4-neon",
+		"gemini-4-carbon",
+		"gemini-4-helium",
+		"gemini-4-hydrogen",
+	} {
+		if _, ok := seenLower[strings.ToLower(mustHave)]; !ok {
+			t.Fatalf("merged models lost required model %q", mustHave)
+		}
+	}
+
+	// 2. Stub runner with blank labels/tiers and case-insensitive duplicates inside discovered list.
+	bin := makeTempExecutable(t, "stub-agy")
+	stubLister := &stubAntigravityModelListerRunner{
+		stubDirectRunner: &stubDirectRunner{
+			name:       runners.RunnerAntigravity,
+			binaryPath: bin,
+		},
+		liveModels: []runners.ModelOption{
+			{ID: "  custom-live-1  ", Label: "", Tier: "", Recommended: true},
+			{ID: "CUSTOM-LIVE-1", Label: "Dup", Tier: "fast", Recommended: false},
+			{ID: "Orchestrator-Neon", Label: "", Tier: "", Recommended: true},
+		},
+	}
+	agStub := NewAntigravityClientWithRunner(stubLister)
+	stubMerged, err := agStub.ListModels(ctx, contracts.ProviderSettings{})
+	if err != nil {
+		t.Fatalf("AntigravityClient.ListModels(stub): %v", err)
+	}
+	if len(stubMerged) != 22 {
+		t.Fatalf("stubMerged len = %d, want 22", len(stubMerged))
+	}
+	if stubMerged[0].ID != "custom-live-1" || stubMerged[0].Label != "custom-live-1" || stubMerged[0].Tier != "balanced" {
+		t.Fatalf("unexpected custom-live-1 defaults: %+v", stubMerged[0])
+	}
+	if stubMerged[1].ID != "Orchestrator-Neon" || stubMerged[1].Label != "Orchestrator (Neon)" || stubMerged[1].Tier != "flagship" {
+		t.Fatalf("expected curated label/tier fallback for Orchestrator-Neon, got %+v", stubMerged[1])
 	}
 }
 

@@ -185,11 +185,11 @@ func TestHandleListRunnerDetails_PriorityAuthAndOverrides(t *testing.T) {
 	}
 
 	cc := resp.Items[0]
-	if cc.DefaultModel != "sonnet" || cc.CustomBinaryPath != fakeBin || !cc.Available || !cc.AuthReady {
+	if cc.DefaultModel != "sonnet" || len(cc.RecommendedModels) != 9 || cc.CustomBinaryPath != fakeBin || !cc.Available || !cc.AuthReady {
 		t.Fatalf("unexpected claudecode detail: %+v", cc)
 	}
 	agy := resp.Items[1]
-	if agy.DefaultModel != "gemini-4-neon-high" || len(agy.RecommendedModels) != 6 || !agy.SupportsHarness || agy.SupportsControlled {
+	if agy.DefaultModel != "gemini-4-neon-high" || len(agy.RecommendedModels) != 21 || !agy.SupportsHarness || agy.SupportsControlled {
 		t.Fatalf("unexpected antigravity detail: %+v", agy)
 	}
 	claudeAPI := resp.Items[2]
