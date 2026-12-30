@@ -8,6 +8,8 @@ import {
   ArenaOverviewDTOSchema,
   ArenaSampleRunResultDTOSchema,
   ArenaSubmissionResultDTOSchema,
+  AttestationReceiptDTOSchema,
+  AttestationReceiptListResponseDTOSchema,
   AuditEntryDTOSchema,
   AuthExchangeRequestDTOSchema,
   AuthExchangeResponseSchema,
@@ -40,6 +42,7 @@ import {
   LensRecordDTOSchema,
   LiveClientPlanDTOSchema,
   LiveClientStatusDTOSchema,
+  MerkleBatchDTOSchema,
   PackageReportDTOSchema,
   PlacementSweepDTOSchema,
   PlacementSweepListResponseDTOSchema,
@@ -72,11 +75,13 @@ import {
   OptimizeVersionResponseDTOSchema,
   ScenarioDTOSchema,
   SecretsStatusResponseSchema,
+  SigningIdentityDTOSchema,
   StepCheckResultDTOSchema,
   SyncConfigDTOSchema,
   SyncReportDTOSchema,
   SyncedDiffBundleDTOSchema,
   ThemeListResponseDTOSchema,
+  VerificationReportDTOSchema,
   VerifyReportDTOSchema,
   VersionDTOSchema,
   WSTicketResponseSchema,
@@ -92,11 +97,14 @@ import {
   type ArenaSampleRunResultDTO,
   type ArenaSubmissionResultDTO,
   type ArenaTier,
+  type AttestationReceiptDTO,
+  type AttestationReceiptListResponseDTO,
   type AuthExchangeResponse,
   type BackupConfigDTO,
   type BackupRunResponseDTO,
   type BlindPairDTO,
   type BlindVoteRequestDTO,
+  type BuildAttestationMerkleBatchRequest,
   type CaseDTO,
   type ClaimEventDTO,
   type ContributionPreviewDTO,
@@ -113,9 +121,11 @@ import {
   type GuideEntryDTO,
   type HealthResponse,
   type ImportVersionResponseDTO,
+  type IssueAttestationReceiptRequest,
   type LensDefinitionDTO,
   type LiveClientPlanDTO,
   type LiveClientStatusDTO,
+  type MerkleBatchDTO,
   type OptimizeVersionResponseDTO,
   type PackageReportDTO,
   type PlacementSweepDTO,
@@ -145,11 +155,15 @@ import {
   type RunnerDetailDTO,
   type RunnerTestResultDTO,
   type ScenarioDTO,
+  type SigningIdentityDTO,
   type StepCheckResultDTO,
+  type SubmitAttestationRequest,
   type SyncConfigDTO,
   type SyncReportDTO,
   type SyncedDiffBundleDTO,
   type ThemeListResponseDTO,
+  type VerificationReportDTO,
+  type VerifyAttestationRequest,
   type VerifyReportDTO,
   type VersionDTO,
   type WSTicketResponse,
@@ -1933,6 +1947,63 @@ export class ZooromptClient {
       "/api/recommendations/refresh",
       RecommendationBundleResponseDTOSchema,
       { method: "POST", body },
+    );
+  }
+
+  // ---- Cryptographic Execution Attestation (Phase 3: F-56, D-26) ----
+
+  getAttestationKey(): Promise<SigningIdentityDTO> {
+    return this.request("/api/attestation/key", SigningIdentityDTOSchema);
+  }
+
+  issueAttestationReceipt(
+    req: IssueAttestationReceiptRequest,
+  ): Promise<AttestationReceiptDTO> {
+    return this.request(
+      "/api/attestation/receipts",
+      AttestationReceiptDTOSchema,
+      { method: "POST", body: req },
+    );
+  }
+
+  listAttestationReceipts(
+    limit?: number,
+  ): Promise<AttestationReceiptListResponseDTO> {
+    const qs = new URLSearchParams();
+    if (limit !== undefined) qs.set("limit", String(limit));
+    return this.request(
+      withQuery("/api/attestation/receipts", qs),
+      AttestationReceiptListResponseDTOSchema,
+    );
+  }
+
+  buildAttestationMerkleBatch(
+    req?: BuildAttestationMerkleBatchRequest,
+  ): Promise<MerkleBatchDTO> {
+    return this.request(
+      "/api/attestation/merkle-batch",
+      MerkleBatchDTOSchema,
+      { method: "POST", body: req ?? {} },
+    );
+  }
+
+  verifyAttestation(
+    req: VerifyAttestationRequest,
+  ): Promise<VerificationReportDTO> {
+    return this.request(
+      "/api/attestation/verify",
+      VerificationReportDTOSchema,
+      { method: "POST", body: req },
+    );
+  }
+
+  submitAttestation(
+    req: SubmitAttestationRequest,
+  ): Promise<ContributionReceiptDTO> {
+    return this.request(
+      "/api/attestation/submit",
+      ContributionReceiptDTOSchema,
+      { method: "POST", body: req },
     );
   }
 }

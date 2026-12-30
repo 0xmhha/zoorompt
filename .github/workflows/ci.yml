@@ -45,7 +45,7 @@ jobs:
         run: go test -race -v ./...
 
   postgres-rls-parity:
-    name: Postgres 16 Dual-Migration & 43-Table RLS Verification (D-07, N-04)
+    name: Postgres 16 Dual-Migration & 44-Table RLS Verification (D-07, N-04)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -64,7 +64,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      - name: Apply Postgres migrations and verify 44 tables, 43 RLS tables, and 44 append-only triggers
+      - name: Apply Postgres migrations and verify 45 tables, 44 RLS tables, and 45 append-only triggers
         env:
           PGPASSWORD: zoorompt_ci_test_only
         run: |
@@ -76,12 +76,12 @@ jobs:
           table_count=$(psql -h 127.0.0.1 -U zoorompt -d zoorompt_test -tAc \
             "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r';")
           echo "Postgres table count: $table_count"
-          test "$table_count" -eq 44
+          test "$table_count" -eq 45
 
           rls_count=$(psql -h 127.0.0.1 -U zoorompt -d zoorompt_test -tAc \
             "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relrowsecurity = true;")
           echo "Postgres RLS-enabled table count: $rls_count"
-          test "$rls_count" -eq 43
+          test "$rls_count" -eq 44
 
           audit_rls=$(psql -h 127.0.0.1 -U zoorompt -d zoorompt_test -tAc \
             "SELECT relrowsecurity FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = 'audit';")
@@ -91,7 +91,7 @@ jobs:
           trigger_count=$(psql -h 127.0.0.1 -U zoorompt -d zoorompt_test -tAc \
             "SELECT count(*) FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND NOT t.tgisinternal AND t.tgname LIKE 'trg_no_update_%';")
           echo "Postgres append-only BEFORE UPDATE trigger count: $trigger_count"
-          test "$trigger_count" -eq 44
+          test "$trigger_count" -eq 45
 
           psql -h 127.0.0.1 -U zoorompt -d zoorompt_test -v ON_ERROR_STOP=1 -c \
             "INSERT INTO project (id, name, data_class, created_at) VALUES ('01TEST00000000000000000001', 'ci', 'shareable', '2026-12-22T00:00:00Z');"

@@ -13,8 +13,8 @@ import (
 	"github.com/0xmhha/zoorompt/internal/store"
 )
 
-// tableSpec defines the exact schema metadata for one of the 43 synced tables.
-// Every column and PK matches migrations/{sqlite,postgres}/{001_initial,002_rule_evidence,004_phase2b_extensions,005_phase2c_arena_and_recs}.sql verbatim.
+// tableSpec defines the exact schema metadata for one of the 44 synced tables.
+// Every column and PK matches migrations/{sqlite,postgres}/{001_initial,002_rule_evidence,004_phase2b_extensions,005_phase2c_arena_and_recs,006_phase3_attestation}.sql verbatim.
 type tableSpec struct {
 	Name         string
 	Columns      []string
@@ -316,6 +316,21 @@ func init() {
 			PK:       []string{"id"},
 			TextCols: []string{"details_json"},
 		},
+		{
+			Name: "attestation_receipts",
+			Columns: []string{
+				"id", "schema_version", "source_kind", "source_id",
+				"data_class", "runner_kind", "environment_hash",
+				"salted_prompt_commitment", "context_merkle_root",
+				"verdict_hash", "metric_commitment", "receipt_nonce",
+				"timestamp_bucket", "leaf_hash", "public_key_hex",
+				"public_key_fingerprint", "signature_hex", "anchor_status",
+				"merkle_root", "anchor_tx_hash", "anchor_chain",
+				"receipt_json", "created_at",
+			},
+			PK:       []string{"id"},
+			TextCols: []string{"receipt_json"},
+		},
 	}
 
 	tableSchemas = make(map[string]*tableSpec, len(specs))
@@ -340,7 +355,7 @@ func init() {
 	}
 }
 
-// IsSyncedTable reports whether name is in the explicit 43-table cloud sync allow-list.
+// IsSyncedTable reports whether name is in the explicit 44-table cloud sync allow-list.
 // Machine-local `audit` always returns false.
 func IsSyncedTable(name string) bool {
 	_, ok := tableSchemas[name]
@@ -470,7 +485,7 @@ func rowString(row map[string]any, col string) string {
 	}
 }
 
-// EffectiveRowClass computes the exact D-10f data class for any row in any of the 43 synced tables.
+// EffectiveRowClass computes the exact D-10f data class for any row in any of the 44 synced tables.
 // Every derivation fails closed to store.ClassLocalOnly on unknown tables, missing references, or errors.
 func EffectiveRowClass(ctx context.Context, st *store.Store, table string, row map[string]any) (store.DataClass, error) {
 	switch table {
@@ -736,6 +751,13 @@ func EffectiveRowClass(ctx context.Context, st *store.Store, table string, row m
 			return store.ClassShareable, nil
 		}
 		return store.MaxClass(classes...), nil
+
+	case "attestation_receipts":
+		cls := store.DataClass(rowString(row, "data_class"))
+		if cls != store.ClassShareable && cls != store.ClassRedacted {
+			return store.ClassLocalOnly, fmt.Errorf("invalid attestation_receipts data_class %q", cls)
+		}
+		return cls, nil
 
 	default:
 		return store.ClassLocalOnly, fmt.Errorf("%w: %q", ErrUnsyncedTable, table)

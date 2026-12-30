@@ -1,14 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { apiClient, type ZooromptClient } from "../api/client";
+import { ApiError, apiClient, type ZooromptClient } from "../api/client";
 import type {
   ArenaChallengeProgressDTO,
   ArenaOverviewDTO,
   ArenaSampleRunResultDTO,
   ArenaSubmissionResultDTO,
   ArenaTier,
+  AttestationReceiptDTO,
   ChallengeAttemptRecordDTO,
 } from "../api/schemas";
-import { IconLock, IconSparkles, IconTrophy } from "./Icons";
+import { IconLock, IconPluginShield, IconSparkles, IconTrophy } from "./Icons";
 
 export interface ArenaHubPanelProps {
   client?: ZooromptClient;
@@ -167,6 +168,14 @@ export const ArenaHubPanel: React.FC<ArenaHubPanelProps> = ({ client }) => {
     "sample" | "submit" | null
   >(null);
 
+  const [attestingAttemptId, setAttestingAttemptId] = useState<string | null>(
+    null,
+  );
+  const [issuedAttestations, setIssuedAttestations] = useState<
+    Record<string, AttestationReceiptDTO>
+  >({});
+  const [attestationError, setAttestationError] = useState<string | null>(null);
+
   const loadArenaData = useCallback(
     async (silent = false) => {
       if (!silent) {
@@ -293,6 +302,7 @@ export const ArenaHubPanel: React.FC<ArenaHubPanelProps> = ({ client }) => {
     setSubmissionResult(null);
     setActiveResultKind(null);
     setActionError(null);
+    setAttestationError(null);
   }, [activeChallenge?.challengeId, activeChallenge?.starterPrompt]);
 
   const estTokens = useMemo(
@@ -385,6 +395,34 @@ export const ArenaHubPanel: React.FC<ArenaHubPanelProps> = ({ client }) => {
       );
     } finally {
       setSubmitBusy(false);
+    }
+  };
+
+  const handleIssueArenaAttestation = async (attemptId: string) => {
+    if (!attemptId) return;
+    setAttestingAttemptId(attemptId);
+    setAttestationError(null);
+    try {
+      const issued = await resolvedClient.issueAttestationReceipt({
+        sourceKind: "challenge_attempt",
+        sourceId: attemptId,
+      });
+      setIssuedAttestations((prev) => ({
+        ...prev,
+        [attemptId]: issued,
+      }));
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setAttestationError(`${err.code}: ${err.message}`);
+      } else {
+        setAttestationError(
+          err instanceof Error
+            ? err.message
+            : "Ed25519 실행 영수증 발급 중 오류가 발생했습니다.",
+        );
+      }
+    } finally {
+      setAttestingAttemptId(null);
     }
   };
 
@@ -964,6 +1002,75 @@ export const ArenaHubPanel: React.FC<ArenaHubPanelProps> = ({ client }) => {
                   </div>
                 </div>
 
+                {/* 1-Click Ed25519 Execution Attestation Action (Phase 3: F-56, D-26) */}
+                {(submissionResult.verifiedEligible ||
+                  (submissionResult.passed &&
+                    Boolean(submissionResult.attempt.id))) && (
+                  <div className="arena-attest-bar stack-xs">
+                    {(() => {
+                      const attemptId = submissionResult.attempt.id;
+                      const issued = issuedAttestations[attemptId];
+                      if (issued) {
+                        return (
+                          <div className="stack-xs">
+                            <div className="row-inline">
+                              <IconPluginShield size={14} />
+                              <span
+                                className="badge-mono pass"
+                                title={issued.receipt.leafHash}
+                                data-testid="arena-attestation-issued"
+                              >
+                                Ed25519 서명 완료 ✓ · key:
+                                {issued.receipt.publicKeyFingerprint} · leaf:
+                                {issued.receipt.leafHash.slice(0, 14)}
+                              </span>
+                            </div>
+                            <span className="type-micro secondary">
+                              Settings → 진단·피드백·후원 탭에서 Merkle 배치
+                              &amp; 오프라인 검증 가능
+                            </span>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div className="row-between">
+                          <div className="row-inline">
+                            <IconPluginShield size={14} />
+                            <span className="type-micro secondary">
+                              OS 키체인 Ed25519 해시 전용 실행 영수증 발급
+                              (Zero Wallet · Zero PII)
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            disabled={attestingAttemptId !== null}
+                            onClick={() =>
+                              void handleIssueArenaAttestation(attemptId)
+                            }
+                            data-testid="arena-issue-attestation-btn"
+                          >
+                            <span>
+                              {attestingAttemptId === attemptId
+                                ? "Ed25519 서명 중..."
+                                : "Ed25519 실행 영수증 발급"}
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })()}
+                    {attestationError && (
+                      <div
+                        className="banner-notice fail"
+                        role="alert"
+                        data-testid="arena-attestation-error"
+                      >
+                        {attestationError}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Injection Detected Red Alert */}
                 {submissionResult.injectionDetected && (
                   <div
@@ -1099,6 +1206,17 @@ export const ArenaHubPanel: React.FC<ArenaHubPanelProps> = ({ client }) => {
                 </span>
               </div>
 
+              {attestationError &&
+                !(activeResultKind === "submit" && submissionResult) && (
+                  <div
+                    className="banner-notice fail"
+                    role="alert"
+                    data-testid="arena-attestation-error"
+                  >
+                    {attestationError}
+                  </div>
+                )}
+
               {challengeAttempts.length === 0 ? (
                 <div className="empty-state-box">
                   <p className="type-micro secondary">
@@ -1124,33 +1242,68 @@ export const ArenaHubPanel: React.FC<ArenaHubPanelProps> = ({ client }) => {
                         <th>토큰</th>
                         <th>러너</th>
                         <th>영수증</th>
+                        <th>증명</th>
                         <th>시각</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {challengeAttempts.map((att) => (
-                        <tr key={att.id}>
-                          <td>{tierDisplayLabel(att.tier)}</td>
-                          <td>
-                            <span
-                              className={`badge-mono ${
-                                att.passed ? "pass" : "fail"
-                              }`}
-                            >
-                              {att.passed ? "PASSED" : "FAILED"}
-                            </span>
-                          </td>
-                          <td className="mono">{Math.round(att.score)}</td>
-                          <td className="mono">{att.tokenCount} tok</td>
-                          <td className="mono">{att.runnerKind}</td>
-                          <td className="mono" title={att.receiptHash}>
-                            {att.receiptHash.slice(0, 12)}
-                          </td>
-                          <td className="mono type-micro muted">
-                            {formatAttemptTimestamp(att.createdAt)}
-                          </td>
-                        </tr>
-                      ))}
+                      {challengeAttempts.map((att) => {
+                        const rowIssued = issuedAttestations[att.id];
+                        const canAttestRow =
+                          att.passed && att.runnerKind !== "fake_runner";
+                        return (
+                          <tr key={att.id}>
+                            <td>{tierDisplayLabel(att.tier)}</td>
+                            <td>
+                              <span
+                                className={`badge-mono ${
+                                  att.passed ? "pass" : "fail"
+                                }`}
+                              >
+                                {att.passed ? "PASSED" : "FAILED"}
+                              </span>
+                            </td>
+                            <td className="mono">{Math.round(att.score)}</td>
+                            <td className="mono">{att.tokenCount} tok</td>
+                            <td className="mono">{att.runnerKind}</td>
+                            <td className="mono" title={att.receiptHash}>
+                              {att.receiptHash.slice(0, 12)}
+                            </td>
+                            <td className="mono">
+                              {rowIssued ? (
+                                <span
+                                  className="badge-mono pass"
+                                  title={rowIssued.receipt.leafHash}
+                                  data-testid={`arena-attempt-attest-badge-${att.id}`}
+                                >
+                                  leaf:{rowIssued.receipt.leafHash.slice(0, 10)}
+                                </span>
+                              ) : canAttestRow ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-sm"
+                                  disabled={attestingAttemptId !== null}
+                                  onClick={() =>
+                                    void handleIssueArenaAttestation(att.id)
+                                  }
+                                  data-testid={`arena-attempt-attest-btn-${att.id}`}
+                                >
+                                  <span>
+                                    {attestingAttemptId === att.id
+                                      ? "서명 중..."
+                                      : "Ed25519 발급"}
+                                  </span>
+                                </button>
+                              ) : (
+                                <span className="type-micro muted">—</span>
+                              )}
+                            </td>
+                            <td className="mono type-micro muted">
+                              {formatAttemptTimestamp(att.createdAt)}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

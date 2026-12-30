@@ -59,6 +59,7 @@
         "CONSENT_REQUIRED",
         "CONTRIBUTION_DISABLED",
         "COMMUNITY_FEED_DISABLED",
+        "PLAINTEXT_FORBIDDEN_IN_ATTESTATION",
         "LEXICAL_DRIFT_DETECTED",
         "INVALID_REQUEST",
         "RATE_LIMIT_EXCEEDED",
@@ -3815,6 +3816,330 @@
         }
       },
       "description": "POST /api/recommendations/match 100% local, zero-egress prompt recommendation report (F-55)."
+    },
+    "AttestationSigningIdentityDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "configured",
+        "algorithm",
+        "keychainSlot",
+        "publicKeyHex",
+        "publicKeyFingerprint"
+      ],
+      "properties": {
+        "configured": { "type": "boolean" },
+        "algorithm": {
+          "type": "string",
+          "enum": ["ed25519"]
+        },
+        "keychainSlot": { "type": "string", "minLength": 1 },
+        "publicKeyHex": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{64})?$"
+        },
+        "publicKeyFingerprint": {
+          "type": "string",
+          "pattern": "^([0-9a-f]{16})?$"
+        }
+      },
+      "description": "GET /api/attestation/key public Ed25519 signing identity metadata (never exposes private key material, N-08, F-56)."
+    },
+    "AttestationExecutionMetricsDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "score",
+        "passRate",
+        "tokenCount",
+        "runsCompleted",
+        "ciLow",
+        "ciHigh"
+      ],
+      "properties": {
+        "score": { "type": "number", "minimum": 0, "maximum": 100 },
+        "passRate": { "type": "number", "minimum": 0, "maximum": 1 },
+        "tokenCount": { "type": "integer", "minimum": 0 },
+        "runsCompleted": { "type": "integer", "minimum": 0 },
+        "ciLow": { "type": "number", "minimum": 0, "maximum": 1 },
+        "ciHigh": { "type": "number", "minimum": 0, "maximum": 1 }
+      },
+      "description": "Bounded, hash-committed evaluation statistics embedded in ExecutionReceiptV1 (F-56, D-26)."
+    },
+    "ExecutionReceiptV1DTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "receiptId",
+        "sourceKind",
+        "sourceId",
+        "dataClass",
+        "runnerKind",
+        "modelFamily",
+        "saltedPromptCommitment",
+        "environmentHash",
+        "contextMerkleRoot",
+        "verdictHash",
+        "metricCommitment",
+        "metrics",
+        "receiptNonce",
+        "timestampBucket",
+        "leafHash",
+        "publicKeyHex",
+        "publicKeyFingerprint",
+        "signatureHex"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "execution_receipt_v1"
+        },
+        "receiptId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "sourceKind": {
+          "type": "string",
+          "enum": ["experiment", "challenge_attempt", "placement_sweep"]
+        },
+        "sourceId": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "dataClass": {
+          "type": "string",
+          "enum": ["shareable", "redacted"]
+        },
+        "runnerKind": {
+          "type": "string",
+          "enum": ["deterministic_local", "real_provider", "loopback"]
+        },
+        "modelFamily": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "saltedPromptCommitment": { "$ref": "#/$defs/SHA256Hex" },
+        "environmentHash": { "$ref": "#/$defs/SHA256Hex" },
+        "contextMerkleRoot": { "$ref": "#/$defs/SHA256Hex" },
+        "verdictHash": { "$ref": "#/$defs/SHA256Hex" },
+        "metricCommitment": { "$ref": "#/$defs/SHA256Hex" },
+        "metrics": { "$ref": "#/$defs/AttestationExecutionMetricsDTO" },
+        "receiptNonce": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "timestampBucket": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "leafHash": { "$ref": "#/$defs/SHA256Hex" },
+        "publicKeyHex": { "$ref": "#/$defs/SHA256Hex" },
+        "publicKeyFingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$"
+        },
+        "signatureHex": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{128}$"
+        }
+      },
+      "description": "Self-contained, hash-only, Ed25519-signed proof-of-execution commitment (F-56, D-26)."
+    },
+    "IssueAttestationReceiptRequestDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sourceKind", "sourceId"],
+      "properties": {
+        "sourceKind": {
+          "type": "string",
+          "enum": ["challenge_attempt", "experiment", "placement_sweep"]
+        },
+        "sourceId": { "type": "string", "minLength": 1 }
+      },
+      "description": "POST /api/attestation/receipts request payload (F-56, D-26)."
+    },
+    "AttestationReceiptDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "schemaVersion",
+        "sourceKind",
+        "sourceId",
+        "dataClass",
+        "runnerKind",
+        "anchorStatus",
+        "merkleRoot",
+        "anchorTxHash",
+        "anchorChain",
+        "createdAt",
+        "receipt"
+      ],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "schemaVersion": {
+          "type": "string",
+          "const": "execution_receipt_v1"
+        },
+        "sourceKind": {
+          "type": "string",
+          "enum": ["challenge_attempt", "experiment", "placement_sweep"]
+        },
+        "sourceId": { "type": "string", "minLength": 1 },
+        "dataClass": {
+          "type": "string",
+          "enum": ["shareable", "redacted"]
+        },
+        "runnerKind": {
+          "type": "string",
+          "enum": ["deterministic_local", "real_provider", "loopback"]
+        },
+        "anchorStatus": {
+          "type": "string",
+          "enum": ["local_signed", "merkle_batched", "l2_anchored"]
+        },
+        "merkleRoot": { "$ref": "#/$defs/BlobHashOrEmpty" },
+        "anchorTxHash": { "type": "string" },
+        "anchorChain": { "type": "string" },
+        "createdAt": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "receipt": { "$ref": "#/$defs/ExecutionReceiptV1DTO" }
+      },
+      "description": "Persisted immutable attestation receipt record paired with canonical ExecutionReceiptV1 (F-56, D-26)."
+    },
+    "AttestationReceiptListResponseDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items", "merkleRoot", "leafCount"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/AttestationReceiptDTO" }
+        },
+        "merkleRoot": { "$ref": "#/$defs/BlobHashOrEmpty" },
+        "leafCount": { "type": "integer", "minimum": 0 }
+      },
+      "description": "GET /api/attestation/receipts list response with deterministic batch Merkle root (F-56)."
+    },
+    "BuildAttestationMerkleBatchRequestDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "receiptIds": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      },
+      "description": "POST /api/attestation/merkle-batch optional receipt selection request (F-56)."
+    },
+    "MerkleInclusionProofDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "leafHash",
+        "leafIndex",
+        "treeSize",
+        "auditPath",
+        "siblingsRight",
+        "merkleRoot"
+      ],
+      "properties": {
+        "leafHash": { "$ref": "#/$defs/SHA256Hex" },
+        "leafIndex": { "type": "integer", "minimum": 0 },
+        "treeSize": { "type": "integer", "minimum": 1 },
+        "auditPath": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SHA256Hex" }
+        },
+        "siblingsRight": {
+          "type": "array",
+          "items": { "type": "boolean" }
+        },
+        "merkleRoot": { "$ref": "#/$defs/SHA256Hex" }
+      },
+      "description": "RFC 6962 domain-separated Merkle inclusion proof with odd-node promotion (F-56)."
+    },
+    "MerkleBatchDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["merkleRoot", "leafCount", "computedAt", "proofs"],
+      "properties": {
+        "merkleRoot": { "$ref": "#/$defs/SHA256Hex" },
+        "leafCount": { "type": "integer", "minimum": 1 },
+        "computedAt": { "$ref": "#/$defs/RFC3339Timestamp" },
+        "proofs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/MerkleInclusionProofDTO" }
+        }
+      },
+      "description": "POST /api/attestation/merkle-batch computed Merkle batch root and per-leaf proofs (F-56)."
+    },
+    "AnchorCommitmentDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "anchorId",
+        "chainName",
+        "network",
+        "merkleRoot",
+        "leafCount",
+        "blockNumber",
+        "txHash",
+        "anchoredAt"
+      ],
+      "properties": {
+        "anchorId": { "type": "string" },
+        "chainName": { "type": "string" },
+        "network": { "type": "string" },
+        "merkleRoot": { "$ref": "#/$defs/SHA256Hex" },
+        "leafCount": { "type": "integer", "minimum": 0 },
+        "blockNumber": { "type": "integer", "minimum": 0 },
+        "txHash": { "type": "string" },
+        "anchoredAt": { "type": "string" }
+      },
+      "description": "Optional transparency-log / L2 chain Merkle root anchor commitment (F-56, D-26)."
+    },
+    "VerifyAttestationRequestDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["receipt"],
+      "properties": {
+        "receipt": { "$ref": "#/$defs/ExecutionReceiptV1DTO" },
+        "proof": { "$ref": "#/$defs/MerkleInclusionProofDTO" },
+        "anchor": { "$ref": "#/$defs/AnchorCommitmentDTO" },
+        "checkReplay": { "type": "boolean" }
+      },
+      "description": "POST /api/attestation/verify offline verification request (F-56)."
+    },
+    "AttestationVerificationReportDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "valid",
+        "signatureValid",
+        "hashOnlyValid",
+        "metricCommitmentValid",
+        "leafHashValid",
+        "merkleProofChecked",
+        "merkleProofValid",
+        "anchorMatched",
+        "replaySafe",
+        "publicKeyFingerprint",
+        "leafHash"
+      ],
+      "properties": {
+        "valid": { "type": "boolean" },
+        "signatureValid": { "type": "boolean" },
+        "hashOnlyValid": { "type": "boolean" },
+        "metricCommitmentValid": { "type": "boolean" },
+        "leafHashValid": { "type": "boolean" },
+        "merkleProofChecked": { "type": "boolean" },
+        "merkleProofValid": { "type": "boolean" },
+        "anchorMatched": { "type": "boolean" },
+        "replaySafe": { "type": "boolean" },
+        "publicKeyFingerprint": { "type": "string" },
+        "leafHash": { "type": "string" },
+        "error": { "type": "string" }
+      },
+      "description": "POST /api/attestation/verify cryptographic verification report (F-56)."
+    },
+    "SubmitAttestationRequestDTO": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["receiptId", "authorConfirmedConsent"],
+      "properties": {
+        "receiptId": { "type": "string", "minLength": 1 },
+        "authorConfirmedConsent": { "type": "boolean" }
+      },
+      "description": "POST /api/attestation/submit Row 27 consent-confirmed attestation egress request (F-56, D-24, D-26)."
     }
   }
 }
