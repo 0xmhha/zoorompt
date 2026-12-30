@@ -223,11 +223,11 @@ func (r *AntigravityRunner) Prepare(ctx context.Context, spec RunSpec) (Prepared
 }
 
 // antigravityModelHasEffortSuffix reports whether an Antigravity model ID already
-// encodes its reasoning effort tier (-low, -medium, -high, -xhigh, -max, -none).
+// encodes its reasoning effort tier (-minimal, -low, -medium, -high, -xhigh, -max, -none).
 // Live `agy` rejects `--effort` whenever the model ID already carries an effort suffix.
 func antigravityModelHasEffortSuffix(model string) bool {
 	m := strings.ToLower(strings.TrimSpace(model))
-	for _, suffix := range []string{"-low", "-medium", "-high", "-xhigh", "-max", "-none"} {
+	for _, suffix := range []string{"-minimal", "-low", "-medium", "-high", "-xhigh", "-max", "-none"} {
 		if strings.HasSuffix(m, suffix) {
 			return true
 		}
@@ -588,12 +588,27 @@ func (r *AntigravityRunner) probeAntigravityModels(ctx context.Context) []ModelO
 
 func defaultAntigravityModels() []ModelOption {
 	return []ModelOption{
-		{ID: "gemini-4-neon-high", Label: "Gemini 4 Neon High", Tier: "flagship", Recommended: true},
-		{ID: "gemini-4-neon-xhigh", Label: "Gemini 4 Neon XHigh", Tier: "flagship", Recommended: false},
-		{ID: "gemini-4-neon-medium", Label: "Gemini 4 Neon Medium", Tier: "balanced", Recommended: false},
-		{ID: "gemini-4-hydrogen-high", Label: "Gemini 4 Hydrogen High", Tier: "balanced", Recommended: true},
-		{ID: "gemini-4-hydrogen-medium", Label: "Gemini 4 Hydrogen Medium", Tier: "balanced", Recommended: false},
-		{ID: "gemini-4-hydrogen-low", Label: "Gemini 4 Hydrogen Low", Tier: "fast", Recommended: false},
+		{ID: "gemini-4-neon-high", Label: "Gemini Neon (High)", Tier: "flagship", Recommended: true},
+		{ID: "gemini-4-neon-xhigh", Label: "Gemini Neon (XHigh)", Tier: "flagship", Recommended: false},
+		{ID: "gemini-4-neon-medium", Label: "Gemini Neon (Medium)", Tier: "balanced", Recommended: false},
+		{ID: "gemini-4-neon-low", Label: "Gemini Neon (Low)", Tier: "fast", Recommended: false},
+		{ID: "gemini-4-carbon-high", Label: "Gemini Carbon (High)", Tier: "flagship", Recommended: true},
+		{ID: "gemini-4-carbon-medium", Label: "Gemini Carbon (Medium)", Tier: "balanced", Recommended: false},
+		{ID: "gemini-4-carbon-low", Label: "Gemini Carbon (Low)", Tier: "fast", Recommended: false},
+		{ID: "gemini-4-helium-xhigh", Label: "Gemini Helium (XHigh)", Tier: "flagship", Recommended: false},
+		{ID: "gemini-4-helium-high", Label: "Gemini Helium (High)", Tier: "balanced", Recommended: false},
+		{ID: "gemini-4-helium-medium", Label: "Gemini Helium (Medium)", Tier: "balanced", Recommended: false},
+		{ID: "gemini-4-helium-low", Label: "Gemini Helium (Low)", Tier: "fast", Recommended: false},
+		{ID: "gemini-4-hydrogen-xhigh", Label: "Gemini Hydrogen (XHigh)", Tier: "balanced", Recommended: false},
+		{ID: "gemini-4-hydrogen-high", Label: "Gemini Hydrogen (High)", Tier: "balanced", Recommended: true},
+		{ID: "gemini-4-hydrogen-medium", Label: "Gemini Hydrogen (Medium)", Tier: "fast", Recommended: false},
+		{ID: "gemini-4-hydrogen-low", Label: "Gemini Hydrogen (Low)", Tier: "fast", Recommended: false},
+		{ID: "orchestrator-neon", Label: "Orchestrator (Neon)", Tier: "flagship", Recommended: false},
+		{ID: "orchestrator-carbon", Label: "Orchestrator (Carbon)", Tier: "flagship", Recommended: false},
+		{ID: "gemini-4-neon", Label: "Gemini 4 Neon (Explicit Effort)", Tier: "flagship", Recommended: false},
+		{ID: "gemini-4-carbon", Label: "Gemini 4 Carbon (Explicit Effort)", Tier: "flagship", Recommended: false},
+		{ID: "gemini-4-helium", Label: "Gemini 4 Helium (Explicit Effort)", Tier: "balanced", Recommended: false},
+		{ID: "gemini-4-hydrogen", Label: "Gemini 4 Hydrogen (Explicit Effort)", Tier: "fast", Recommended: false},
 	}
 }
 
@@ -716,16 +731,30 @@ func agyModelIDFromMap(m map[string]any) string {
 
 func buildAntigravityModelOption(id string) ModelOption {
 	lower := strings.ToLower(id)
+	for _, preset := range defaultAntigravityModels() {
+		if strings.ToLower(preset.ID) == lower {
+			return ModelOption{
+				ID:          id,
+				Label:       preset.Label,
+				Tier:        preset.Tier,
+				Recommended: preset.Recommended,
+			}
+		}
+	}
 	tier := "balanced"
 	switch {
 	case strings.Contains(lower, "neon") && (strings.Contains(lower, "high") || strings.Contains(lower, "xhigh")):
+		tier = "flagship"
+	case strings.Contains(lower, "carbon") && strings.Contains(lower, "high"):
+		tier = "flagship"
+	case strings.Contains(lower, "helium") && strings.Contains(lower, "xhigh"):
 		tier = "flagship"
 	case strings.Contains(lower, "orchestrator"):
 		tier = "flagship"
 	case strings.HasSuffix(lower, "-low") || strings.Contains(lower, "flash"):
 		tier = "fast"
 	}
-	rec := lower == "gemini-4-neon-high" || lower == "gemini-4-hydrogen-high"
+	rec := lower == "gemini-4-neon-high" || lower == "gemini-4-carbon-high" || lower == "gemini-4-hydrogen-high"
 	parts := strings.Split(id, "-")
 	for i, p := range parts {
 		if len(p) > 0 {

@@ -15,7 +15,13 @@ import type {
   WSEventEnvelope,
 } from "../api/schemas";
 import type { WSConnectionState } from "../api/ws";
+import {
+  normalizeEffortForRunner,
+  type EffortLevel,
+} from "../utils/effortCatalog";
 import { DEFAULT_THEME_ID } from "../utils/themeEngine";
+
+export type { EffortLevel };
 
 export type NavDestination =
   | "editor"
@@ -35,7 +41,6 @@ export type ThemeMode = "auto" | "light" | "dark";
 export type InspectorTab = "context" | "step" | "review" | "claims" | "cards";
 
 export type RunnerHarnessMode = "harness" | "controlled";
-export type EffortLevel = "low" | "medium" | "high";
 export type LayoutPreset =
   | "default"
   | "focus_writing"
@@ -766,14 +771,20 @@ export function workspaceReducer(
     case "SET_BLIND_VOTE_OPEN":
       return { ...state, blindVoteOpen: action.open };
 
-    case "SET_RUNNER":
+    case "SET_RUNNER": {
+      const nextRunner = action.runner;
+      const nextEffort = normalizeEffortForRunner(
+        nextRunner,
+        action.effort ?? state.selectedEffort,
+      );
       return {
         ...state,
-        selectedRunner: action.runner,
+        selectedRunner: nextRunner,
         selectedModel: action.model ?? state.selectedModel,
         selectedMode: action.mode ?? state.selectedMode,
-        selectedEffort: action.effort ?? state.selectedEffort,
+        selectedEffort: nextEffort,
       };
+    }
 
     case "SET_CAPABILITIES": {
       const offline =

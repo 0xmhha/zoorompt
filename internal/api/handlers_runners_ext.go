@@ -235,8 +235,13 @@ func canonicalRunnerSpecs() []runnerCatalogSpec {
 			RecommendedModels: []RecommendedModelDTO{
 				{ID: "opus", Label: "Claude Opus (Latest)", Tier: "flagship", Recommended: true},
 				{ID: "sonnet", Label: "Claude Sonnet (Latest)", Tier: "balanced", Recommended: true},
+				{ID: "haiku", Label: "Claude Haiku (Latest)", Tier: "fast", Recommended: true},
+				{ID: "opusplan", Label: "Claude Opus Plan + Sonnet", Tier: "flagship", Recommended: false},
 				{ID: "claude-opus-4-6", Label: "Claude Opus 4.6", Tier: "flagship", Recommended: false},
 				{ID: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6", Tier: "balanced", Recommended: false},
+				{ID: "claude-opus-4-5", Label: "Claude Opus 4.5", Tier: "flagship", Recommended: false},
+				{ID: "claude-sonnet-4-5", Label: "Claude Sonnet 4.5", Tier: "balanced", Recommended: false},
+				{ID: "claude-haiku-4-5", Label: "Claude Haiku 4.5", Tier: "fast", Recommended: false},
 			},
 			SupportsHarness:    true,
 			SupportsControlled: true,
@@ -254,9 +259,24 @@ func canonicalRunnerSpecs() []runnerCatalogSpec {
 				{ID: "gemini-4-neon-high", Label: "Gemini Neon (High)", Tier: "flagship", Recommended: true},
 				{ID: "gemini-4-neon-xhigh", Label: "Gemini Neon (XHigh)", Tier: "flagship", Recommended: false},
 				{ID: "gemini-4-neon-medium", Label: "Gemini Neon (Medium)", Tier: "balanced", Recommended: false},
+				{ID: "gemini-4-neon-low", Label: "Gemini Neon (Low)", Tier: "fast", Recommended: false},
+				{ID: "gemini-4-carbon-high", Label: "Gemini Carbon (High)", Tier: "flagship", Recommended: true},
+				{ID: "gemini-4-carbon-medium", Label: "Gemini Carbon (Medium)", Tier: "balanced", Recommended: false},
+				{ID: "gemini-4-carbon-low", Label: "Gemini Carbon (Low)", Tier: "fast", Recommended: false},
+				{ID: "gemini-4-helium-xhigh", Label: "Gemini Helium (XHigh)", Tier: "flagship", Recommended: false},
+				{ID: "gemini-4-helium-high", Label: "Gemini Helium (High)", Tier: "balanced", Recommended: false},
+				{ID: "gemini-4-helium-medium", Label: "Gemini Helium (Medium)", Tier: "balanced", Recommended: false},
+				{ID: "gemini-4-helium-low", Label: "Gemini Helium (Low)", Tier: "fast", Recommended: false},
+				{ID: "gemini-4-hydrogen-xhigh", Label: "Gemini Hydrogen (XHigh)", Tier: "balanced", Recommended: false},
 				{ID: "gemini-4-hydrogen-high", Label: "Gemini Hydrogen (High)", Tier: "balanced", Recommended: true},
 				{ID: "gemini-4-hydrogen-medium", Label: "Gemini Hydrogen (Medium)", Tier: "fast", Recommended: false},
 				{ID: "gemini-4-hydrogen-low", Label: "Gemini Hydrogen (Low)", Tier: "fast", Recommended: false},
+				{ID: "orchestrator-neon", Label: "Orchestrator (Neon)", Tier: "flagship", Recommended: false},
+				{ID: "orchestrator-carbon", Label: "Orchestrator (Carbon)", Tier: "flagship", Recommended: false},
+				{ID: "gemini-4-neon", Label: "Gemini 4 Neon (Explicit Effort)", Tier: "flagship", Recommended: false},
+				{ID: "gemini-4-carbon", Label: "Gemini 4 Carbon (Explicit Effort)", Tier: "flagship", Recommended: false},
+				{ID: "gemini-4-helium", Label: "Gemini 4 Helium (Explicit Effort)", Tier: "balanced", Recommended: false},
+				{ID: "gemini-4-hydrogen", Label: "Gemini 4 Hydrogen (Explicit Effort)", Tier: "fast", Recommended: false},
 			},
 			SupportsHarness:    true,
 			SupportsControlled: false,
@@ -272,6 +292,8 @@ func canonicalRunnerSpecs() []runnerCatalogSpec {
 			RecommendedModels: []RecommendedModelDTO{
 				{ID: "claude-opus-4-6", Label: "Claude Opus 4.6", Tier: "flagship", Recommended: true},
 				{ID: "claude-sonnet-4-6", Label: "Claude Sonnet 4.6", Tier: "balanced", Recommended: true},
+				{ID: "claude-opus-4-5", Label: "Claude Opus 4.5", Tier: "flagship", Recommended: false},
+				{ID: "claude-sonnet-4-5", Label: "Claude Sonnet 4.5", Tier: "balanced", Recommended: false},
 				{ID: "claude-haiku-4-5", Label: "Claude Haiku 4.5", Tier: "fast", Recommended: false},
 			},
 			SupportsHarness:    false,
@@ -302,10 +324,13 @@ func canonicalRunnerSpecs() []runnerCatalogSpec {
 			Priority:     5,
 			DefaultModel: "gpt-4.1",
 			RecommendedModels: []RecommendedModelDTO{
+				{ID: "gpt-5.4", Label: "GPT-5.4", Tier: "flagship", Recommended: true},
 				{ID: "gpt-5", Label: "GPT-5", Tier: "flagship", Recommended: true},
 				{ID: "gpt-4.1", Label: "GPT-4.1", Tier: "balanced", Recommended: true},
 				{ID: "gpt-4.1-mini", Label: "GPT-4.1 Mini", Tier: "fast", Recommended: false},
+				{ID: "gpt-4o", Label: "GPT-4o", Tier: "balanced", Recommended: false},
 				{ID: "o4-mini", Label: "o4-mini", Tier: "balanced", Recommended: false},
+				{ID: "o3", Label: "o3", Tier: "flagship", Recommended: false},
 			},
 			SupportsHarness:    false,
 			SupportsControlled: true,
@@ -320,9 +345,17 @@ func canonicalRunnerSpecs() []runnerCatalogSpec {
 			DefaultBinary: "codex",
 			DefaultModel:  "gpt-5",
 			RecommendedModels: []RecommendedModelDTO{
-				{ID: "gpt-5", Label: "GPT-5", Tier: "flagship", Recommended: true},
+				{ID: "gpt-5.4", Label: "GPT-5.4", Tier: "flagship", Recommended: true},
+				{ID: "gpt-5.3-codex", Label: "GPT-5.3 Codex", Tier: "flagship", Recommended: true},
+				{ID: "gpt-5.2-codex", Label: "GPT-5.2 Codex", Tier: "flagship", Recommended: false},
+				{ID: "gpt-5.2", Label: "GPT-5.2", Tier: "balanced", Recommended: false},
+				{ID: "gpt-5.1-codex", Label: "GPT-5.1 Codex", Tier: "balanced", Recommended: false},
+				{ID: "gpt-5.1-codex-mini", Label: "GPT-5.1 Codex Mini", Tier: "fast", Recommended: false},
+				{ID: "gpt-5", Label: "GPT-5", Tier: "flagship", Recommended: false},
 				{ID: "o4-mini", Label: "o4-mini", Tier: "balanced", Recommended: true},
-				{ID: "codex-mini-latest", Label: "Codex Mini", Tier: "fast", Recommended: false},
+				{ID: "o3", Label: "o3", Tier: "flagship", Recommended: false},
+				{ID: "codex-mini-latest", Label: "Codex Mini (Latest)", Tier: "fast", Recommended: false},
+				{ID: "gpt-4.1", Label: "GPT-4.1", Tier: "balanced", Recommended: false},
 			},
 			SupportsHarness:    true,
 			SupportsControlled: true,
@@ -500,6 +533,11 @@ func discoverRunnerModelOptions(ctx context.Context, reg *runners.Registry, runn
 	if reg == nil {
 		return nil
 	}
+	// Registry.ListModels performs live discovery only for Antigravity (`agy models`) and Ollama (`GET /api/tags`);
+	// other runners use canonicalRunnerSpecs() as their authoritative catalog.
+	if runnerID != runners.RunnerAntigravity && runnerID != runners.RunnerOllama {
+		return nil
+	}
 	if runnerID == runners.RunnerOllama && !available {
 		return nil
 	}
@@ -543,14 +581,32 @@ func mergeModelOptions(runnerID string, existing, discovered []RecommendedModelD
 	if runnerID == runners.RunnerOllama {
 		return discovered, discovered[0].ID
 	}
-	// Preserve canonical defaultModel and merge any extra discovered models cleanly.
-	seen := make(map[string]bool, len(discovered))
-	out := make([]RecommendedModelDTO, 0, len(discovered))
+	// Preserve live discovered order first, then append any curated canonical models not already present
+	// (deduplicated case-insensitively).
+	seen := make(map[string]bool, len(discovered)+len(existing))
+	out := make([]RecommendedModelDTO, 0, len(discovered)+len(existing))
 	for _, m := range discovered {
-		if m.ID == "" || seen[m.ID] {
+		id := strings.TrimSpace(m.ID)
+		if id == "" {
 			continue
 		}
-		seen[m.ID] = true
+		key := strings.ToLower(id)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, m)
+	}
+	for _, m := range existing {
+		id := strings.TrimSpace(m.ID)
+		if id == "" {
+			continue
+		}
+		key := strings.ToLower(id)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
 		out = append(out, m)
 	}
 	defModel := defaultModelForRunner(runnerID)

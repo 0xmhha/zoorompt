@@ -27,7 +27,13 @@ import {
   IconSettings,
   ThemeSwatches,
 } from "../components/Icons";
+import { ZooMascotSettingsCard } from "../components/settings/ZooMascotSettingsCard";
 import type { ThemeMode } from "../state/workspaceReducer";
+import {
+  loadMascotPreference,
+  saveMascotPreference,
+  type StoredMascotPreference,
+} from "../utils/mascotRegistry";
 import { BUILTIN_FALLBACK_THEME, DEFAULT_THEME_ID } from "../utils/themeEngine";
 
 export type SettingsTab = "appearance" | "security" | "backup" | "support";
@@ -47,6 +53,8 @@ export interface SettingsSecurityViewProps {
   themes?: ThemePackDTO[];
   activeThemeId?: string;
   themeWarnings?: string[];
+  mascotPreference?: StoredMascotPreference;
+  onChangeMascotPreference?: (next: StoredMascotPreference) => void;
   initialTab?: SettingsTab;
   secretsStatus: SecretStatusItem[];
   runners: RunnerInfoDTO[];
@@ -172,6 +180,8 @@ export const SettingsSecurityView: React.FC<SettingsSecurityViewProps> = ({
   themes,
   activeThemeId = DEFAULT_THEME_ID,
   themeWarnings = [],
+  mascotPreference,
+  onChangeMascotPreference,
   initialTab = "appearance",
   secretsStatus,
   runners,
@@ -196,10 +206,23 @@ export const SettingsSecurityView: React.FC<SettingsSecurityViewProps> = ({
   onRefreshAudit,
 }) => {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [localMascotPref, setLocalMascotPref] =
+    useState<StoredMascotPreference>(() => loadMascotPreference());
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  const effectiveMascotPref = mascotPreference ?? localMascotPref;
+  const handleMascotPrefChange = (next: StoredMascotPreference) => {
+    if (mascotPreference !== undefined && onChangeMascotPreference) {
+      onChangeMascotPreference(next);
+      return;
+    }
+    setLocalMascotPref(next);
+    saveMascotPreference(next);
+    onChangeMascotPreference?.(next);
+  };
 
   // F-53 / F-54: Live Privacy Config & Opt-In Contribution Gate (strictly default: false)
   const [privacyConfig, setPrivacyConfig] = useState<PrivacyConfigDTO>(
@@ -870,6 +893,11 @@ export const SettingsSecurityView: React.FC<SettingsSecurityViewProps> = ({
                 )}
               </div>
             </section>
+
+            <ZooMascotSettingsCard
+              preference={effectiveMascotPref}
+              onChangePreference={handleMascotPrefChange}
+            />
           </div>
         )}
 

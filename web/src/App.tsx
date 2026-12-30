@@ -72,6 +72,13 @@ import {
   workspaceReducer,
   type NavDestination,
 } from "./state/workspaceReducer";
+import { isEffortLevel } from "./utils/effortCatalog";
+import {
+  computeMascotPace,
+  loadMascotPreference,
+  saveMascotPreference,
+  type StoredMascotPreference,
+} from "./utils/mascotRegistry";
 import { applyLSPTextEdits, parsePromptRef } from "./utils/textEdits";
 import {
   applyThemePackToDocument,
@@ -212,6 +219,16 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
     useState<SettingsTab>("appearance");
   const [pluginsInitialCategory, setPluginsInitialCategory] =
     useState<string>("all");
+  const [mascotPreference, setMascotPreference] =
+    useState<StoredMascotPreference>(() => loadMascotPreference());
+
+  const handleChangeMascotPreference = useCallback(
+    (next: StoredMascotPreference) => {
+      setMascotPreference(next);
+      saveMascotPreference(next);
+    },
+    [],
+  );
 
   const wsClientRef = useRef<ZooromptWSClient | null>(null);
   const initialAuthCodeRef = useRef<string | null>(initialAuthCode);
@@ -343,12 +360,9 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         .sort((a, b) => a.priority - b.priority)
         .find((p) => p.verified);
 
-      const resolvedEffort =
-        res.config.defaultEffort === "low" ||
-        res.config.defaultEffort === "medium" ||
-        res.config.defaultEffort === "high"
-          ? res.config.defaultEffort
-          : selectedEffortRef.current;
+      const resolvedEffort = isEffortLevel(res.config.defaultEffort)
+        ? res.config.defaultEffort
+        : selectedEffortRef.current;
 
       const shouldAutoSync = !autoSyncedAgentRef.current || !currentItem?.verified;
       if (!autoSyncedAgentRef.current) {
@@ -413,12 +427,9 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         if (cfg && cfg.defaultRunner) {
           const match = details.find((d) => d.id === cfg.defaultRunner);
           if (match) {
-            const eff =
-              cfg.defaultEffort === "low" ||
-              cfg.defaultEffort === "medium" ||
-              cfg.defaultEffort === "high"
-                ? cfg.defaultEffort
-                : "medium";
+            const eff = isEffortLevel(cfg.defaultEffort)
+              ? cfg.defaultEffort
+              : "medium";
             dispatch({
               type: "SET_RUNNER",
               runner: match.id,
@@ -1510,6 +1521,16 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         ) ?? null
       : null;
   const explorerSupported = navSupportsExplorer(ws.nav);
+  const mascotPace = computeMascotPace({
+    activeRun: ws.activeRun,
+    pluginProgress: ws.pluginProgress,
+    busy:
+      projectLoading ||
+      diffLoading ||
+      playbookLoading ||
+      agentProvidersLoading ||
+      runnerDetailsLoading,
+  });
 
   return (
     <div className="app-shell" data-testid="zoorompt-workbench">
@@ -1531,6 +1552,8 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         theme={ws.theme}
         themes={ws.themes}
         activeThemeId={ws.activeThemeId}
+        mascotPreference={mascotPreference}
+        mascotPace={mascotPace}
         offlineMode={effectiveOfflineMode}
         explorerSupported={explorerSupported}
         explorerOpen={ws.explorerOpen && explorerSupported}
@@ -1560,6 +1583,10 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
         onCycleTheme={() => dispatch({ type: "CYCLE_THEME" })}
         onSelectTheme={(themeId) => void handleSelectTheme(themeId)}
         onOpenThemeGallery={() => {
+          setSettingsInitialTab("appearance");
+          dispatch({ type: "SET_NAV", nav: "settings" });
+        }}
+        onOpenMascotSettings={() => {
           setSettingsInitialTab("appearance");
           dispatch({ type: "SET_NAV", nav: "settings" });
         }}
@@ -2522,6 +2549,8 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
               themes={ws.themes}
               activeThemeId={ws.activeThemeId}
               themeWarnings={ws.themeWarnings}
+              mascotPreference={mascotPreference}
+              onChangeMascotPreference={handleChangeMascotPreference}
               initialTab={settingsInitialTab}
               secretsStatus={secretsStatus}
               runners={runners}
@@ -2868,6 +2897,22 @@ export const App: React.FC<AppProps> = ({ initialAuthCode }) => {
                 showToast("pass", `Linked rule evidence for ${input.ruleId}.`);
               } catch (err) {
                 handleApiError(err, "Link rule evidence failed");
+              }
+            }}
+          />
+        )}
+
+        {((ws.explorerOpen && explorerSupported) || ws.inspectorOpen) && (
+          <button
+            type="button"
+            className="workbench-drawer-scrim"
+            aria-label="열린 패널 닫기"
+            onClick={() => {
+              if (ws.explorerOpen && explorerSupported) {
+                dispatch({ type: "TOGGLE_EXPLORER" });
+              }
+              if (ws.inspectorOpen) {
+                dispatch({ type: "TOGGLE_INSPECTOR" });
               }
             }}
           />

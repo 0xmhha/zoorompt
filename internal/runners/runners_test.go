@@ -2433,8 +2433,8 @@ echo '["gemini-4-carbon-high","gemini-4-neon-medium"]'
 	// 6. Antigravity fallback presets when binary fails.
 	_ = reg.SetBinaryOverride(RunnerAntigravity, "/nonexistent-agy-fallback")
 	agyFallback := reg.ListModels(ctx, RunnerAntigravity)
-	if len(agyFallback) != 6 || agyFallback[0].ID != "gemini-4-neon-high" {
-		t.Fatalf("expected 6 fallback antigravity presets, got %+v", agyFallback)
+	if len(agyFallback) != 21 || agyFallback[0].ID != "gemini-4-neon-high" {
+		t.Fatalf("expected 21 fallback antigravity presets, got len=%d: %+v", len(agyFallback), agyFallback)
 	}
 
 	// Silence unused var warning for default gate in this test.
@@ -2464,6 +2464,7 @@ EOF
 
 	// 1. BuildArgs: models with effort suffixes MUST omit --effort.
 	suffixedModels := []string{
+		"gemini-4-neon-minimal",
 		"gemini-4-neon-high",
 		"gemini-4-hydrogen-low",
 		"gemini-4-hydrogen-medium",
@@ -2544,5 +2545,32 @@ EOF
 	}
 	if !foundEffortHigh {
 		t.Errorf("Complete(gemini-4-neon, high) expected --effort high, got:\n%s", string(rawPlain))
+	}
+
+	// 5. Verify ClaudeCodeRunner, CodexRunner, and AntigravityRunner (unsuffixed) forward minimal, xhigh, and max cleanly.
+	ccRunner := NewClaudeCodeRunner(ClaudeCodeConfig{BinaryPath: "claude"})
+	cxRunner := NewCodexRunner(CodexConfig{BinaryPath: "codex"})
+	for _, eff := range []string{"minimal", "low", "medium", "high", "xhigh", "max"} {
+		ccJoined := strings.Join(ccRunner.BuildArgs(Prepared{
+			MCPConfigFile: "/tmp/mcp.json",
+			Spec:          RunSpec{Model: "opus", Effort: eff, Message: "hi"},
+		}), " ")
+		if !strings.Contains(ccJoined, "--effort "+eff) {
+			t.Errorf("ClaudeCodeRunner.BuildArgs failed to forward effort %q: %s", eff, ccJoined)
+		}
+
+		cxJoined := strings.Join(cxRunner.BuildArgs(Prepared{
+			Spec: RunSpec{Model: "gpt-5.4", Effort: eff, Message: "hi"},
+		}), " ")
+		if !strings.Contains(cxJoined, "model_reasoning_effort="+eff) {
+			t.Errorf("CodexRunner.BuildArgs failed to forward effort %q: %s", eff, cxJoined)
+		}
+
+		agJoined := strings.Join(agy.BuildArgs(Prepared{
+			Spec: RunSpec{Model: "gemini-4-neon", Effort: eff, Message: "hi"},
+		}), " ")
+		if !strings.Contains(agJoined, "--effort "+eff) {
+			t.Errorf("AntigravityRunner.BuildArgs failed to forward effort %q on base alias: %s", eff, agJoined)
+		}
 	}
 }

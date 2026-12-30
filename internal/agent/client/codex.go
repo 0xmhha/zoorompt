@@ -169,8 +169,16 @@ func (c *CodexClient) runtime() clientAdapterRuntime {
 
 func codexModels() []contracts.ModelOption {
 	return []contracts.ModelOption{
+		{ID: "gpt-5.4", Label: "GPT-5.4", Tier: "flagship", Recommended: true},
+		{ID: "gpt-5.3-codex", Label: "GPT-5.3 Codex", Tier: "flagship", Recommended: true},
+		{ID: "gpt-5.2-codex", Label: "GPT-5.2 Codex", Tier: "flagship", Recommended: false},
+		{ID: "gpt-5.2", Label: "GPT-5.2", Tier: "balanced", Recommended: false},
+		{ID: "gpt-5.1-codex", Label: "GPT-5.1 Codex", Tier: "balanced", Recommended: false},
+		{ID: "gpt-5.1-codex-mini", Label: "GPT-5.1 Codex Mini", Tier: "fast", Recommended: false},
+		{ID: "gpt-5", Label: "GPT-5", Tier: "flagship", Recommended: false},
 		{ID: "o4-mini", Label: "o4-mini", Tier: "balanced", Recommended: true},
-		{ID: "gpt-5", Label: "GPT-5", Tier: "flagship", Recommended: true},
-		{ID: "codex-mini-latest", Label: "Codex Mini", Tier: "fast", Recommended: false},
+		{ID: "o3", Label: "o3", Tier: "flagship", Recommended: false},
+		{ID: "codex-mini-latest", Label: "Codex Mini (Latest)", Tier: "fast", Recommended: false},
+		{ID: "gpt-4.1", Label: "GPT-4.1", Tier: "balanced", Recommended: false},
 	}
 }
